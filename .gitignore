@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+dist/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log

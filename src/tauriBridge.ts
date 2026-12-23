@@ -1,0 +1,125 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  DockMetrics,
+  EquipSlot,
+  GameCatalog,
+  GameSnapshot,
+  HitRect,
+  VisibilityPayload,
+} from "./types";
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export const tauriBridge = {
+  async getGameData(): Promise<GameCatalog> {
+    if (!isTauriRuntime()) {
+      const [zones, monsters, items] = await Promise.all([
+        fetch("/data/zones.json").then((r) => r.json()),
+        fetch("/data/monsters.json").then((r) => r.json()),
+        fetch("/data/items.json").then((r) => r.json()),
+      ]);
+      return { zones, monsters, items };
+    }
+    return invoke<GameCatalog>("get_game_data");
+  },
+
+  async getGameState(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("get_game_state");
+  },
+
+  async setClickThrough(enabled: boolean): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("set_click_through", { enabled });
+  },
+
+  async setPopupState(
+    open: boolean,
+    extraHeight: number,
+    popupRect: HitRect | null
+  ): Promise<DockMetrics | null> {
+    if (!isTauriRuntime()) {
+      return {
+        width: window.innerWidth,
+        height: open ? 48 + extraHeight : 48,
+        taskbar_height: 48,
+        dpi_scale: window.devicePixelRatio || 1,
+        popup_open: open,
+      };
+    }
+    return invoke<DockMetrics | null>("set_popup_state", {
+      open,
+      extraHeight,
+      popupRect,
+    });
+  },
+
+  async updatePopupRect(popupRect: HitRect | null): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("update_popup_rect", { popupRect });
+  },
+
+  async clickMonster(monsterUid: number): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("click_monster", { monsterUid });
+  },
+
+  async pickupLoot(lootUid: number): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("pickup_loot", { lootUid });
+  },
+
+  async equipItem(instanceId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("equip_item", { instanceId });
+  },
+
+  async unequipSlot(slot: EquipSlot): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("unequip_slot", { slot });
+  },
+
+  async sellItem(instanceId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("sell_item", { instanceId });
+  },
+
+  async sellCommonItems(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("sell_common_items");
+  },
+
+  async buyItem(itemId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_item", { itemId });
+  },
+
+  async selectZone(zoneId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("select_zone", { zoneId });
+  },
+
+  async setPaused(paused: boolean): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("set_paused", { paused });
+  },
+
+  async saveNow(): Promise<string> {
+    if (!isTauriRuntime()) return "browser-preview";
+    return invoke<string>("save_now");
+  },
+
+  async onGameTick(handler: (snapshot: GameSnapshot) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<GameSnapshot>("game-tick", (e) => handler(e.payload));
+  },
+
+  async onDockMetricsChanged(handler: (metrics: DockMetrics) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<DockMetrics>("dock-metrics-changed", (e) => handler(e.payload));
+  },
+
+  async onVisibilityChanged(handler: (payload: VisibilityPayload) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<VisibilityPayload>("overlay-visibility-changed", (e) => handler(e.payload));
+  },
+};
