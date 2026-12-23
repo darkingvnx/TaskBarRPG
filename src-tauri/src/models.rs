@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,6 +94,8 @@ pub struct ItemDef {
 pub struct ZoneDef {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_environment_theme")]
+    pub environment: String,
     pub description: String,
     pub min_level: u32,
     pub recommended_level: u32,
@@ -104,11 +107,58 @@ pub struct ZoneDef {
     pub accent_color: String,
 }
 
+fn default_environment_theme() -> String {
+    "forest".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClassDef {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub color: String,
+    pub hp_mult: f32,
+    pub atk_mult: f32,
+    pub def_mult: f32,
+    pub crit_rate_bonus: f32,
+    pub speed_mult: f32,
+    pub attack_range: f32,
+    pub default_active_skills: Vec<String>,
+    pub default_ultimate_skill: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillDef {
+    pub id: String,
+    pub class_id: String,
+    pub name: String,
+    pub description: String,
+    pub is_ultimate: bool,
+    pub cooldown_ms: u32,
+    pub damage_mult: f32,
+    pub aoe_radius: f32,
+    pub hits: u32,
+    pub guaranteed_crit: bool,
+    pub heal_percent: f32,
+    pub rage_gain: f32,
+    pub vfx_type: String,
+    pub summon_kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillLoadout {
+    pub active_skills: Vec<String>,
+    pub ultimate_skill: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameCatalog {
     pub zones: Vec<ZoneDef>,
     pub monsters: Vec<MonsterDef>,
     pub items: Vec<ItemDef>,
+    pub classes: Vec<ClassDef>,
+    pub skills: Vec<SkillDef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,16 +181,32 @@ pub struct DerivedStats {
     pub def: i32,
     pub crit_rate: f32,
     pub crit_damage: f32,
+    pub speed: f32,
+    pub attack_range: f32,
+}
+
+fn default_class_id() -> String {
+    "knight".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerState {
     pub name: String,
+    #[serde(default = "default_class_id")]
+    pub class_id: String,
     pub level: u32,
     pub exp: u64,
     pub exp_to_next: u64,
     pub gold: u64,
     pub current_hp: i32,
+    #[serde(default)]
+    pub rage: f32,
+    #[serde(default = "default_true")]
+    pub auto_ultimate: bool,
     pub base_max_hp: i32,
     pub base_atk: i32,
     pub base_def: i32,
@@ -151,6 +217,8 @@ pub struct PlayerState {
     pub anim_state: HeroAnimState,
     pub equipment: EquipmentSlots,
     pub inventory: Vec<InventoryItem>,
+    #[serde(default)]
+    pub class_loadouts: HashMap<String, SkillLoadout>,
     pub total_kills: u64,
     pub total_clicks: u64,
 }
@@ -158,12 +226,15 @@ pub struct PlayerState {
 impl Default for PlayerState {
     fn default() -> Self {
         Self {
-            name: "Kỵ Sĩ Taskbar".to_string(),
+            name: "Chiến Binh Taskbar".to_string(),
+            class_id: default_class_id(),
             level: 1,
             exp: 0,
             exp_to_next: 100,
-            gold: 25,
-            current_hp: 120,
+            gold: 50,
+            current_hp: 150,
+            rage: 0.0,
+            auto_ultimate: true,
             base_max_hp: 120,
             base_atk: 14,
             base_def: 4,
@@ -174,10 +245,30 @@ impl Default for PlayerState {
             anim_state: HeroAnimState::Idle,
             equipment: EquipmentSlots::default(),
             inventory: Vec::new(),
+            class_loadouts: HashMap::new(),
             total_kills: 0,
             total_clicks: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SummonInstance {
+    pub uid: u64,
+    pub kind: String,
+    pub name: String,
+    pub x: f32,
+    pub facing: Facing,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub atk: i32,
+    pub move_speed: f32,
+    pub attack_range: f32,
+    pub attack_cooldown_ms: u32,
+    pub cooldown_remaining_ms: u32,
+    pub remaining_life_ms: u32,
+    pub max_life_ms: u32,
+    pub anim_state: HeroAnimState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +327,14 @@ pub enum CombatEvent {
         is_player_hit: bool,
         from_click: bool,
     },
+    SkillCast {
+        skill_id: String,
+        vfx_type: String,
+        caster_x: f32,
+        target_x: f32,
+        is_ultimate: bool,
+        label: String,
+    },
     MonsterDied {
         uid: u64,
         x: f32,
@@ -258,12 +357,30 @@ pub enum CombatEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvironmentSettings {
+    pub visible: bool,
+    pub opacity: f32,
+}
+
+impl Default for EnvironmentSettings {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            opacity: 0.68,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameSnapshot {
     pub player: PlayerState,
     pub derived_stats: DerivedStats,
     pub active_zone_id: String,
     pub monsters: Vec<MonsterInstance>,
+    pub summons: Vec<SummonInstance>,
     pub loots: Vec<DroppedLoot>,
+    pub skill_cooldowns: HashMap<String, u32>,
+    pub environment: EnvironmentSettings,
     pub events: Vec<CombatEvent>,
     pub paused: bool,
     pub playfield_width: f32,
@@ -276,6 +393,8 @@ pub struct SaveData {
     pub active_zone_id: String,
     pub player: PlayerState,
     pub next_item_seq: u64,
+    #[serde(default)]
+    pub environment: EnvironmentSettings,
 }
 
 /// Logical CSS-pixel rectangle in the overlay window coordinate system used

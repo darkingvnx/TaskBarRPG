@@ -12,8 +12,6 @@ pub struct DockState {
     pub user_hidden: AtomicBool,
     pub fullscreen_hidden: AtomicBool,
     pub click_through_enabled: AtomicBool,
-    /// When the frontend explicitly locks interaction (e.g. pointer pressed or hovering UI),
-    /// we suppress re-enabling click-through until released.
     pub manual_interactive_lock: AtomicBool,
     pub popup_open: AtomicBool,
     pub popup_extra_height: Mutex<f64>,
@@ -77,9 +75,10 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SET_WINDOW_POS_FLAGS,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+        SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
     };
 
     fn get_hwnd(window: &WebviewWindow) -> Option<HWND> {
@@ -116,7 +115,6 @@ mod imp {
         }
     }
 
-    /// Apply borderless layered toolwindow + topmost + no-activate + initial click-through styles.
     pub fn configure_window_styles(window: &WebviewWindow, click_through: bool) {
         let Some(hwnd) = get_hwnd(window) else {
             return;
@@ -137,8 +135,6 @@ mod imp {
         }
     }
 
-    /// Dynamically toggle `WS_EX_TRANSPARENT` so clicks pass through empty areas
-    /// down to native Windows Taskbar icons, while remaining clickable over RPG entities & Popup UI.
     pub fn apply_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool) {
         let prev = dock.click_through_enabled.swap(enabled, Ordering::Relaxed);
         if prev == enabled {
@@ -158,9 +154,10 @@ mod imp {
         }
     }
 
-    /// Position and size the overlay directly on top of `Shell_TrayWnd`.
-    /// When the RPG Popup is open, expands the transparent window upward while
-    /// keeping the bottom strip aligned pixel-for-pixel with the Windows Taskbar.
+    /// Position and size the overlay directly glued to `Shell_TrayWnd`.
+    /// When the horizontal 840x250 Popup opens, expands upward by `extra_logical`
+    /// while keeping the bottom edge strictly locked to `tray.bottom` so the popup
+    /// always sits directly above the Taskbar and never jumps to screen center.
     pub fn sync_taskbar_geometry(window: &WebviewWindow, dock: &DockState) -> Option<DockMetrics> {
         let hwnd = get_hwnd(window)?;
         let tray = query_taskbar_rect()?;
@@ -177,8 +174,6 @@ mod imp {
         };
         let extra_phys = (extra_logical * dpi_scale).round() as i32;
 
-        // Expand upward above bottom-docked taskbar (default Windows 10/11).
-        // If taskbar is docked at the top of the screen, expand downward instead.
         let (win_x, win_y, win_w, win_h) = if tray.top <= 4 {
             (tray.left, tray.top, tray_w, tray_h + extra_phys)
         } else {
@@ -199,11 +194,13 @@ mod imp {
         };
 
         unsafe {
-            let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | if dock.is_effectively_visible() {
-                SWP_SHOWWINDOW
-            } else {
-                windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0)
-            };
+            let flags = SWP_NOACTIVATE
+                | SWP_FRAMECHANGED
+                | if dock.is_effectively_visible() {
+                    SWP_SHOWWINDOW
+                } else {
+                    SET_WINDOW_POS_FLAGS(0)
+                };
             let _ = SetWindowPos(hwnd, HWND_TOPMOST, win_x, win_y, win_w, win_h, flags);
         }
 
@@ -227,10 +224,7 @@ mod imp {
                     0,
                     0,
                     0,
-                    SWP_NOACTIVATE
-                        | SWP_SHOWWINDOW
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
                 );
             } else {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -251,10 +245,6 @@ mod imp {
         }
     }
 
-    /// Lightweight 30Hz cursor hit-test bridge:
-    /// Because a `WS_EX_TRANSPARENT` HWND stops receiving WM_MOUSEMOVE, polling `GetCursorPos`
-    /// in Rust allows seamless re-activation of pointer events the exact millisecond the cursor
-    /// enters a Hero, Monster, Dropped Loot, or open Popup RPG bounding box.
     pub fn poll_cursor_hit_test(window: &WebviewWindow, dock: &DockState) {
         if !dock.is_effectively_visible() {
             return;
@@ -276,7 +266,6 @@ mod imp {
             }
         }
 
-        // Fast reject if cursor is completely outside overlay window bounds.
         if pt.x < win_rect.left
             || pt.x > win_rect.right
             || pt.y < win_rect.top
@@ -292,7 +281,6 @@ mod imp {
 
         let mut hit = false;
 
-        // 1. Check open Popup RPG UI bounds
         if dock.popup_open.load(Ordering::Relaxed) {
             if let Ok(guard) = dock.popup_rect.lock() {
                 if let Some(rect) = *guard {
@@ -303,7 +291,6 @@ mod imp {
             }
         }
 
-        // 2. Check RPG entities (hero, monsters, dropped loot) along the taskbar strip
         if !hit {
             if let Ok(rects) = dock.entity_hitboxes.lock() {
                 for rect in rects.iter() {
@@ -320,7 +307,7 @@ mod imp {
 }
 
 // ============================================================================
-// Non-Windows Fallback Stubs (for Linux/macOS dev & `cargo check`)
+// Non-Windows Fallback Stubs
 // ============================================================================
 #[cfg(not(target_os = "windows"))]
 mod imp {
@@ -369,10 +356,9 @@ mod imp {
 }
 
 // ============================================================================
-// Public Cross-Platform API used by `main.rs` and `game_engine.rs`
+// Public Cross-Platform API
 // ============================================================================
 
-/// Initialize taskbar docking styles, initial position, and background OS monitors.
 pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     if let Some(window) = app.get_webview_window("main") {
         imp::configure_window_styles(&window, true);
@@ -381,7 +367,6 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
         }
     }
 
-    // 1. Background cursor hit-test task (30Hz, ultra-lightweight)
     let app_cursor = app.clone();
     let dock_cursor = Arc::clone(&dock);
     tauri::async_runtime::spawn(async move {
@@ -394,7 +379,6 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
         }
     });
 
-    // 2. Background monitor for Taskbar geometry / DPI / Resolution changes & Fullscreen detection (2Hz)
     let app_env = app.clone();
     let dock_env = Arc::clone(&dock);
     tauri::async_runtime::spawn(async move {
@@ -407,7 +391,6 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
                 continue;
             };
 
-            // Fullscreen detection via SHQueryUserNotificationState
             let fs_now = imp::is_fullscreen_active();
             let fs_prev = dock_env
                 .fullscreen_hidden
@@ -428,7 +411,6 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
                 );
             }
 
-            // Re-sync taskbar geometry if visible (keeps HWND_TOPMOST & tracks DPI/resolution)
             if dock_env.is_effectively_visible() {
                 if let Some(metrics) = imp::sync_taskbar_geometry(&window, &dock_env) {
                     let changed = match &last_sent {
@@ -451,14 +433,12 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     });
 }
 
-/// Explicit click-through control exposed via Tauri command `set_click_through(enabled: bool)`.
 pub fn set_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool) {
     dock.manual_interactive_lock
         .store(!enabled, Ordering::Relaxed);
     imp::apply_click_through(window, dock, enabled);
 }
 
-/// Expand or collapse the docked window upward to display the RPG Popup above the Taskbar.
 pub fn set_popup_mode(
     app: &AppHandle,
     dock: &DockState,
@@ -468,7 +448,7 @@ pub fn set_popup_mode(
 ) -> Option<DockMetrics> {
     dock.popup_open.store(open, Ordering::Relaxed);
     if let Ok(mut guard) = dock.popup_extra_height.lock() {
-        *guard = if open { extra_height.clamp(220.0, 540.0) } else { 0.0 };
+        *guard = if open { extra_height.clamp(220.0, 360.0) } else { 0.0 };
     }
     dock.set_popup_rect(if open { popup_rect } else { None });
     if !open {
@@ -481,7 +461,22 @@ pub fn set_popup_mode(
     Some(metrics)
 }
 
-/// Toggle visibility from System Tray ("Hiện / Ẩn game").
+pub fn ensure_user_visible(app: &AppHandle, dock: &DockState) {
+    if dock.user_hidden.swap(false, Ordering::Relaxed) {
+        let effective_visible = dock.is_effectively_visible();
+        if let Some(window) = app.get_webview_window("main") {
+            imp::set_window_visible(&window, effective_visible);
+        }
+        let _ = app.emit(
+            "overlay-visibility-changed",
+            VisibilityPayload {
+                visible: effective_visible,
+                reason: "tray_open_popup".to_string(),
+            },
+        );
+    }
+}
+
 pub fn toggle_user_visibility(app: &AppHandle, dock: &DockState) -> bool {
     let was_hidden = dock.user_hidden.load(Ordering::Relaxed);
     let now_hidden = !was_hidden;

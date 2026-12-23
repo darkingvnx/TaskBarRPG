@@ -1,7 +1,14 @@
 import { Assets, Spritesheet, Texture, TextureStyle } from "pixi.js";
-import { buildPlaceholderSpriteBank, type SpriteBank } from "./placeholderSprites";
+import type { ClassId } from "../types";
+import {
+  buildPlaceholderSpriteBank,
+  renderClassAvatarDataUrl,
+  type ClassAnimSet,
+  type SpriteBank,
+} from "./placeholderSprites";
 
-export type { SpriteBank };
+export type { ClassAnimSet, SpriteBank };
+export { renderClassAvatarDataUrl };
 
 function ensureNearest(textures: Texture[]): Texture[] {
   for (const t of textures) {
@@ -11,67 +18,47 @@ function ensureNearest(textures: Texture[]): Texture[] {
 }
 
 /**
- * Loads standard PixiJS v8 Texture Atlases (`.json` + `.png`) from `assets/sprites/`
- * (served at `/sprites/` by Vite). Any missing animation or frame gracefully falls back
- * to the built-in procedural 32x32 Pixel Art generator so the app always boots cleanly.
+ * Builds the detailed 48x48 SpriteBank for all 5 classes, 3 summons, monsters, and items.
+ * Also supports loading custom AI Texture Atlases from `/sprites/<classId>.json` or `/sprites/items.json`
+ * when dropped in via `tools/slice_sprites.py`.
  */
 export async function loadSpriteBank(): Promise<SpriteBank> {
-  // Enforce pixel-art NEAREST filtering globally in PixiJS v8
   TextureStyle.defaultOptions.scaleMode = "nearest";
 
-  const fallback = buildPlaceholderSpriteBank();
+  const bank = buildPlaceholderSpriteBank();
 
-  let heroSheet: Spritesheet | null = null;
-  let monsterSheet: Spritesheet | null = null;
-  let itemSheet: Spritesheet | null = null;
-
+  // Optionally override with custom AI-sliced item sheets if present
   try {
-    heroSheet = await Assets.load<Spritesheet>("/sprites/hero.json");
-  } catch {
-    heroSheet = null;
-  }
-  try {
-    monsterSheet = await Assets.load<Spritesheet>("/sprites/monsters.json");
-  } catch {
-    monsterSheet = null;
-  }
-  try {
-    itemSheet = await Assets.load<Spritesheet>("/sprites/items.json");
-  } catch {
-    itemSheet = null;
-  }
-
-  const hero = {
-    idle: heroSheet?.animations?.idle
-      ? ensureNearest(heroSheet.animations.idle)
-      : fallback.hero.idle,
-    run: heroSheet?.animations?.run
-      ? ensureNearest(heroSheet.animations.run)
-      : fallback.hero.run,
-    attack: heroSheet?.animations?.attack
-      ? ensureNearest(heroSheet.animations.attack)
-      : fallback.hero.attack,
-  };
-
-  const monsters: Record<string, Texture[]> = { ...fallback.monsters };
-  if (monsterSheet?.animations) {
-    for (const [key, frames] of Object.entries(monsterSheet.animations)) {
-      if (frames && frames.length > 0) {
-        monsters[key] = ensureNearest(frames);
+    const itemSheet = await Assets.load<Spritesheet>("/sprites/items.json");
+    if (itemSheet?.textures) {
+      for (const [frameKey, tex] of Object.entries(itemSheet.textures)) {
+        if (!tex) continue;
+        tex.source.scaleMode = "nearest";
+        const normalized = frameKey.replace(/^item_/, "");
+        bank.items[normalized] = tex;
+        bank.items[frameKey] = tex;
       }
     }
+  } catch {
+    // Keep procedural 48x48/32x32 sprites
   }
 
-  const items: Record<string, Texture> = { ...fallback.items };
-  if (itemSheet?.textures) {
-    for (const [frameKey, tex] of Object.entries(itemSheet.textures)) {
-      if (!tex) continue;
-      tex.source.scaleMode = "nearest";
-      const normalized = frameKey.replace(/^item_/, "");
-      items[normalized] = tex;
-      items[frameKey] = tex;
+  // Optionally override per-class custom AI sheets if `/sprites/hero_<class>.json` exists
+  const classIds: ClassId[] = ["knight", "archer", "mage", "assassin", "summoner"];
+  for (const cid of classIds) {
+    try {
+      const sheet = await Assets.load<Spritesheet>(`/sprites/hero_${cid}.json`);
+      if (sheet?.animations?.idle && sheet?.animations?.run && sheet?.animations?.attack) {
+        bank.heroes[cid] = {
+          idle: ensureNearest(sheet.animations.idle),
+          run: ensureNearest(sheet.animations.run),
+          attack: ensureNearest(sheet.animations.attack),
+        };
+      }
+    } catch {
+      // Use detailed 48x48 procedural sprites for this class
     }
   }
 
-  return { hero, monsters, items };
+  return bank;
 }

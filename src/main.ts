@@ -14,6 +14,7 @@ let currentMetrics: DockMetrics = {
 
 let hoveringEntity = false;
 let hoveringPopup = false;
+let lastHeroX = 320;
 
 function syncClickThrough(): void {
   const interactive = hoveringEntity || hoveringPopup;
@@ -21,34 +22,36 @@ function syncClickThrough(): void {
 }
 
 /**
- * Lightweight standalone browser simulation when running `npm run dev`
- * outside Tauri so UI & PixiJS pixel art can be previewed anywhere.
+ * Lightweight browser preview simulation when running `npm run dev` outside Tauri.
  */
-function createBrowserPreviewMock(catalog: GameCatalog): {
-  getSnapshot: () => GameSnapshot;
-  tick: (dtMs: number) => GameSnapshot;
-  clickMonster: (uid: number) => GameSnapshot;
-  pickupLoot: (uid: number) => GameSnapshot;
-  setPaused: (paused: boolean) => GameSnapshot;
-} {
+function createBrowserPreviewMock(catalog: GameCatalog) {
   let paused = false;
-  let monsterHp = 42;
-  let heroX = 220;
-  let monsterX = 360;
+  let heroX = 260;
   let cd = 0;
+
+  const loadouts: GameSnapshot["player"]["class_loadouts"] = {};
+  for (const c of catalog.classes) {
+    loadouts[c.id] = {
+      active_skills: [...c.default_active_skills],
+      ultimate_skill: c.default_ultimate_skill,
+    };
+  }
 
   const snap: GameSnapshot = {
     player: {
-      name: "Kỵ Sĩ Taskbar (Preview)",
+      name: "Chiến Binh Taskbar",
+      class_id: "knight",
       level: 1,
       exp: 24,
       exp_to_next: 100,
-      gold: 85,
-      current_hp: 120,
+      gold: 120,
+      current_hp: 150,
+      rage: 45,
+      auto_ultimate: true,
       base_max_hp: 120,
       base_atk: 14,
       base_def: 4,
-      base_crit_rate: 0.15,
+      base_crit_rate: 0.14,
       base_crit_damage: 1.85,
       x: heroX,
       facing: "right",
@@ -58,16 +61,22 @@ function createBrowserPreviewMock(catalog: GameCatalog): {
         armor: null,
         ring: null,
       },
-      inventory: [{ instance_id: "itm_2", item_id: "iron_shortsword" }],
+      inventory: [
+        { instance_id: "itm_2", item_id: "cloth_tunic" },
+        { instance_id: "itm_3", item_id: "iron_shortsword" },
+      ],
+      class_loadouts: loadouts,
       total_kills: 3,
       total_clicks: 0,
     },
     derived_stats: {
-      max_hp: 120,
+      max_hp: 150,
       atk: 18,
-      def: 4,
+      def: 5,
       crit_rate: 0.16,
       crit_damage: 1.85,
+      speed: 1.0,
+      attack_range: 42,
     },
     active_zone_id: catalog.zones[0]?.id ?? "slime_forest",
     monsters: [
@@ -79,9 +88,9 @@ function createBrowserPreviewMock(catalog: GameCatalog): {
         tint: "#ffffff",
         scale: 1,
         level: 1,
-        x: monsterX,
+        x: 420,
         facing: "left",
-        hp: monsterHp,
+        hp: 42,
         max_hp: 42,
         atk: 5,
         def: 1,
@@ -94,7 +103,10 @@ function createBrowserPreviewMock(catalog: GameCatalog): {
         is_boss: false,
       },
     ],
+    summons: [],
     loots: [],
+    skill_cooldowns: {},
+    environment: { visible: true, opacity: 0.68 },
     events: [],
     paused: false,
     playfield_width: window.innerWidth || 1280,
@@ -113,12 +125,13 @@ function createBrowserPreviewMock(catalog: GameCatalog): {
       if (m) {
         m.hit_flash_ms = Math.max(0, m.hit_flash_ms - dtMs);
         const dx = m.x - heroX;
-        if (Math.abs(dx) > 38) {
-          heroX += Math.sign(dx) * 65 * (dtMs / 1000);
+        if (Math.abs(dx) > snap.derived_stats.attack_range) {
+          heroX += Math.sign(dx) * 68 * (dtMs / 1000);
           snap.player.anim_state = "run";
         } else if (cd === 0) {
-          cd = 850;
+          cd = 820;
           snap.player.anim_state = "attack";
+          snap.player.rage = Math.min(100, snap.player.rage + 12);
           m.hp -= 16;
           m.hit_flash_ms = 140;
           snap.events.push({
@@ -162,9 +175,6 @@ function createBrowserPreviewMock(catalog: GameCatalog): {
       }
       return snap;
     },
-    pickupLoot() {
-      return snap;
-    },
     setPaused(next: boolean) {
       paused = next;
       snap.paused = next;
@@ -185,55 +195,78 @@ async function bootstrap(): Promise<void> {
 
   let renderer!: TaskbarRenderer;
 
+  const applyAll = (snap: GameSnapshot) => {
+    lastHeroX = snap.player.x;
+    renderer.applySnapshot(snap);
+    popup.updateSnapshot(snap);
+  };
+
+  const openPopupAt = (heroX: number) => {
+    const plannedRect = popup.openAt(heroX);
+    void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect);
+  };
+
+  const closePopup = () => {
+    popup.close();
+    hoveringPopup = false;
+    syncClickThrough();
+    void tauriBridge.setPopupState(false, 0, null);
+  };
+
   const popup = new PopupUI(popupLayerEl, {
-    onClose: () => {
-      popup.close();
-      hoveringPopup = false;
-      syncClickThrough();
-      void tauriBridge.setPopupState(false, 0, null);
+    onClose: closePopup,
+    onExitApp: async () => {
+      await tauriBridge.exitApp();
+    },
+    onSelectClass: async (classId) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.selectClass(classId));
+    },
+    onSetSkillLoadout: async (classId, activeSkills, ultimateSkill) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.setSkillLoadout(classId, activeSkills, ultimateSkill));
+    },
+    onCastUltimate: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.castUltimate());
+    },
+    onSetAutoUltimate: async (enabled) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.setAutoUltimate(enabled));
+    },
+    onSetEnvironment: async (visible, opacity) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.setEnvironmentSettings(visible, opacity));
     },
     onEquip: async (instanceId) => {
       if (!isTauriRuntime()) return;
-      const snap = await tauriBridge.equipItem(instanceId);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(await tauriBridge.equipItem(instanceId));
     },
     onUnequip: async (slot) => {
       if (!isTauriRuntime()) return;
-      const snap = await tauriBridge.unequipSlot(slot);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(await tauriBridge.unequipSlot(slot));
     },
     onSell: async (instanceId) => {
       if (!isTauriRuntime()) return;
-      const snap = await tauriBridge.sellItem(instanceId);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(await tauriBridge.sellItem(instanceId));
     },
     onSellCommon: async () => {
       if (!isTauriRuntime()) return;
-      const snap = await tauriBridge.sellCommonItems();
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(await tauriBridge.sellCommonItems());
     },
     onBuy: async (itemId) => {
       if (!isTauriRuntime()) return;
-      const snap = await tauriBridge.buyItem(itemId);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(await tauriBridge.buyItem(itemId));
     },
     onSelectZone: async (zoneId) => {
       if (!isTauriRuntime()) return;
-      const snap = await tauriBridge.selectZone(zoneId);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(await tauriBridge.selectZone(zoneId));
     },
     onTogglePause: async (paused) => {
       const snap = previewMock
         ? previewMock.setPaused(paused)
         : await tauriBridge.setPaused(paused);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(snap);
     },
     onManualSave: async () => {
       await tauriBridge.saveNow();
@@ -251,38 +284,21 @@ async function bootstrap(): Promise<void> {
   renderer = new TaskbarRenderer(stageEl, {
     onHeroClick: (heroX) => {
       if (popup.opened) {
-        popup.close();
-        hoveringPopup = false;
-        syncClickThrough();
-        void tauriBridge.setPopupState(false, 0, null);
+        closePopup();
       } else {
-        const plannedRect = popup.openAt(heroX);
-        void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect);
+        openPopupAt(heroX);
       }
     },
     onMonsterClick: (monsterUid) => {
       if (previewMock) {
-        const snap = previewMock.clickMonster(monsterUid);
-        renderer.applySnapshot(snap);
-        popup.updateSnapshot(snap);
+        applyAll(previewMock.clickMonster(monsterUid));
         return;
       }
-      void tauriBridge.clickMonster(monsterUid).then((snap) => {
-        renderer.applySnapshot(snap);
-        popup.updateSnapshot(snap);
-      });
+      void tauriBridge.clickMonster(monsterUid).then(applyAll);
     },
     onLootClick: (lootUid) => {
-      if (previewMock) {
-        const snap = previewMock.pickupLoot(lootUid);
-        renderer.applySnapshot(snap);
-        popup.updateSnapshot(snap);
-        return;
-      }
-      void tauriBridge.pickupLoot(lootUid).then((snap) => {
-        renderer.applySnapshot(snap);
-        popup.updateSnapshot(snap);
-      });
+      if (!isTauriRuntime()) return;
+      void tauriBridge.pickupLoot(lootUid).then(applyAll);
     },
     onInteractiveHoverChange: (hovering) => {
       hoveringEntity = hovering;
@@ -290,43 +306,39 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  renderer.setZoneEnvironments(
+    catalog.zones.map((z) => ({ id: z.id, environment: z.environment }))
+  );
+
   await renderer.init(currentMetrics.width, currentMetrics.taskbar_height);
 
-  // Listen for OS docking geometry / DPI / resolution changes
   await tauriBridge.onDockMetricsChanged((metrics) => {
     currentMetrics = metrics;
     renderer.resize(metrics.width, metrics.taskbar_height);
     popup.updateMetrics(metrics.width, metrics.taskbar_height);
   });
 
-  // Pause WebGL ticker immediately when hidden by Windows Fullscreen mode or Tray
   await tauriBridge.onVisibilityChanged((payload) => {
     renderer.setRenderingActive(payload.visible);
     if (!payload.visible && popup.opened) {
-      popup.close();
-      void tauriBridge.setPopupState(false, 0, null);
+      closePopup();
     }
   });
 
-  // Receive 30Hz game ticks from Rust GameEngine
-  await tauriBridge.onGameTick((snapshot) => {
-    renderer.applySnapshot(snapshot);
-    popup.updateSnapshot(snapshot);
+  await tauriBridge.onTrayOpenPopup(() => {
+    if (!popup.opened) {
+      openPopupAt(lastHeroX);
+    }
   });
 
+  await tauriBridge.onGameTick(applyAll);
+
   if (isTauriRuntime()) {
-    const initial = await tauriBridge.getGameState();
-    renderer.applySnapshot(initial);
-    popup.updateSnapshot(initial);
+    applyAll(await tauriBridge.getGameState());
   } else if (previewMock) {
-    // Browser preview ticker (30 FPS)
-    const initial = previewMock.getSnapshot();
-    renderer.applySnapshot(initial);
-    popup.updateSnapshot(initial);
+    applyAll(previewMock.getSnapshot());
     window.setInterval(() => {
-      const snap = previewMock.tick(33);
-      renderer.applySnapshot(snap);
-      popup.updateSnapshot(snap);
+      applyAll(previewMock.tick(33));
     }, 33);
   }
 
@@ -338,10 +350,9 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && popup.opened) {
-      popup.close();
-      hoveringPopup = false;
-      syncClickThrough();
-      void tauriBridge.setPopupState(false, 0, null);
+      closePopup();
+    } else if ((e.key === "r" || e.key === "R") && isTauriRuntime()) {
+      void tauriBridge.castUltimate().then(applyAll).catch(() => {});
     }
   });
 }

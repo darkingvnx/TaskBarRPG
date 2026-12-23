@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ClassId,
   DockMetrics,
   EquipSlot,
   GameCatalog,
@@ -22,18 +23,28 @@ export function isTauriRuntime(): boolean {
 export const tauriBridge = {
   async getGameData(): Promise<GameCatalog> {
     if (!isTauriRuntime()) {
-      const [zones, monsters, items] = await Promise.all([
+      const [zones, monsters, items, classes, skills] = await Promise.all([
         fetch("/data/zones.json").then((r) => r.json()),
         fetch("/data/monsters.json").then((r) => r.json()),
         fetch("/data/items.json").then((r) => r.json()),
+        fetch("/data/classes.json").then((r) => r.json()),
+        fetch("/data/skills.json").then((r) => r.json()),
       ]);
-      return { zones, monsters, items };
+      return { zones, monsters, items, classes, skills };
     }
     return invoke<GameCatalog>("get_game_data");
   },
 
   async getGameState(): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("get_game_state");
+  },
+
+  async exitApp(): Promise<void> {
+    if (!isTauriRuntime()) {
+      window.close();
+      return;
+    }
+    await invoke("exit_app");
   },
 
   async setClickThrough(enabled: boolean): Promise<void> {
@@ -73,6 +84,34 @@ export const tauriBridge = {
 
   async pickupLoot(lootUid: number): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("pickup_loot", { lootUid });
+  },
+
+  async selectClass(classId: ClassId): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("select_class", { classId });
+  },
+
+  async setSkillLoadout(
+    classId: ClassId,
+    activeSkills: string[],
+    ultimateSkill: string
+  ): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("set_skill_loadout", {
+      classId,
+      activeSkills,
+      ultimateSkill,
+    });
+  },
+
+  async castUltimate(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("cast_ultimate");
+  },
+
+  async setAutoUltimate(enabled: boolean): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("set_auto_ultimate", { enabled });
+  },
+
+  async setEnvironmentSettings(visible: boolean, opacity: number): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("set_environment_settings", { visible, opacity });
   },
 
   async equipItem(instanceId: string): Promise<GameSnapshot> {
@@ -121,5 +160,10 @@ export const tauriBridge = {
   async onVisibilityChanged(handler: (payload: VisibilityPayload) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<VisibilityPayload>("overlay-visibility-changed", (e) => handler(e.payload));
+  },
+
+  async onTrayOpenPopup(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen("tray-open-popup", () => handler());
   },
 };

@@ -7,6 +7,7 @@ mod win32_dock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
+    image::Image,
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State,
@@ -16,6 +17,8 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use game_engine::GameEngine;
 use models::{DockMetrics, EquipSlot, GameCatalog, GameSnapshot, HitRect};
 use win32_dock::DockState;
+
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
 struct AppState {
     engine: Arc<Mutex<GameEngine>>,
@@ -42,6 +45,15 @@ fn get_game_state(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
     Ok(guard.peek_snapshot())
+}
+
+#[tauri::command]
+fn exit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if let Ok(guard) = state.engine.lock() {
+        let _ = guard.save_to_disk();
+    }
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -99,6 +111,69 @@ fn pickup_loot(state: State<'_, AppState>, loot_uid: u64) -> Result<GameSnapshot
         .map_err(|_| "Engine lock poisoned".to_string())?;
     engine.pickup_loot(loot_uid);
     Ok(engine.take_snapshot())
+}
+
+#[tauri::command]
+fn select_class(state: State<'_, AppState>, class_id: String) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.select_class(&class_id)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn set_skill_loadout(
+    state: State<'_, AppState>,
+    class_id: String,
+    active_skills: Vec<String>,
+    ultimate_skill: String,
+) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.set_skill_loadout(&class_id, active_skills, ultimate_skill)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn cast_ultimate(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.cast_ultimate()?;
+    Ok(engine.take_snapshot())
+}
+
+#[tauri::command]
+fn set_auto_ultimate(state: State<'_, AppState>, enabled: bool) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.player.auto_ultimate = enabled;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn set_environment_settings(
+    state: State<'_, AppState>,
+    visible: bool,
+    opacity: f32,
+) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.set_environment_settings(visible, opacity);
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
 }
 
 #[tauri::command]
@@ -198,27 +273,36 @@ fn setup_system_tray(
 ) -> tauri::Result<()> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
 
-    let toggle_vis = MenuItemBuilder::with_id("toggle_visibility", "Hiện / Ẩn game").build(app)?;
-    let toggle_pause = MenuItemBuilder::with_id("toggle_pause", "Tạm dừng / Tiếp tục").build(app)?;
-    let toggle_autostart = CheckMenuItemBuilder::with_id("toggle_autostart", "Khởi động cùng Windows")
-        .checked(autostart_enabled)
-        .build(app)?;
-    let quit_item = MenuItemBuilder::with_id("quit", "Thoát Taskbar RPG").build(app)?;
+    let open_popup_item = MenuItemBuilder::with_id("open_popup", "Mở Bảng Nhân Vật").build(app)?;
+    let toggle_env_item =
+        MenuItemBuilder::with_id("toggle_environment", "Hiện/Ẩn Môi Trường").build(app)?;
+    let toggle_vis_item =
+        MenuItemBuilder::with_id("toggle_visibility", "Hiện/Ẩn Game").build(app)?;
+    let toggle_autostart =
+        CheckMenuItemBuilder::with_id("toggle_autostart", "Khởi động cùng Windows")
+            .checked(autostart_enabled)
+            .build(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", "Thoát Hoàn Toàn").build(app)?;
 
     let menu = MenuBuilder::new(app)
-        .item(&toggle_vis)
-        .item(&toggle_pause)
+        .item(&open_popup_item)
+        .item(&toggle_env_item)
+        .item(&toggle_vis_item)
         .item(&toggle_autostart)
         .separator()
         .item(&quit_item)
         .build()?;
 
+    let tray_icon = Image::from_bytes(TRAY_ICON_PNG)
+        .ok()
+        .or_else(|| app.default_window_icon().cloned());
+
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG — Idle Pixel Adventure")
+        .tooltip("Taskbar RPG v2.0 — Chuột phải để mở menu")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
-    if let Some(icon) = app.default_window_icon().cloned() {
+    if let Some(icon) = tray_icon {
         builder = builder.icon(icon);
     }
 
@@ -228,15 +312,20 @@ fn setup_system_tray(
 
     builder
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
-            "toggle_visibility" => {
-                win32_dock::toggle_user_visibility(app_handle, &dock_menu);
+            "open_popup" => {
+                win32_dock::ensure_user_visible(app_handle, &dock_menu);
+                let _ = app_handle.emit("tray-open-popup", ());
             }
-            "toggle_pause" => {
+            "toggle_environment" => {
                 if let Ok(mut guard) = engine_menu.lock() {
-                    guard.paused = !guard.paused;
+                    guard.toggle_environment();
+                    let _ = guard.save_to_disk();
                     let snap = guard.peek_snapshot();
                     let _ = app_handle.emit("game-tick", &snap);
                 }
+            }
+            "toggle_visibility" => {
+                win32_dock::toggle_user_visibility(app_handle, &dock_menu);
             }
             "toggle_autostart" => {
                 let manager = app_handle.autolaunch();
@@ -265,7 +354,8 @@ fn setup_system_tray(
                 ..
             } = event
             {
-                win32_dock::toggle_user_visibility(tray.app_handle(), &dock);
+                win32_dock::ensure_user_visible(tray.app_handle(), &dock);
+                let _ = tray.app_handle().emit("tray-open-popup", ());
             }
         })
         .build(app)?;
@@ -274,7 +364,6 @@ fn setup_system_tray(
 }
 
 fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<DockState>) {
-    // 1. 30Hz Simulation & Snapshot Broadcast Loop
     let app_tick = app.clone();
     let engine_tick = Arc::clone(&engine);
     let dock_tick = Arc::clone(&dock);
@@ -316,11 +405,9 @@ fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<D
         }
     });
 
-    // 2. Auto-Save every 30 seconds
     let engine_save = Arc::clone(&engine);
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
-        // Skip immediate first tick at t=0
         interval.tick().await;
         loop {
             interval.tick().await;
@@ -358,11 +445,17 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_game_data,
             get_game_state,
+            exit_app,
             set_click_through,
             set_popup_state,
             update_popup_rect,
             click_monster,
             pickup_loot,
+            select_class,
+            set_skill_loadout,
+            cast_ultimate,
+            set_auto_ultimate,
+            set_environment_settings,
             equip_item,
             unequip_slot,
             sell_item,

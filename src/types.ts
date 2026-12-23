@@ -3,6 +3,8 @@ export type ItemRarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
 export type Facing = "left" | "right";
 export type HeroAnimState = "idle" | "run" | "attack";
 export type MonsterState = "idle" | "patrol" | "chase" | "attack";
+export type ClassId = "knight" | "archer" | "mage" | "assassin" | "summoner";
+export type EnvironmentTheme = "forest" | "cave" | "river";
 
 export interface DropEntry {
   item_id: string;
@@ -51,6 +53,7 @@ export interface ItemDef {
 export interface ZoneDef {
   id: string;
   name: string;
+  environment: EnvironmentTheme;
   description: string;
   min_level: number;
   recommended_level: number;
@@ -62,10 +65,50 @@ export interface ZoneDef {
   accent_color: string;
 }
 
+export interface ClassDef {
+  id: ClassId;
+  name: string;
+  title: string;
+  description: string;
+  color: string;
+  hp_mult: number;
+  atk_mult: number;
+  def_mult: number;
+  crit_rate_bonus: number;
+  speed_mult: number;
+  attack_range: number;
+  default_active_skills: string[];
+  default_ultimate_skill: string;
+}
+
+export interface SkillDef {
+  id: string;
+  class_id: ClassId;
+  name: string;
+  description: string;
+  is_ultimate: boolean;
+  cooldown_ms: number;
+  damage_mult: number;
+  aoe_radius: number;
+  hits: number;
+  guaranteed_crit: boolean;
+  heal_percent: number;
+  rage_gain: number;
+  vfx_type: string;
+  summon_kind: string | null;
+}
+
+export interface SkillLoadout {
+  active_skills: string[];
+  ultimate_skill: string;
+}
+
 export interface GameCatalog {
   zones: ZoneDef[];
   monsters: MonsterDef[];
   items: ItemDef[];
+  classes: ClassDef[];
+  skills: SkillDef[];
 }
 
 export interface InventoryItem {
@@ -85,15 +128,20 @@ export interface DerivedStats {
   def: number;
   crit_rate: number;
   crit_damage: number;
+  speed: number;
+  attack_range: number;
 }
 
 export interface PlayerState {
   name: string;
+  class_id: ClassId;
   level: number;
   exp: number;
   exp_to_next: number;
   gold: number;
   current_hp: number;
+  rage: number;
+  auto_ultimate: boolean;
   base_max_hp: number;
   base_atk: number;
   base_def: number;
@@ -104,8 +152,27 @@ export interface PlayerState {
   anim_state: HeroAnimState;
   equipment: EquipmentSlots;
   inventory: InventoryItem[];
+  class_loadouts: Record<string, SkillLoadout>;
   total_kills: number;
   total_clicks: number;
+}
+
+export interface SummonInstance {
+  uid: number;
+  kind: "wolf" | "spirit" | "golem" | string;
+  name: string;
+  x: number;
+  facing: Facing;
+  hp: number;
+  max_hp: number;
+  atk: number;
+  move_speed: number;
+  attack_range: number;
+  attack_cooldown_ms: number;
+  cooldown_remaining_ms: number;
+  remaining_life_ms: number;
+  max_life_ms: number;
+  anim_state: HeroAnimState;
 }
 
 export interface MonsterInstance {
@@ -159,6 +226,15 @@ export type CombatEvent =
       from_click: boolean;
     }
   | {
+      type: "skill_cast";
+      skill_id: string;
+      vfx_type: string;
+      caster_x: number;
+      target_x: number;
+      is_ultimate: boolean;
+      label: string;
+    }
+  | {
       type: "monster_died";
       uid: number;
       x: number;
@@ -182,12 +258,20 @@ export type CombatEvent =
       x: number;
     };
 
+export interface EnvironmentSettings {
+  visible: boolean;
+  opacity: number;
+}
+
 export interface GameSnapshot {
   player: PlayerState;
   derived_stats: DerivedStats;
   active_zone_id: string;
   monsters: MonsterInstance[];
+  summons: SummonInstance[];
   loots: DroppedLoot[];
+  skill_cooldowns: Record<string, number>;
+  environment: EnvironmentSettings;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;
