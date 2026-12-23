@@ -1,0 +1,78 @@
+{
+  "exp_curve": {
+    "base_exp": 150.0,
+    "early_growth": 1.24,
+    "pivot_level": 25,
+    "late_growth": 1.11,
+    "max_exponent_level": 80
+  },
+  "enhance": {
+    "max_level": 15,
+    "stat_per_level": 0.10,
+    "pity_bonus_per_fail": 0.12,
+    "rates_above_10": [0.80, 0.65, 0.50, 0.38, 0.28],
+    "rarity_base_cost": {
+      "common": 32.0,
+      "uncommon": 65.0,
+      "rare": 130.0,
+      "epic": 260.0,
+      "legendary": 480.0
+    },
+    "cost_exponent": 1.55,
+    "high_tier_cost_step": 0.35
+  },
+  "upgrades": {
+    "max_skill_level": 5,
+    "skill_base_gold": 160.0,
+    "skill_gold_growth": 1.9,
+    "max_talent_level": 20,
+    "talent_base_gold": 110.0,
+    "talent_gold_growth": 1.38
+  },
+  "drop_gating": {
+    "normal_level_buffer": 4,
+    "boss_level_buffer": 10,
+    "class_bias_chance": 0.55,
+    "normal_drop_chance": 0.12,
+    "elite_drop_chance": 0.45,
+    "boss_drop_chance": 1.0
+  },
+  "combat_balance": {
+    "normal_exp_scale": 0.45,
+    "normal_gold_scale": 0.50,
+    "common_uncommon_sell_mult": 0.70,
+    "melee_trap_damage_mult": 0.72,
+    "melee_aoe_damage_mult": 0.78,
+    "summon_lifesteal_ratio": 0.50,
+    "summon_passive_proc_chance": 0.35
+  },
+  "summons": {
+    "wolf": {
+      "name": "Sói Bóng Đêm",
+      "hp_mult": 0.75,
+      "atk_mult": 0.82,
+      "move_speed": 108.0,
+      "attack_range": 34.0,
+      "attack_cooldown_ms": 760,
+      "life_ms": 16000
+    },
+    "spirit": {
+      "name": "Tinh Linh Lửa",
+      "hp_mult": 0.65,
+      "atk_mult": 0.90,
+      "move_speed": 70.0,
+      "attack_range": 136.0,
+      "attack_cooldown_ms": 960,
+      "life_ms": 16000
+    },
+    "golem": {
+      "name": "Cổ Thần Golem",
+      "hp_mult": 1.55,
+      "atk_mult": 1.18,
+      "move_speed": 54.0,
+      "attack_range": 44.0,
+      "attack_cooldown_ms": 1320,
+      "life_ms": 18000
+    }
+  }
+}

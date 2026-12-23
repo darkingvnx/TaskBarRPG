@@ -31,6 +31,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test
+
       - name: Build Taskbar RPG for Windows
         run: npm run tauri build
 

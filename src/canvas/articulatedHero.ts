@@ -163,10 +163,21 @@ export class ArticulatedHeroRig {
   private castPulse = 0;
   private hurtShake = 0;
 
+  // V4.0 Geometry caches to avoid unnecessary Graphics.clear() + tessellation at 30fps
+  private lastBodyKey = "";
+  private lastHeadKey = "";
+  private lastWeaponKey = "";
+  private cachedTipX = 0;
+  private cachedTipY = -14;
+  private floorAuraWasEmpty = true;
+
   constructor() {
     this.floorAuraGfx.blendMode = "add";
     this.weaponTrailGfx.blendMode = "add";
     this.enhanceGfx.blendMode = "add";
+
+    // Static soft oval ground shadow (drawn ONCE instead of 30x/sec)
+    this.shadowGfx.ellipse(0, -1, 13, 3.2).fill({ color: 0x05070d, alpha: 0.46 });
 
     this.weaponPivot.addChild(this.weaponTrailGfx, this.weaponGfx, this.enhanceGfx);
     this.rigPivot.addChild(
@@ -227,23 +238,41 @@ export class ArticulatedHeroRig {
     // 2. Layer 2: Flowing Cape / Scarf
     this.drawFlowingCape(state, pal, isRunning);
 
-    // 3. Layer 3: Legs & 4-Tone Shaded Torso Armor
-    this.drawBodyAndLegs(pal, isRunning, isAttacking, isHurt);
+    // 3. Layer 3: Legs & 4-Tone Shaded Torso Armor (cached when idle/unchanged!)
+    const strideStep = isRunning ? Math.round(Math.sin(this.time * 14) * 5) : 0;
+    const bodyKey = `${state.classId}|${strideStep}|${isRunning ? 1 : 0}|${isAttacking ? 1 : 0}|${isHurt ? 1 : 0}`;
+    if (bodyKey !== this.lastBodyKey) {
+      this.lastBodyKey = bodyKey;
+      this.drawBodyAndLegs(pal, isRunning, isAttacking, isHurt);
+    }
 
-    // 4. Layer 4: Class-Signature Head / Helmet / Hood / Crown
-    this.drawHead(state.classId, pal, isHurt);
+    // 4. Layer 4: Class-Signature Head (cached; knight plume quantized to 8Hz)
+    const plumeBucket = state.classId === "knight" ? Math.floor(this.time * 8) % 16 : 0;
+    const headKey = `${state.classId}|${isHurt ? 1 : 0}|${plumeBucket}`;
+    if (headKey !== this.lastHeadKey) {
+      this.lastHeadKey = headKey;
+      this.drawHead(state.classId, pal, isHurt);
+    }
 
     // 5 & 6. Layers 5 & 6: Weapon Rig + Enhancement & Passive VFX
     this.drawWeaponAndEffects(state, pal, isRunning, isAttacking, isCasting, isHurt);
   }
 
   private drawShadowAndFloorAura(state: HeroRigState, pal: RigPalette): void {
-    this.shadowGfx.clear();
-    this.floorAuraGfx.clear();
+    const needsAura =
+      !state.isDead &&
+      (!state.weaponCompatible || state.level >= 10 || state.hasBuff || state.rageReady);
 
-    // Soft oval ground shadow
-    this.shadowGfx.ellipse(0, -1, 13, 3.2).fill({ color: 0x05070d, alpha: 0.46 });
-    if (state.isDead) return;
+    if (!needsAura) {
+      if (!this.floorAuraWasEmpty) {
+        this.floorAuraGfx.clear();
+        this.floorAuraWasEmpty = true;
+      }
+      return;
+    }
+
+    this.floorAuraWasEmpty = false;
+    this.floorAuraGfx.clear();
 
     // Incompatible weapon red pulsing warning ring
     if (!state.weaponCompatible) {
@@ -255,22 +284,20 @@ export class ArticulatedHeroRig {
     }
 
     // Rotating light ring for high-level (Lv.10+), buffed, or full-rage Hero
-    if (state.level >= 10 || state.hasBuff || state.rageReady) {
-      const col = state.rageReady ? 0xfacc15 : state.hasBuff ? 0xf97316 : pal.hi;
-      const alpha = state.rageReady ? 0.65 : 0.42;
-      const r = state.rageReady ? 17 : 15;
+    const col = state.rageReady ? 0xfacc15 : state.hasBuff ? 0xf97316 : pal.hi;
+    const alpha = state.rageReady ? 0.65 : 0.42;
+    const r = state.rageReady ? 17 : 15;
+    this.floorAuraGfx
+      .ellipse(0, -1.5, r, 4.2)
+      .stroke({ color: col, width: 1.6, alpha });
+    // Rotating runic ticks on floor ring
+    for (let i = 0; i < 4; i++) {
+      const ang = this.time * 2.4 + (i * Math.PI) / 2;
+      const rx = Math.cos(ang) * r;
+      const ry = -1.5 + Math.sin(ang) * 4.2;
       this.floorAuraGfx
-        .ellipse(0, -1.5, r, 4.2)
-        .stroke({ color: col, width: 1.6, alpha });
-      // Rotating runic ticks on floor ring
-      for (let i = 0; i < 4; i++) {
-        const ang = this.time * 2.4 + (i * Math.PI) / 2;
-        const rx = Math.cos(ang) * r;
-        const ry = -1.5 + Math.sin(ang) * 4.2;
-        this.floorAuraGfx
-          .circle(rx, ry, 1.6)
-          .fill({ color: 0xffffff, alpha: alpha * 1.2 });
-      }
+        .circle(rx, ry, 1.6)
+        .fill({ color: 0xffffff, alpha: alpha * 1.2 });
     }
   }
 
@@ -481,7 +508,6 @@ export class ArticulatedHeroRig {
     const wg = this.weaponGfx;
     const tg = this.weaponTrailGfx;
     const eg = this.enhanceGfx;
-    wg.clear();
     tg.clear();
     eg.clear();
 
@@ -540,12 +566,16 @@ export class ArticulatedHeroRig {
     this.weaponPivot.y = pivotY;
     this.weaponPivot.rotation = rot;
 
-    // Blade length hint used for +7/+12/+15 glow & trail placement
-    let tipX = 0;
-    let tipY = -14;
+    // Blade length hint used for +7/+12/+15 glow & trail placement (cached across frames!)
+    const weaponKey = `${state.classId}|${wtype}|${rarityCol}|${enh}|${isBow && isAttacking ? 1 : 0}`;
+    if (weaponKey !== this.lastWeaponKey) {
+      this.lastWeaponKey = weaponKey;
+      wg.clear();
+      let tipX = 0;
+      let tipY = -14;
 
-    // Draw exact WeaponType shape!
-    switch (wtype) {
+      // Draw exact WeaponType shape!
+      switch (wtype) {
       case "sword": {
         // Knight Heater Shield on off-hand (drawn in body space via offset)
         if (state.classId === "knight") {
@@ -773,17 +803,25 @@ export class ArticulatedHeroRig {
           .fill({ color: 0xfacc15 })
           .stroke({ color: OUTLINE, width: 1.0 });
         wg.circle(0, -9.5, 1.5).fill({ color: 0x2dd4bf });
-        // Subtle chime rings
-        const chime = (this.time * 2.5) % 1;
-        eg.circle(0, -13, 5 + chime * 6).stroke({
-          color: 0x5eead4,
-          width: 1.2,
-          alpha: (1 - chime) * 0.65,
-        });
         tipX = 0;
         tipY = -13;
         break;
       }
+      }
+      this.cachedTipX = tipX;
+      this.cachedTipY = tipY;
+    }
+
+    const tipX = this.cachedTipX;
+    const tipY = this.cachedTipY;
+
+    if (wtype === "spirit_bell" && !state.isDead) {
+      const chime = (this.time * 2.5) % 1;
+      eg.circle(0, -13, 5 + chime * 6).stroke({
+        color: 0x5eead4,
+        width: 1.2,
+        alpha: (1 - chime) * 0.65,
+      });
     }
 
     if (state.isDead || !state.weaponCompatible) return;

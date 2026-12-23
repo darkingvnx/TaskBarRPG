@@ -242,6 +242,11 @@ export const tauriBridge = {
     return listen<GameSnapshot>("game-tick", (e) => handler(e.payload));
   },
 
+  async onGameTickDelta(handler: (packet: import("./types").GameTickPacket) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<import("./types").GameTickPacket>("game-tick-delta", (e) => handler(e.payload));
+  },
+
   async onDockMetricsChanged(handler: (metrics: DockMetrics) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<DockMetrics>("dock-metrics-changed", (e) => handler(e.payload));

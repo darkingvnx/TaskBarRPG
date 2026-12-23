@@ -322,10 +322,58 @@ async function bootstrap(): Promise<void> {
     void tauriBridge.updateHitboxes(rects);
   };
 
+  let currentSnapshot: GameSnapshot | null = null;
+
   const applyAll = (snap: GameSnapshot) => {
+    currentSnapshot = snap;
     lastHeroX = snap.player.x;
     renderer.applySnapshot(snap);
     popup.updateSnapshot(snap);
+    pushInteractiveHitboxes(false);
+  };
+
+  const applyDeltaPacket = (packet: import("./types").GameTickPacket) => {
+    const d = packet.delta;
+    if (packet.full_snapshot) {
+      applyAll({ ...packet.full_snapshot, events: d.events });
+      return;
+    }
+    if (!currentSnapshot) return;
+    // Patch dynamic 30Hz fields in-place without re-serializing heavy inventory/shop/bounties!
+    const base = currentSnapshot;
+    const p = base.player;
+    p.x = d.player_x;
+    p.facing = d.player_facing;
+    p.anim_state = d.player_anim_state;
+    p.current_hp = d.current_hp;
+    p.exp = d.exp;
+    p.gold = d.gold;
+    p.rage = d.rage;
+    p.ultimate_cooldown_ms = d.ultimate_cooldown_ms;
+    p.respawn_remaining_ms = d.respawn_remaining_ms;
+    p.consumables.atk_buff_remaining_ms = d.atk_buff_remaining_ms;
+    p.consumables.luck_buff_remaining_ms = d.luck_buff_remaining_ms;
+    p.consumables.potion_cooldown_ms = d.potion_cooldown_ms;
+    p.total_kills = d.total_kills;
+    p.total_clicks = d.total_clicks;
+    base.monsters = d.monsters;
+    base.summons = d.summons;
+    base.loots = d.loots;
+    base.ground_traps = d.ground_traps;
+    base.skill_cooldowns = d.skill_cooldowns;
+    base.threat_level = d.threat_level;
+    base.threat_next_ms = d.threat_next_ms;
+    base.boss_spawn_remaining_ms = d.boss_spawn_remaining_ms;
+    base.shop.refresh_remaining_ms = d.shop_refresh_remaining_ms;
+    base.events = d.events;
+    base.paused = d.paused;
+    base.playfield_width = d.playfield_width;
+    base.hero_hit_flash_ms = d.hero_hit_flash_ms;
+    base.state_revision = d.state_revision;
+
+    lastHeroX = p.x;
+    renderer.applySnapshot(base);
+    popup.updateSnapshot(base);
     pushInteractiveHitboxes(false);
   };
 
@@ -553,6 +601,10 @@ async function bootstrap(): Promise<void> {
 
     await tauriBridge.onGameTick((snap) => {
       applyAll(snap);
+    });
+
+    await tauriBridge.onGameTickDelta((packet) => {
+      applyDeltaPacket(packet);
     });
 
     const initial = await tauriBridge.getGameState();

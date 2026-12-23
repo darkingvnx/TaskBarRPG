@@ -10,6 +10,7 @@ export interface ClassAnimSet {
 
 export interface SpriteBank {
   heroes: Record<ClassId, ClassAnimSet>;
+  customHeroes: Partial<Record<ClassId, boolean>>;
   summons: Record<string, Texture[]>;
   monsters: Record<string, Texture[]>;
   items: Record<string, Texture>;
@@ -551,6 +552,7 @@ export function buildPlaceholderSpriteBank(): SpriteBank {
 
   return {
     heroes,
+    customHeroes: {},
     summons: {
       wolf: [0, 1, 2, 3].map((f) => drawSummon64("wolf", f)),
       spirit: [0, 1, 2, 3].map((f) => drawSummon64("spirit", f)),

@@ -324,6 +324,179 @@ pub struct SkillLoadout {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpCurveConfig {
+    pub base_exp: f64,
+    pub early_growth: f64,
+    pub pivot_level: u32,
+    pub late_growth: f64,
+    pub max_exponent_level: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RarityBaseCost {
+    pub common: f64,
+    pub uncommon: f64,
+    pub rare: f64,
+    pub epic: f64,
+    pub legendary: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnhanceBalanceConfig {
+    pub max_level: u8,
+    pub stat_per_level: f32,
+    pub pity_bonus_per_fail: f32,
+    pub rates_above_10: Vec<f32>,
+    pub rarity_base_cost: RarityBaseCost,
+    pub cost_exponent: f64,
+    pub high_tier_cost_step: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpgradeBalanceConfig {
+    pub max_skill_level: u8,
+    pub skill_base_gold: f64,
+    pub skill_gold_growth: f64,
+    pub max_talent_level: u8,
+    pub talent_base_gold: f64,
+    pub talent_gold_growth: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DropGatingConfig {
+    pub normal_level_buffer: u32,
+    pub boss_level_buffer: u32,
+    pub class_bias_chance: f32,
+    pub normal_drop_chance: f32,
+    pub elite_drop_chance: f32,
+    pub boss_drop_chance: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CombatBalanceConfig {
+    pub normal_exp_scale: f32,
+    pub normal_gold_scale: f32,
+    pub common_uncommon_sell_mult: f32,
+    pub melee_trap_damage_mult: f32,
+    pub melee_aoe_damage_mult: f32,
+    pub summon_lifesteal_ratio: f32,
+    pub summon_passive_proc_chance: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SummonBalanceDef {
+    pub name: String,
+    pub hp_mult: f32,
+    pub atk_mult: f32,
+    pub move_speed: f32,
+    pub attack_range: f32,
+    pub attack_cooldown_ms: u32,
+    pub life_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BalanceConfig {
+    pub exp_curve: ExpCurveConfig,
+    pub enhance: EnhanceBalanceConfig,
+    pub upgrades: UpgradeBalanceConfig,
+    pub drop_gating: DropGatingConfig,
+    pub combat_balance: CombatBalanceConfig,
+    pub summons: HashMap<String, SummonBalanceDef>,
+}
+
+impl Default for BalanceConfig {
+    fn default() -> Self {
+        let mut summons = HashMap::new();
+        summons.insert(
+            "wolf".to_string(),
+            SummonBalanceDef {
+                name: "Sói Bóng Đêm".to_string(),
+                hp_mult: 0.75,
+                atk_mult: 0.82,
+                move_speed: 108.0,
+                attack_range: 34.0,
+                attack_cooldown_ms: 760,
+                life_ms: 16000,
+            },
+        );
+        summons.insert(
+            "spirit".to_string(),
+            SummonBalanceDef {
+                name: "Tinh Linh Lửa".to_string(),
+                hp_mult: 0.65,
+                atk_mult: 0.90,
+                move_speed: 70.0,
+                attack_range: 136.0,
+                attack_cooldown_ms: 960,
+                life_ms: 16000,
+            },
+        );
+        summons.insert(
+            "golem".to_string(),
+            SummonBalanceDef {
+                name: "Cổ Thần Golem".to_string(),
+                hp_mult: 1.55,
+                atk_mult: 1.18,
+                move_speed: 54.0,
+                attack_range: 44.0,
+                attack_cooldown_ms: 1320,
+                life_ms: 18000,
+            },
+        );
+        Self {
+            exp_curve: ExpCurveConfig {
+                base_exp: 150.0,
+                early_growth: 1.24,
+                pivot_level: 25,
+                late_growth: 1.11,
+                max_exponent_level: 80,
+            },
+            enhance: EnhanceBalanceConfig {
+                max_level: 15,
+                stat_per_level: 0.10,
+                pity_bonus_per_fail: 0.12,
+                rates_above_10: vec![0.80, 0.65, 0.50, 0.38, 0.28],
+                rarity_base_cost: RarityBaseCost {
+                    common: 32.0,
+                    uncommon: 65.0,
+                    rare: 130.0,
+                    epic: 260.0,
+                    legendary: 480.0,
+                },
+                cost_exponent: 1.55,
+                high_tier_cost_step: 0.35,
+            },
+            upgrades: UpgradeBalanceConfig {
+                max_skill_level: 5,
+                skill_base_gold: 160.0,
+                skill_gold_growth: 1.9,
+                max_talent_level: 20,
+                talent_base_gold: 110.0,
+                talent_gold_growth: 1.38,
+            },
+            drop_gating: DropGatingConfig {
+                normal_level_buffer: 4,
+                boss_level_buffer: 10,
+                class_bias_chance: 0.55,
+                normal_drop_chance: 0.12,
+                elite_drop_chance: 0.45,
+                boss_drop_chance: 1.0,
+            },
+            combat_balance: CombatBalanceConfig {
+                normal_exp_scale: 0.45,
+                normal_gold_scale: 0.50,
+                common_uncommon_sell_mult: 0.70,
+                melee_trap_damage_mult: 0.72,
+                melee_aoe_damage_mult: 0.78,
+                summon_lifesteal_ratio: 0.50,
+                summon_passive_proc_chance: 0.35,
+            },
+            summons,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameCatalog {
     pub zones: Vec<ZoneDef>,
     pub monsters: Vec<MonsterDef>,
@@ -332,6 +505,8 @@ pub struct GameCatalog {
     pub skills: Vec<SkillDef>,
     #[serde(default)]
     pub monster_skills: Vec<MonsterSkillDef>,
+    #[serde(default)]
+    pub balance: BalanceConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,6 +515,8 @@ pub struct InventoryItem {
     pub item_id: String,
     #[serde(default)]
     pub enhance_level: u8,
+    #[serde(default)]
+    pub enhance_pity: u8,
     #[serde(default)]
     pub affixes: Vec<ItemAffix>,
     #[serde(default)]
@@ -891,6 +1068,49 @@ pub struct GameSnapshot {
     pub paused: bool,
     pub playfield_width: f32,
     pub hero_hit_flash_ms: u32,
+    #[serde(default)]
+    pub state_revision: u64,
+}
+
+/// Lightweight 30Hz dynamic delta packet (excludes heavy inventory/shop/loadouts/bounties
+/// unless `state_revision` has bumped and `full_snapshot` is attached).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameTickDelta {
+    pub state_revision: u64,
+    pub player_x: f32,
+    pub player_facing: Facing,
+    pub player_anim_state: HeroAnimState,
+    pub current_hp: i32,
+    pub exp: u64,
+    pub gold: u64,
+    pub rage: f32,
+    pub ultimate_cooldown_ms: u32,
+    pub respawn_remaining_ms: u32,
+    pub atk_buff_remaining_ms: u32,
+    pub luck_buff_remaining_ms: u32,
+    pub potion_cooldown_ms: u32,
+    pub total_kills: u64,
+    pub total_clicks: u64,
+    pub monsters: Vec<MonsterInstance>,
+    pub summons: Vec<SummonInstance>,
+    pub loots: Vec<DroppedLoot>,
+    pub ground_traps: Vec<GroundTrap>,
+    pub skill_cooldowns: HashMap<String, u32>,
+    pub threat_level: u32,
+    pub threat_next_ms: u32,
+    pub boss_spawn_remaining_ms: u32,
+    pub shop_refresh_remaining_ms: u32,
+    pub events: Vec<CombatEvent>,
+    pub paused: bool,
+    pub playfield_width: f32,
+    pub hero_hit_flash_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameTickPacket {
+    pub delta: GameTickDelta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_snapshot: Option<GameSnapshot>,
 }
 
 fn default_shop_level() -> u32 {
@@ -911,6 +1131,8 @@ pub struct SaveData {
     pub vfx_settings: VfxSettings,
     #[serde(default = "default_shop_level")]
     pub shop_level: u32,
+    #[serde(default)]
+    pub last_saved_unix_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

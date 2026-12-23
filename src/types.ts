@@ -178,6 +178,79 @@ export interface SkillLoadout {
   ultimate_skill: string;
 }
 
+export interface ExpCurveConfig {
+  base_exp: number;
+  early_growth: number;
+  pivot_level: number;
+  late_growth: number;
+  max_exponent_level: number;
+}
+
+export interface RarityBaseCost {
+  common: number;
+  uncommon: number;
+  rare: number;
+  epic: number;
+  legendary: number;
+}
+
+export interface EnhanceBalanceConfig {
+  max_level: number;
+  stat_per_level: number;
+  pity_bonus_per_fail: number;
+  rates_above_10: number[];
+  rarity_base_cost: RarityBaseCost;
+  cost_exponent: number;
+  high_tier_cost_step: number;
+}
+
+export interface UpgradeBalanceConfig {
+  max_skill_level: number;
+  skill_base_gold: number;
+  skill_gold_growth: number;
+  max_talent_level: number;
+  talent_base_gold: number;
+  talent_gold_growth: number;
+}
+
+export interface DropGatingConfig {
+  normal_level_buffer: number;
+  boss_level_buffer: number;
+  class_bias_chance: number;
+  normal_drop_chance: number;
+  elite_drop_chance: number;
+  boss_drop_chance: number;
+}
+
+export interface CombatBalanceConfig {
+  normal_exp_scale: number;
+  normal_gold_scale: number;
+  common_uncommon_sell_mult: number;
+  melee_trap_damage_mult: number;
+  melee_aoe_damage_mult: number;
+  summon_lifesteal_ratio: number;
+  summon_passive_proc_chance: number;
+}
+
+export interface SummonBalanceDef {
+  name: string;
+  hp_mult: number;
+  atk_mult: number;
+  move_speed: number;
+  attack_range: number;
+  attack_cooldown_ms: number;
+  life_ms: number;
+}
+
+export interface BalanceConfig {
+  exp_curve: ExpCurveConfig;
+  enhance: EnhanceBalanceConfig;
+  upgrades: UpgradeBalanceConfig;
+  drop_gating: DropGatingConfig;
+  combat_balance: CombatBalanceConfig;
+  summons: Record<string, SummonBalanceDef>;
+}
+
 export interface GameCatalog {
   zones: ZoneDef[];
   monsters: MonsterDef[];
@@ -185,12 +258,14 @@ export interface GameCatalog {
   classes: ClassDef[];
   skills: SkillDef[];
   monster_skills?: MonsterSkillDef[];
+  balance?: BalanceConfig;
 }
 
 export interface InventoryItem {
   instance_id: string;
   item_id: string;
   enhance_level: number;
+  enhance_pity?: number;
   affixes: ItemAffix[];
   weapon_passive: WeaponPassive | null;
   locked: boolean;
@@ -557,6 +632,43 @@ export interface GameSnapshot {
   paused: boolean;
   playfield_width: number;
   hero_hit_flash_ms: number;
+  state_revision?: number;
+}
+
+export interface GameTickDelta {
+  state_revision: number;
+  player_x: number;
+  player_facing: Facing;
+  player_anim_state: HeroAnimState;
+  current_hp: number;
+  exp: number;
+  gold: number;
+  rage: number;
+  ultimate_cooldown_ms: number;
+  respawn_remaining_ms: number;
+  atk_buff_remaining_ms: number;
+  luck_buff_remaining_ms: number;
+  potion_cooldown_ms: number;
+  total_kills: number;
+  total_clicks: number;
+  monsters: MonsterInstance[];
+  summons: SummonInstance[];
+  loots: DroppedLoot[];
+  ground_traps: GroundTrap[];
+  skill_cooldowns: Record<string, number>;
+  threat_level: number;
+  threat_next_ms: number;
+  boss_spawn_remaining_ms: number;
+  shop_refresh_remaining_ms: number;
+  events: CombatEvent[];
+  paused: boolean;
+  playfield_width: number;
+  hero_hit_flash_ms: number;
+}
+
+export interface GameTickPacket {
+  delta: GameTickDelta;
+  full_snapshot?: GameSnapshot | null;
 }
 
 export interface ActionOutcome {

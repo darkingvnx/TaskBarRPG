@@ -65,6 +65,7 @@ export async function loadSpriteBank(): Promise<SpriteBank> {
         run: ensureNearest(chosen.animations.run),
         attack: ensureNearest(chosen.animations.attack),
       };
+      bank.customHeroes[cid] = true;
     }
   }
 

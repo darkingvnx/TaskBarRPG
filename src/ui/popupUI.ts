@@ -1,20 +1,37 @@
 import { renderClassAvatarDataUrl } from "../canvas/spriteLoader";
 import type {
-  AffixKind,
   ClassId,
   EquipSlot,
   GameCatalog,
   GameSnapshot,
   HitRect,
   InventoryItem,
-  ItemAffix,
   ItemDef,
   ItemRarity,
   SkillDef,
   TalentBranch,
-  WeaponPassive,
-  WeaponType,
 } from "../types";
+import {
+  ALL_SLOTS,
+  POPUP_HEIGHT,
+  POPUP_WIDTH,
+  PASSIVE_LABELS,
+  RARITY_STYLES,
+  SET_LABELS,
+  SLOT_ICONS,
+  SLOT_LABELS,
+  TIER_ROMAN,
+  WEAPON_LABELS,
+  WEAPON_OWNER_CLASS,
+  enhanceRatePct,
+  escapeHtml,
+  formatAffix,
+  formatDiff,
+  formatTimeMMSS,
+  phaseBadge,
+  skillUpgradeGoldCost,
+  talentUpgradeGoldCost,
+} from "./popupConstants";
 
 export type PopupTab = "inventory" | "shop" | "skills" | "map_settings";
 type ShopSubTab = "gear" | "consumables";
@@ -70,184 +87,9 @@ export interface PopupCallbacks {
   onBoundsChange: (rect: HitRect | null) => void;
 }
 
-const POPUP_WIDTH = 880;
-const POPUP_HEIGHT = 276;
 const MAX_ENHANCE = 15;
 const MAX_SKILL_LEVEL = 5;
 const MAX_TALENT_LEVEL = 20;
-
-const ALL_SLOTS: EquipSlot[] = ["weapon", "armor", "helmet", "boots", "ring", "amulet"];
-
-const RARITY_STYLES: Record<
-  ItemRarity,
-  { border: string; text: string; badge: string; label: string }
-> = {
-  common: {
-    border: "border-zinc-500/70",
-    text: "text-zinc-200",
-    badge: "bg-zinc-700 text-zinc-200",
-    label: "Trắng",
-  },
-  uncommon: {
-    border: "border-emerald-500/80",
-    text: "text-emerald-300",
-    badge: "bg-emerald-950 text-emerald-300",
-    label: "Xanh lá",
-  },
-  rare: {
-    border: "border-sky-500/80",
-    text: "text-sky-300",
-    badge: "bg-sky-950 text-sky-300",
-    label: "Xanh dương",
-  },
-  epic: {
-    border: "border-purple-500/80",
-    text: "text-purple-300",
-    badge: "bg-purple-950 text-purple-300",
-    label: "Tím",
-  },
-  legendary: {
-    border: "border-amber-400/90",
-    text: "text-amber-300",
-    badge: "bg-amber-950 text-amber-300",
-    label: "Cam",
-  },
-};
-
-const SLOT_LABELS: Record<EquipSlot, string> = {
-  weapon: "Vũ khí",
-  armor: "Áo giáp",
-  helmet: "Mũ",
-  boots: "Giày",
-  ring: "Nhẫn",
-  amulet: "Cổ vật",
-};
-
-const SLOT_ICONS: Record<EquipSlot, string> = {
-  weapon: "⚔",
-  armor: "🛡",
-  helmet: "🪖",
-  boots: "🥾",
-  ring: "💍",
-  amulet: "📿",
-};
-
-const WEAPON_LABELS: Record<WeaponType, string> = {
-  sword: "Kiếm",
-  greatsword: "Trọng Kiếm",
-  spear: "Thương",
-  longbow: "Trường Cung",
-  crossbow: "Nỏ",
-  twin_bow: "Song Cung",
-  staff: "Trượng",
-  wand: "Đũa Phép",
-  grimoire: "Sách Phép",
-  dagger: "Dao Găm",
-  twin_blades: "Song Đao",
-  katana: "Kiếm Nhật",
-  scepter: "Quyền Trượng",
-  spirit_bell: "Chuông Linh Hồn",
-  ancient_tome: "Cổ Thư",
-};
-
-const WEAPON_OWNER_CLASS: Record<WeaponType, ClassId> = {
-  sword: "knight",
-  greatsword: "knight",
-  spear: "knight",
-  longbow: "archer",
-  crossbow: "archer",
-  twin_bow: "archer",
-  staff: "mage",
-  wand: "mage",
-  grimoire: "mage",
-  dagger: "assassin",
-  twin_blades: "assassin",
-  katana: "assassin",
-  scepter: "summoner",
-  spirit_bell: "summoner",
-  ancient_tome: "summoner",
-};
-
-const PASSIVE_LABELS: Record<WeaponPassive, string> = {
-  frost_strike: "❄ Băng Kích (Làm chậm 30%)",
-  venom_edge: "☠ Lưỡi Độc (Độc theo thời gian)",
-  chain_lightning: "⚡ Sét Lan (Lan 45% DMG quái bên)",
-  blood_crit: "🩸 Huyết Bạo (Crit hồi 4% HP)",
-  armor_break: "🛡 Phá Giáp (-25% Giáp quái)",
-  bleed_slash: "🔪 Huyết Trảm (Chảy máu cộng dồn)",
-};
-
-const SET_LABELS: Record<string, string> = {
-  warlord: "Bộ Chiến Thần",
-  shadow: "Bộ Sát Ảnh",
-  fortune: "Bộ Hoàng Kim",
-};
-
-const AFFIX_LABELS: Record<AffixKind, string> = {
-  lifesteal: "Hút máu",
-  attack_speed: "Tốc đánh",
-  gold_find: "Vàng rơi",
-  crit_rate: "Chí mạng",
-  cooldown_reduction: "Giảm hồi chiêu",
-  magic_find: "Magic Find",
-};
-
-const TIER_ROMAN = ["", "I", "II", "III", "IV", "V"];
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function formatTimeMMSS(ms: number): string {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-function formatDiff(diff: number, suffix = ""): string {
-  if (Math.abs(diff) < 0.0001) return "";
-  const sign = diff > 0 ? "+" : "";
-  const cls = diff > 0 ? "text-emerald-400" : "text-rose-400";
-  const val = Number.isInteger(diff) ? `${diff}` : diff.toFixed(1);
-  return `<span class="${cls} ml-0.5 font-bold">(${sign}${val}${suffix})</span>`;
-}
-
-function formatAffix(af: ItemAffix): string {
-  const label = AFFIX_LABELS[af.kind] ?? af.kind;
-  return `+${(af.value * 100).toFixed(1)}% ${label}`;
-}
-
-function phaseBadge(phaseId: string): { icon: string; cls: string } {
-  switch (phaseId) {
-    case "dawn":
-      return { icon: "☀", cls: "bg-amber-950/80 border-amber-400/50 text-amber-300" };
-    case "treasure_hunt":
-      return { icon: "💰", cls: "bg-yellow-950/80 border-yellow-400/60 text-yellow-300" };
-    case "elite_wave":
-      return { icon: "⚡", cls: "bg-orange-950/80 border-orange-400/60 text-orange-300" };
-    default:
-      return { icon: "🩸", cls: "bg-rose-950/80 border-rose-400/60 text-rose-300" };
-  }
-}
-
-function enhanceRatePct(nextLevel: number): number {
-  if (nextLevel <= 10) return 100;
-  const table: Record<number, number> = { 11: 80, 12: 65, 13: 50, 14: 38, 15: 28 };
-  return table[nextLevel] ?? 28;
-}
-
-function skillUpgradeGoldCost(curLv: number): number {
-  return Math.round(160 * Math.pow(1.9, Math.max(1, curLv) - 1));
-}
-
-function talentUpgradeGoldCost(curRank: number): number {
-  return Math.round(110 * Math.pow(1.38, curRank));
-}
 
 export class PopupUI {
   private container: HTMLElement;
@@ -380,12 +222,14 @@ export class PopupUI {
     const invKey = p.inventory
       .map(
         (i) =>
-          `${i.instance_id}:${i.enhance_level}:${i.locked ? 1 : 0}:${i.affixes.length}:${i.weapon_passive ?? ""}`
+          `${i.instance_id}:${i.enhance_level}:${i.enhance_pity ?? 0}:${i.locked ? 1 : 0}:${i.affixes.length}:${i.weapon_passive ?? ""}`
       )
       .join(",");
     const eqKey = ALL_SLOTS.map((s) => {
       const e = p.equipment[s];
-      return e ? `${e.instance_id}:${e.enhance_level}:${e.weapon_passive ?? ""}` : "";
+      return e
+        ? `${e.instance_id}:${e.enhance_level}:${e.enhance_pity ?? 0}:${e.weapon_passive ?? ""}`
+        : "";
     }).join(",");
     const shopKey = `${snapshot.shop.level}|${snapshot.shop.offers
       .map((o) => `${o.offer_id}:${o.sold ? 1 : 0}`)
@@ -502,16 +346,19 @@ export class PopupUI {
   private calcItemSellPrice(item: InventoryItem): number {
     const def = this.itemMap.get(item.item_id);
     const base = def?.sell_value ?? 10;
-    const rarityMult = def && (def.rarity === "common" || def.rarity === "uncommon") ? 0.7 : 1.0;
+    const cuMult = this.catalog?.balance?.combat_balance.common_uncommon_sell_mult ?? 0.7;
+    const rarityMult = def && (def.rarity === "common" || def.rarity === "uncommon") ? cuMult : 1.0;
     const enhMult = 1 + 0.15 * item.enhance_level;
     const shopMult = 1 + (this.snapshot?.shop.sell_bonus_pct ?? 0) / 100;
     return Math.max(1, Math.round(base * rarityMult * enhMult * shopMult));
   }
 
   private calcEnhanceCost(item: InventoryItem): number | null {
-    if (item.enhance_level >= MAX_ENHANCE) return null;
+    const cfg = this.catalog?.balance?.enhance;
+    const maxLv = cfg?.max_level ?? MAX_ENHANCE;
+    if (item.enhance_level >= maxLv) return null;
     const rarity = this.itemMap.get(item.item_id)?.rarity ?? "common";
-    const baseMap: Record<ItemRarity, number> = {
+    const baseMap: Record<ItemRarity, number> = cfg?.rarity_base_cost ?? {
       common: 32,
       uncommon: 65,
       rare: 130,
@@ -519,8 +366,10 @@ export class PopupUI {
       legendary: 480,
     };
     const next = item.enhance_level + 1;
-    const hiMult = next > 10 ? 1 + (next - 10) * 0.35 : 1;
-    return Math.round(baseMap[rarity] * Math.pow(next, 1.55) * hiMult);
+    const step = cfg?.high_tier_cost_step ?? 0.35;
+    const exp = cfg?.cost_exponent ?? 1.55;
+    const hiMult = next > 10 ? 1 + (next - 10) * step : 1;
+    return Math.round(baseMap[rarity] * Math.pow(next, exp) * hiMult);
   }
 
   private calcReforgeCost(item: InventoryItem): number | null {
@@ -1386,7 +1235,7 @@ export class PopupUI {
         <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll grid grid-cols-2 gap-1.5 content-start pr-0.5">
           ${branches
             .map((b) => {
-              const gCost = talentUpgradeGoldCost(b.rank);
+              const gCost = talentUpgradeGoldCost(b.rank, this.catalog?.balance);
               const maxed = b.rank >= MAX_TALENT_LEVEL;
               return `
                 <div class="p-1.5 rounded bg-rpg-card border ${b.cls} flex flex-col justify-between gap-1">
@@ -1639,7 +1488,10 @@ export class PopupUI {
         const sellVal = this.calcItemSellPrice(entry);
         const enhCost = this.calcEnhanceCost(entry);
         const refCost = this.calcReforgeCost(entry);
-        const nextRate = enhanceRatePct(entry.enhance_level + 1);
+        const pity = entry.enhance_pity ?? 0;
+        const nextRate = enhanceRatePct(entry.enhance_level + 1, pity, this.catalog?.balance);
+        const reqLv = def.req_level ?? 1;
+        const levelLocked = snap.player.level < reqLv;
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
@@ -1649,14 +1501,23 @@ export class PopupUI {
                 }</span>
                 <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold ${st.badge}">${st.label}</span>
               </div>
+              ${
+                levelLocked
+                  ? `<div class="mt-0.5 px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-500/60 text-[8.5px] font-bold text-rose-300">🔒 Yêu cầu Lv.${reqLv} (hiện tại Lv.${snap.player.level})</div>`
+                  : ""
+              }
               ${this.renderItemStatsAndAffixes(entry, def, true)}
             </div>
             <div class="space-y-1 pt-1 shrink-0">
               <div class="flex gap-1">
-                <button data-action="equip" data-id="${entry.instance_id}" class="flex-1 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[9.5px]">Mặc</button>
+                <button data-action="equip" data-id="${entry.instance_id}" ${levelLocked ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[9.5px] ${
+                  levelLocked
+                    ? "bg-slate-800 text-rose-300/80 border border-rose-500/40 cursor-not-allowed"
+                    : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                }">${levelLocked ? `🔒 Lv.${reqLv}` : "Mặc"}</button>
                 <button data-action="enhance-inv" data-id="${entry.instance_id}" ${enhCost === null ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[9px] ${
                   enhCost !== null ? "bg-purple-600 hover:bg-purple-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
-                }">${enhCost !== null ? `+1 (${enhCost}🪙${nextRate < 100 ? ` ${nextRate}%` : ""})` : "MAX +15"}</button>
+                }">${enhCost !== null ? `+1 (${enhCost}🪙${nextRate < 100 || pity > 0 ? ` ${nextRate}%` : ""}${pity > 0 ? `★` : ""})` : "MAX +15"}</button>
               </div>
               <div class="flex gap-1">
                 ${
@@ -1687,7 +1548,8 @@ export class PopupUI {
         const st = RARITY_STYLES[def.rarity];
         const enhCost = this.calcEnhanceCost(eq);
         const refCost = this.calcReforgeCost(eq);
-        const nextRate = enhanceRatePct(eq.enhance_level + 1);
+        const pity = eq.enhance_pity ?? 0;
+        const nextRate = enhanceRatePct(eq.enhance_level + 1, pity, this.catalog?.balance);
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
@@ -1703,7 +1565,7 @@ export class PopupUI {
               <div class="flex gap-1">
                 <button data-action="enhance-eq" data-slot="${sel.slot}" ${enhCost === null ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[9px] ${
                   enhCost !== null ? "bg-purple-600 hover:bg-purple-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
-                }">${enhCost !== null ? `Cường hóa +1 (${enhCost}🪙${nextRate < 100 ? ` ${nextRate}%` : ""})` : "MAX +15"}</button>
+                }">${enhCost !== null ? `Cường hóa +1 (${enhCost}🪙${nextRate < 100 || pity > 0 ? ` ${nextRate}%` : ""}${pity > 0 ? `★` : ""})` : "MAX +15"}</button>
                 <button data-action="unequip" data-slot="${sel.slot}" class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-[9.5px]">Tháo</button>
               </div>
               ${
@@ -1755,7 +1617,7 @@ export class PopupUI {
           : (loadout?.active_skills ?? []).includes(sk.id);
         const curLv = p.skill_levels?.[sk.id] ?? 1;
         const maxed = curLv >= MAX_SKILL_LEVEL;
-        const gCost = skillUpgradeGoldCost(curLv);
+        const gCost = skillUpgradeGoldCost(curLv, this.catalog?.balance);
         const pref = sk.preferred_weapons ?? [];
         const matched =
           pref.length === 0 || (st.equipped_weapon_type !== null && pref.includes(st.equipped_weapon_type));

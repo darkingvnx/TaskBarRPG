@@ -1,0 +1,198 @@
+import type {
+  AffixKind,
+  BalanceConfig,
+  ClassId,
+  EquipSlot,
+  ItemAffix,
+  ItemRarity,
+  WeaponPassive,
+  WeaponType,
+} from "../types";
+
+export const POPUP_WIDTH = 880;
+export const POPUP_HEIGHT = 276;
+
+export const ALL_SLOTS: EquipSlot[] = ["weapon", "armor", "helmet", "boots", "ring", "amulet"];
+
+export const RARITY_STYLES: Record<
+  ItemRarity,
+  { border: string; text: string; badge: string; label: string }
+> = {
+  common: {
+    border: "border-zinc-500/70",
+    text: "text-zinc-200",
+    badge: "bg-zinc-700 text-zinc-200",
+    label: "Trắng",
+  },
+  uncommon: {
+    border: "border-emerald-500/80",
+    text: "text-emerald-300",
+    badge: "bg-emerald-950 text-emerald-300",
+    label: "Xanh lá",
+  },
+  rare: {
+    border: "border-sky-500/80",
+    text: "text-sky-300",
+    badge: "bg-sky-950 text-sky-300",
+    label: "Xanh dương",
+  },
+  epic: {
+    border: "border-purple-500/80",
+    text: "text-purple-300",
+    badge: "bg-purple-950 text-purple-300",
+    label: "Tím",
+  },
+  legendary: {
+    border: "border-amber-400/90",
+    text: "text-amber-300",
+    badge: "bg-amber-950 text-amber-300",
+    label: "Cam",
+  },
+};
+
+export const SLOT_LABELS: Record<EquipSlot, string> = {
+  weapon: "Vũ khí",
+  armor: "Áo giáp",
+  helmet: "Mũ",
+  boots: "Giày",
+  ring: "Nhẫn",
+  amulet: "Cổ vật",
+};
+
+export const SLOT_ICONS: Record<EquipSlot, string> = {
+  weapon: "⚔",
+  armor: "🛡",
+  helmet: "🪖",
+  boots: "🥾",
+  ring: "💍",
+  amulet: "📿",
+};
+
+export const WEAPON_LABELS: Record<WeaponType, string> = {
+  sword: "Kiếm",
+  greatsword: "Trọng Kiếm",
+  spear: "Thương",
+  longbow: "Trường Cung",
+  crossbow: "Nỏ",
+  twin_bow: "Song Cung",
+  staff: "Trượng",
+  wand: "Đũa Phép",
+  grimoire: "Sách Phép",
+  dagger: "Dao Găm",
+  twin_blades: "Song Đao",
+  katana: "Kiếm Nhật",
+  scepter: "Quyền Trượng",
+  spirit_bell: "Chuông Linh Hồn",
+  ancient_tome: "Cổ Thư",
+};
+
+export const WEAPON_OWNER_CLASS: Record<WeaponType, ClassId> = {
+  sword: "knight",
+  greatsword: "knight",
+  spear: "knight",
+  longbow: "archer",
+  crossbow: "archer",
+  twin_bow: "archer",
+  staff: "mage",
+  wand: "mage",
+  grimoire: "mage",
+  dagger: "assassin",
+  twin_blades: "assassin",
+  katana: "assassin",
+  scepter: "summoner",
+  spirit_bell: "summoner",
+  ancient_tome: "summoner",
+};
+
+export const PASSIVE_LABELS: Record<WeaponPassive, string> = {
+  frost_strike: "❄ Băng Kích (Làm chậm 30%)",
+  venom_edge: "☠ Lưỡi Độc (Độc theo thời gian)",
+  chain_lightning: "⚡ Sét Lan (Lan 45% DMG quái bên)",
+  blood_crit: "🩸 Huyết Bạo (Crit hồi 4% HP)",
+  armor_break: "🛡 Phá Giáp (-25% Giáp quái)",
+  bleed_slash: "🔪 Huyết Trảm (Chảy máu cộng dồn)",
+};
+
+export const SET_LABELS: Record<string, string> = {
+  warlord: "Bộ Chiến Thần",
+  shadow: "Bộ Sát Ảnh",
+  fortune: "Bộ Hoàng Kim",
+};
+
+export const AFFIX_LABELS: Record<AffixKind, string> = {
+  lifesteal: "Hút máu",
+  attack_speed: "Tốc đánh",
+  gold_find: "Vàng rơi",
+  crit_rate: "Chí mạng",
+  cooldown_reduction: "Giảm hồi chiêu",
+  magic_find: "Magic Find",
+};
+
+export const TIER_ROMAN = ["", "I", "II", "III", "IV", "V"];
+
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function formatTimeMMSS(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function formatDiff(diff: number, suffix = ""): string {
+  if (Math.abs(diff) < 0.0001) return "";
+  const sign = diff > 0 ? "+" : "";
+  const cls = diff > 0 ? "text-emerald-400" : "text-rose-400";
+  const val = Number.isInteger(diff) ? `${diff}` : diff.toFixed(1);
+  return `<span class="${cls} ml-0.5 font-bold">(${sign}${val}${suffix})</span>`;
+}
+
+export function formatAffix(af: ItemAffix): string {
+  const label = AFFIX_LABELS[af.kind] ?? af.kind;
+  return `+${(af.value * 100).toFixed(1)}% ${label}`;
+}
+
+export function phaseBadge(phaseId: string): { icon: string; cls: string } {
+  switch (phaseId) {
+    case "dawn":
+      return { icon: "☀", cls: "bg-amber-950/80 border-amber-400/50 text-amber-300" };
+    case "treasure_hunt":
+      return { icon: "💰", cls: "bg-yellow-950/80 border-yellow-400/60 text-yellow-300" };
+    case "elite_wave":
+      return { icon: "⚡", cls: "bg-orange-950/80 border-orange-400/60 text-orange-300" };
+    default:
+      return { icon: "🩸", cls: "bg-rose-950/80 border-rose-400/60 text-rose-300" };
+  }
+}
+
+/** Data-driven enhance rate & pity helper sourced from `GameCatalog.balance` */
+export function enhanceRatePct(
+  nextLevel: number,
+  pityStacks = 0,
+  balance?: BalanceConfig
+): number {
+  if (nextLevel <= 10) return 100;
+  const rates = balance?.enhance.rates_above_10 ?? [0.8, 0.65, 0.5, 0.38, 0.28];
+  const idx = Math.max(0, nextLevel - 11);
+  const base = rates[idx] ?? rates[rates.length - 1] ?? 0.28;
+  const pityBonus = pityStacks * (balance?.enhance.pity_bonus_per_fail ?? 0.12);
+  return Math.round(Math.min(1, base + pityBonus) * 100);
+}
+
+export function skillUpgradeGoldCost(curLv: number, balance?: BalanceConfig): number {
+  const base = balance?.upgrades.skill_base_gold ?? 160;
+  const growth = balance?.upgrades.skill_gold_growth ?? 1.9;
+  return Math.round(base * Math.pow(growth, Math.max(1, curLv) - 1));
+}
+
+export function talentUpgradeGoldCost(curRank: number, balance?: BalanceConfig): number {
+  const base = balance?.upgrades.talent_base_gold ?? 110;
+  const growth = balance?.upgrades.talent_gold_growth ?? 1.38;
+  return Math.round(base * Math.pow(growth, curRank));
+}

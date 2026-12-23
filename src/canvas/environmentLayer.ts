@@ -1,4 +1,4 @@
-import { ColorMatrixFilter, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import type { EnvironmentTheme } from "../types";
 
 interface ScatteredProp {
@@ -393,7 +393,6 @@ export class EnvironmentLayer {
   private groundStrip = new Graphics();
   private particleGfx = new Graphics();
 
-  private brightnessFilter = new ColorMatrixFilter();
   private props: ScatteredProp[] = [];
   private particles: AmbientParticle[] = [];
 
@@ -472,23 +471,25 @@ export class EnvironmentLayer {
 
   private applyOpacityAndBrightness(): void {
     // Keep River softly translucent (0.35-0.45 cap) so Taskbar icons stay 100% clear
-    const effOpacity =
+    const baseOpacity =
       this.activeTheme === "river"
         ? Math.min(this.currentOpacity, 0.45)
         : this.currentOpacity;
-    this.container.alpha = effOpacity;
 
-    if (Math.abs(this.currentBrightness - 1.0) <= 0.01) {
-      if (this.container.filters) {
-        this.container.filters = null;
-      }
-    } else {
-      this.brightnessFilter.reset();
-      this.brightnessFilter.brightness(this.currentBrightness, false);
-      if (!this.container.filters || this.container.filters.length === 0) {
-        this.container.filters = [this.brightnessFilter];
-      }
+    // V4.0 GPU-free brightness control (no full-screen ColorMatrixFilter RenderTexture!)
+    const bright = this.currentBrightness;
+    const shade = bright < 1.0 ? Math.max(110, Math.round(bright * 255)) : 255;
+    const tintHex = (shade << 16) | (shade << 8) | shade;
+    for (const p of this.props) {
+      p.sprite.tint = tintHex;
     }
+    this.groundStrip.tint = tintHex;
+
+    // Boost perceived brightness gently via alpha & sunbeam intensity when bright > 1.0
+    const alphaBoost = bright > 1.0 ? 1 + (bright - 1.0) * 0.42 : 1.0;
+    const cap = this.activeTheme === "river" ? 0.52 : 1.0;
+    this.container.alpha = Math.min(cap, baseOpacity * alphaBoost);
+    this.sunbeamGfx.alpha = bright > 1.0 ? 1.0 + (bright - 1.0) * 0.9 : bright;
   }
 
   resize(screenWidth: number, screenHeight: number, taskbarHeight: number): void {

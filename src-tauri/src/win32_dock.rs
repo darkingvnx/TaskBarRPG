@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::time::Duration;
@@ -15,6 +15,8 @@ pub struct DockState {
     pub view_only_mode: AtomicBool,
     pub click_through_enabled: AtomicBool,
     pub popup_open: AtomicBool,
+    pub hitboxes_rev: AtomicU64,
+    pub last_cursor_state: Mutex<Option<(i32, i32, bool, u64)>>,
     pub popup_rect: Mutex<Option<HitRect>>,
     pub frontend_hitboxes: Mutex<Vec<HitRect>>,
     pub entity_hitboxes: Mutex<Vec<HitRect>>,
@@ -30,6 +32,8 @@ impl Default for DockState {
             view_only_mode: AtomicBool::new(false),
             click_through_enabled: AtomicBool::new(true),
             popup_open: AtomicBool::new(false),
+            hitboxes_rev: AtomicU64::new(1),
+            last_cursor_state: Mutex::new(None),
             popup_rect: Mutex::new(None),
             frontend_hitboxes: Mutex::new(Vec::new()),
             entity_hitboxes: Mutex::new(Vec::new()),
@@ -50,22 +54,29 @@ impl DockState {
         !self.user_hidden.load(Ordering::Relaxed) && !self.fullscreen_hidden.load(Ordering::Relaxed)
     }
 
+    fn bump_hitboxes_rev(&self) {
+        self.hitboxes_rev.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn update_frontend_hitboxes(&self, rects: Vec<HitRect>) {
         if let Ok(mut guard) = self.frontend_hitboxes.lock() {
             *guard = rects;
         }
+        self.bump_hitboxes_rev();
     }
 
     pub fn update_entity_hitboxes(&self, rects: Vec<HitRect>) {
         if let Ok(mut guard) = self.entity_hitboxes.lock() {
             *guard = rects;
         }
+        self.bump_hitboxes_rev();
     }
 
     pub fn set_popup_rect(&self, rect: Option<HitRect>) {
         if let Ok(mut guard) = self.popup_rect.lock() {
             *guard = rect;
         }
+        self.bump_hitboxes_rev();
     }
 }
 
@@ -91,11 +102,12 @@ mod imp {
         SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-        GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
-        SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+        GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+        WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_THICKFRAME,
     };
 
     fn get_hwnd(window: &WebviewWindow) -> Option<HWND> {
@@ -272,23 +284,33 @@ mod imp {
         }
     }
 
-    /// Strict true-fullscreen detector:
-    /// Only hides overlay when Windows reports `QUNS_RUNNING_D3D_FULL_SCREEN` AND
-    /// the foreground window is neither this overlay nor the Windows Taskbar (`Shell_TrayWnd`).
+    fn is_desktop_shell_class(hwnd: HWND) -> bool {
+        let mut buf = [0u16; 64];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+        if len == 0 {
+            return false;
+        }
+        let name = String::from_utf16_lossy(&buf[..len]);
+        matches!(
+            name.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow"
+        )
+    }
+
+    /// Strict fullscreen detector (D3D exclusive + Borderless Fullscreen video/game):
+    /// Hides overlay when Windows reports `QUNS_RUNNING_D3D_FULL_SCREEN` OR when the foreground
+    /// non-shell window is a borderless full-monitor surface (e.g., Chrome/Edge YouTube fullscreen
+    /// or Borderless Windowed game), while NEVER false-triggering on maximized desktop apps or Taskbar.
     pub fn is_fullscreen_active(window: &WebviewWindow) -> bool {
         unsafe {
-            let Ok(state) = SHQueryUserNotificationState() else {
-                return false;
-            };
-            if state != QUNS_RUNNING_D3D_FULL_SCREEN {
-                return false;
-            }
-
             let fg = GetForegroundWindow();
             if fg.0.is_null() {
                 return false;
             }
             if get_hwnd(window) == Some(fg) {
+                return false;
+            }
+            if is_desktop_shell_class(fg) {
                 return false;
             }
             if let Ok(tray_hwnd) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
@@ -301,15 +323,44 @@ mod imp {
                     return false;
                 }
             }
-            true
+
+            if let Ok(state) = SHQueryUserNotificationState() {
+                if state == QUNS_RUNNING_D3D_FULL_SCREEN {
+                    return true;
+                }
+            }
+
+            // Borderless Fullscreen check (covers entire primary screen without standard titlebar)
+            let mut rc = RECT::default();
+            if GetWindowRect(fg, &mut rc).is_ok() {
+                let sw = GetSystemMetrics(SM_CXSCREEN);
+                let sh = GetSystemMetrics(SM_CYSCREEN);
+                let covers_screen = sw > 0
+                    && sh > 0
+                    && rc.left <= 0
+                    && rc.top <= 0
+                    && rc.right >= sw
+                    && rc.bottom >= sh;
+                if covers_screen {
+                    let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+                    let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
+                    let has_thickframe = (style & WS_THICKFRAME.0) == WS_THICKFRAME.0;
+                    if !has_caption && !has_thickframe {
+                        return true;
+                    }
+                }
+            }
+            false
         }
     }
 
     /// Global Rust Hit-Test (runs every 40ms on a dedicated background thread):
     /// 1. View-Only Mode or hidden overlay -> ALWAYS click-through (`true`).
-    /// 2. Absolute Fail-Safe: When Popup is CLOSED and cursor is above
+    /// 2. Fast-path cache: skips Win32 geometry queries when cursor `(x, y)`, `popup_open`,
+    ///    and `hitboxes_rev` have not changed since the last poll.
+    /// 3. Absolute Fail-Safe: When Popup is CLOSED and cursor is above
     ///    `screen_height - taskbar_height - 15px` -> ALWAYS click-through (`true`).
-    /// 3. Converts physical `GetCursorPos` coordinates using exact DPI `scale_factor`
+    /// 4. Converts physical `GetCursorPos` coordinates using cached DPI `scale_factor`
     ///    and only disables click-through while cursor is inside a registered Hitbox.
     pub fn poll_cursor_hit_test(window: &WebviewWindow, dock: &DockState) {
         if dock.view_only_mode.load(Ordering::Relaxed) || !dock.is_effectively_visible() {
@@ -317,17 +368,48 @@ mod imp {
             return;
         }
 
+        let mut pt = POINT::default();
+        unsafe {
+            if GetCursorPos(&mut pt).is_err() {
+                return;
+            }
+        }
+
+        let popup_open = dock.popup_open.load(Ordering::Relaxed);
+        let rev = dock.hitboxes_rev.load(Ordering::Relaxed);
+
+        // Fast-path: if cursor, popup state, and hitboxes revision are identical, skip work!
+        if let Ok(mut last) = dock.last_cursor_state.lock() {
+            if *last == Some((pt.x, pt.y, popup_open, rev)) {
+                return;
+            }
+            *last = Some((pt.x, pt.y, popup_open, rev));
+        }
+
         let Some(hwnd) = get_hwnd(window) else {
             return;
         };
 
-        let mut pt = POINT::default();
+        let (scale_factor, taskbar_h_logical, cached_phys_h) = {
+            let m = dock.last_metrics.lock().ok();
+            let p = dock.last_phys_size.lock().ok();
+            (
+                m.as_ref().map(|g| g.dpi_scale).unwrap_or(1.0).max(0.5),
+                m.as_ref().map(|g| g.taskbar_height).unwrap_or(40.0),
+                p.as_ref().map(|g| g.1).unwrap_or(0),
+            )
+        };
+
         let mut win_rect = RECT::default();
         let screen_h_phys = unsafe {
-            if GetCursorPos(&mut pt).is_err() || GetWindowRect(hwnd, &mut win_rect).is_err() {
+            if GetWindowRect(hwnd, &mut win_rect).is_err() {
                 return;
             }
-            GetSystemMetrics(SM_CYSCREEN).max(win_rect.bottom)
+            if cached_phys_h > 0 {
+                (cached_phys_h + 1).max(win_rect.bottom)
+            } else {
+                GetSystemMetrics(SM_CYSCREEN).max(win_rect.bottom)
+            }
         };
 
         if pt.x < win_rect.left
@@ -338,17 +420,6 @@ mod imp {
             set_ignore_cursor(window, dock, true, false);
             return;
         }
-
-        let scale_factor = window
-            .scale_factor()
-            .unwrap_or_else(|_| get_dpi_scale(hwnd))
-            .max(0.5);
-        let taskbar_h_logical = dock
-            .last_metrics
-            .lock()
-            .map(|m| m.taskbar_height)
-            .unwrap_or(40.0);
-        let popup_open = dock.popup_open.load(Ordering::Relaxed);
 
         // ABSOLUTE FAIL-SAFE: Never block desktop clicks above the Taskbar when Popup is closed!
         let taskbar_h_phys = (taskbar_h_logical * scale_factor).round() as i32;

@@ -150,8 +150,10 @@ export class TaskbarRenderer {
   private bossBarTitle!: Text;
 
   private monsterVisuals = new Map<number, MonsterVisual>();
+  private monstersByUidMap = new Map<number, MonsterInstance>();
   private summonVisuals = new Map<number, SummonVisual>();
   private lootVisuals = new Map<number, LootVisual>();
+  private lootBeamAccum = 0;
 
   private textPool!: ObjectPool<FloatingTextNode>;
   private slashPool!: ObjectPool<SlashVfxNode>;
@@ -487,12 +489,21 @@ export class TaskbarRenderer {
     if (snapshot.hero_hit_flash_ms > 60) {
       this.heroRig.triggerHurt();
     }
-    this.heroSprite.alpha = isDead ? 0.35 : 1.0;
-    this.heroSprite.tint = isDead
-      ? 0x94a3b8
-      : snapshot.hero_hit_flash_ms > 0
-        ? 0xff9494
-        : 0xffffff;
+    const useCustomHero = Boolean(this.sprites.customHeroes?.[hero.class_id]);
+    this.heroSprite.visible = useCustomHero;
+    this.heroRig.container.visible = !useCustomHero;
+
+    if (useCustomHero) {
+      this.heroSprite.alpha = isDead ? 0.35 : 1.0;
+      this.heroSprite.tint = isDead
+        ? 0x94a3b8
+        : snapshot.hero_hit_flash_ms > 0
+          ? 0xff9494
+          : 0xffffff;
+    } else if (this.heroSprite.playing) {
+      this.heroSprite.stop();
+    }
+
     if (isDead) {
       this.heroStatusText.text = `☠ Hồi sinh ${(hero.respawn_remaining_ms / 1000).toFixed(1)}s`;
       this.heroStatusText.visible = true;
@@ -507,12 +518,14 @@ export class TaskbarRenderer {
       }
       this.heroClassId = hero.class_id;
       this.heroAnim = hero.anim_state;
-      const classSet = this.sprites.heroes[hero.class_id] ?? this.sprites.heroes.knight;
-      const frames = classSet[hero.anim_state] ?? classSet.idle;
-      this.heroSprite.textures = frames;
-      this.heroSprite.animationSpeed =
-        hero.anim_state === "attack" ? 0.4 : hero.anim_state === "run" ? 0.25 : 0.14;
-      this.heroSprite.gotoAndPlay(0);
+      if (useCustomHero) {
+        const classSet = this.sprites.heroes[hero.class_id] ?? this.sprites.heroes.knight;
+        const frames = classSet[hero.anim_state] ?? classSet.idle;
+        this.heroSprite.textures = frames;
+        this.heroSprite.animationSpeed =
+          hero.anim_state === "attack" ? 0.4 : hero.anim_state === "run" ? 0.25 : 0.14;
+        this.heroSprite.gotoAndPlay(0);
+      }
     }
 
     const hpRatio = Math.max(
@@ -1343,42 +1356,48 @@ export class TaskbarRenderer {
     if (this.lastSnapshot) {
       const hero = this.lastSnapshot.player;
       const stats = this.lastSnapshot.derived_stats;
-      const weapon = hero.equipment.weapon;
-      const weaponRarity = weapon ? (this.itemRarityMap.get(weapon.item_id) ?? null) : null;
-      const hasBuff =
-        (hero.consumables?.atk_buff_remaining_ms ?? 0) > 0 ||
-        (hero.consumables?.luck_buff_remaining_ms ?? 0) > 0 ||
-        hero.buff_remaining_ms > 0;
+      const useCustomHero = Boolean(this.sprites.customHeroes?.[hero.class_id]);
 
-      // Update Articulated 6-Layer Hero Rig!
-      this.heroRig.update(dt, {
-        classId: hero.class_id,
-        facing: hero.facing,
-        anim: hero.anim_state,
-        isCasting: this.heroCastFlashSec > 0,
-        isHurt: this.lastSnapshot.hero_hit_flash_ms > 0,
-        isDead: hero.respawn_remaining_ms > 0,
-        level: hero.level,
-        hasBuff,
-        rageReady: hero.rage >= 99.5 && hero.ultimate_cooldown_ms === 0,
-        weaponType: stats.equipped_weapon_type,
-        weaponRarity,
-        weaponEnhance: stats.equipped_weapon_enhance,
-        weaponPassive: stats.equipped_weapon_passive,
-        weaponCompatible: stats.weapon_compatible,
-        velocityX: this.heroVelocityX,
-      });
+      if (!useCustomHero) {
+        const weapon = hero.equipment.weapon;
+        const weaponRarity = weapon ? (this.itemRarityMap.get(weapon.item_id) ?? null) : null;
+        const hasBuff =
+          (hero.consumables?.atk_buff_remaining_ms ?? 0) > 0 ||
+          (hero.consumables?.luck_buff_remaining_ms ?? 0) > 0 ||
+          hero.buff_remaining_ms > 0;
 
-      this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
-      const breath = this.heroAnim === "idle" ? Math.sin(this.elapsedSec * 4.2) * 0.028 : 0;
-      const base = this.heroBaseScale;
-      const sx = base * (1 + this.heroSquash * 0.14);
-      const sy = base * (1 - this.heroSquash * 0.11 + breath);
-      const facing = hero.facing === "right" ? 1 : -1;
-      this.heroSprite.scale.set(facing * sx, sy);
+        // Update Articulated 6-Layer Hero Rig!
+        this.heroRig.update(dt, {
+          classId: hero.class_id,
+          facing: hero.facing,
+          anim: hero.anim_state,
+          isCasting: this.heroCastFlashSec > 0,
+          isHurt: this.lastSnapshot.hero_hit_flash_ms > 0,
+          isDead: hero.respawn_remaining_ms > 0,
+          level: hero.level,
+          hasBuff,
+          rageReady: hero.rage >= 99.5 && hero.ultimate_cooldown_ms === 0,
+          weaponType: stats.equipped_weapon_type,
+          weaponRarity,
+          weaponEnhance: stats.equipped_weapon_enhance,
+          weaponPassive: stats.equipped_weapon_passive,
+          weaponCompatible: stats.weapon_compatible,
+          velocityX: this.heroVelocityX,
+        });
+      } else {
+        this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
+        const breath = this.heroAnim === "idle" ? Math.sin(this.elapsedSec * 4.2) * 0.028 : 0;
+        const base = this.heroBaseScale;
+        const sx = base * (1 + this.heroSquash * 0.14);
+        const sy = base * (1 - this.heroSquash * 0.11 + breath);
+        const facing = hero.facing === "right" ? 1 : -1;
+        this.heroSprite.scale.set(facing * sx, sy);
+      }
     }
 
-    const monstersByUid = new Map<number, MonsterInstance>();
+    // Reuse pre-allocated Map (zero per-frame allocations)
+    const monstersByUid = this.monstersByUidMap;
+    monstersByUid.clear();
     if (this.lastSnapshot) {
       for (const m of this.lastSnapshot.monsters) monstersByUid.set(m.uid, m);
     }
@@ -1398,10 +1417,17 @@ export class TaskbarRenderer {
       }
     }
 
+    this.lootBeamAccum += dt;
+    const redrawBeams = this.lootBeamAccum >= 0.066;
+    if (redrawBeams) {
+      this.lootBeamAccum = 0;
+    }
     let idx = 0;
     for (const lv of this.lootVisuals.values()) {
       lv.container.y = Math.round(lv.baseY + Math.sin(this.elapsedSec * 5 + idx) * 2.0);
-      this.drawLootBeam(lv);
+      if (redrawBeams) {
+        this.drawLootBeam(lv);
+      }
       idx += 1;
     }
 
