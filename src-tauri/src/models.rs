@@ -366,7 +366,22 @@ impl Default for EnvironmentSettings {
     fn default() -> Self {
         Self {
             visible: true,
-            opacity: 0.68,
+            opacity: 0.55,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VfxSettings {
+    pub fullscreen_enabled: bool,
+    pub vfx_opacity: f32,
+}
+
+impl Default for VfxSettings {
+    fn default() -> Self {
+        Self {
+            fullscreen_enabled: true,
+            vfx_opacity: 0.35,
         }
     }
 }
@@ -381,6 +396,7 @@ pub struct GameSnapshot {
     pub loots: Vec<DroppedLoot>,
     pub skill_cooldowns: HashMap<String, u32>,
     pub environment: EnvironmentSettings,
+    pub vfx_settings: VfxSettings,
     pub events: Vec<CombatEvent>,
     pub paused: bool,
     pub playfield_width: f32,
@@ -395,6 +411,8 @@ pub struct SaveData {
     pub next_item_seq: u64,
     #[serde(default)]
     pub environment: EnvironmentSettings,
+    #[serde(default)]
+    pub vfx_settings: VfxSettings,
 }
 
 /// Logical CSS-pixel rectangle in the overlay window coordinate system used

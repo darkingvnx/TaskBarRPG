@@ -177,6 +177,21 @@ fn set_environment_settings(
 }
 
 #[tauri::command]
+fn set_vfx_settings(
+    state: State<'_, AppState>,
+    fullscreen_enabled: bool,
+    vfx_opacity: f32,
+) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.set_vfx_settings(fullscreen_enabled, vfx_opacity);
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
 fn equip_item(state: State<'_, AppState>, instance_id: String) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
@@ -456,6 +471,7 @@ fn main() {
             cast_ultimate,
             set_auto_ultimate,
             set_environment_settings,
+            set_vfx_settings,
             equip_item,
             unequip_slot,
             sell_item,

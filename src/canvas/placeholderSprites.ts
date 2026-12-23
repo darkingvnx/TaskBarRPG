@@ -14,7 +14,7 @@ export interface SpriteBank {
   items: Record<string, Texture>;
 }
 
-const CELL = 48;
+const CELL = 64;
 
 function createCanvas(w = CELL, h = CELL): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement("canvas");
@@ -38,6 +38,65 @@ function px(
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
+/**
+ * Adds a crisp 1px dark pixel-art outline around all opaque sprite pixels,
+ * then composites an oval soft shadow directly underneath the feet so every
+ * character pops cleanly against both Dark and Light Windows Taskbars.
+ */
+function finalizePixelArt64(
+  spriteCanvas: HTMLCanvasElement,
+  shadowRx: number,
+  shadowY = 60
+): HTMLCanvasElement {
+  const w = spriteCanvas.width;
+  const h = spriteCanvas.height;
+  const srcCtx = spriteCanvas.getContext("2d")!;
+  const srcData = srcCtx.getImageData(0, 0, w, h);
+  const s = srcData.data;
+
+  const [out, outCtx] = createCanvas(w, h);
+
+  // 1. Soft translucent oval ground shadow under feet
+  outCtx.fillStyle = "rgba(6, 8, 15, 0.42)";
+  outCtx.beginPath();
+  outCtx.ellipse(w / 2, shadowY, shadowRx, 3.2, 0, 0, Math.PI * 2);
+  outCtx.fill();
+
+  // 2. Crisp 1px pixel-art black outline pass (4-neighbor silhouette)
+  const outlineImg = outCtx.createImageData(w, h);
+  const o = outlineImg.data;
+  const isOpaque = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    return s[(y * w + x) * 4 + 3] > 180;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (s[idx + 3] > 180) continue;
+      if (
+        isOpaque(x - 1, y) ||
+        isOpaque(x + 1, y) ||
+        isOpaque(x, y - 1) ||
+        isOpaque(x, y + 1)
+      ) {
+        o[idx] = 11;
+        o[idx + 1] = 13;
+        o[idx + 2] = 22;
+        o[idx + 3] = 255;
+      }
+    }
+  }
+
+  const [outlineCanvas, outlineCtx] = createCanvas(w, h);
+  outlineCtx.putImageData(outlineImg, 0, 0);
+  outCtx.drawImage(outlineCanvas, 0, 0);
+
+  // 3. Draw shaded 3-tone sprite on top of outline
+  outCtx.drawImage(spriteCanvas, 0, 0);
+  return out;
+}
+
 function toNearest(canvas: HTMLCanvasElement): Texture {
   const tex = Texture.from(canvas);
   tex.source.scaleMode = "nearest";
@@ -45,412 +104,433 @@ function toNearest(canvas: HTMLCanvasElement): Texture {
 }
 
 interface ClassPalette {
-  outline: string;
-  armorHi: string;
-  armorMid: string;
-  armorDk: string;
+  hi: string;
+  mid: string;
+  dk: string;
   capeHi: string;
+  capeMid: string;
   capeDk: string;
-  trim: string;
+  trimHi: string;
+  trimDk: string;
   eye: string;
-  skin: string;
+  skinHi: string;
+  skinDk: string;
 }
 
 const CLASS_PALETTES: Record<ClassId, ClassPalette> = {
   knight: {
-    outline: "#131624",
-    armorHi: "#e2e8f0",
-    armorMid: "#94a3b8",
-    armorDk: "#475569",
-    capeHi: "#e11d48",
-    capeDk: "#9f1239",
-    trim: "#facc15",
+    hi: "#f1f5f9",
+    mid: "#94a3b8",
+    dk: "#475569",
+    capeHi: "#fb7185",
+    capeMid: "#e11d48",
+    capeDk: "#881337",
+    trimHi: "#fde047",
+    trimDk: "#ca8a04",
     eye: "#38bdf8",
-    skin: "#fbd3b0",
+    skinHi: "#fde2c4",
+    skinDk: "#d9a982",
   },
   archer: {
-    outline: "#111c16",
-    armorHi: "#4ade80",
-    armorMid: "#15803d",
-    armorDk: "#14532d",
-    capeHi: "#166534",
+    hi: "#86efac",
+    mid: "#22c55e",
+    dk: "#14532d",
+    capeHi: "#16a34a",
+    capeMid: "#166534",
     capeDk: "#052e16",
-    trim: "#d97706",
-    eye: "#fde047",
-    skin: "#fcd7b6",
+    trimHi: "#fbbf24",
+    trimDk: "#92400e",
+    eye: "#fef08a",
+    skinHi: "#fde2c4",
+    skinDk: "#d9a982",
   },
   mage: {
-    outline: "#10162d",
-    armorHi: "#60a5fa",
-    armorMid: "#2563eb",
-    armorDk: "#1e3a8a",
-    capeHi: "#4f46e5",
-    capeDk: "#312e81",
-    trim: "#fbbf24",
+    hi: "#93c5fd",
+    mid: "#3b82f6",
+    dk: "#1e3a8a",
+    capeHi: "#818cf8",
+    capeMid: "#4f46e5",
+    capeDk: "#1e1b4b",
+    trimHi: "#fde047",
+    trimDk: "#b45309",
     eye: "#67e8f9",
-    skin: "#fde2c8",
+    skinHi: "#ffedd5",
+    skinDk: "#ddb594",
   },
   assassin: {
-    outline: "#0f0d1a",
-    armorHi: "#4c1d95",
-    armorMid: "#2e1065",
-    armorDk: "#1e1b4b",
-    capeHi: "#dc2626",
-    capeDk: "#7f1d1d",
-    trim: "#c084fc",
-    eye: "#f43f5e",
-    skin: "#e2c8b0",
+    hi: "#7c3aed",
+    mid: "#4c1d95",
+    dk: "#1e1b4b",
+    capeHi: "#f43f5e",
+    capeMid: "#be123c",
+    capeDk: "#6b0f26",
+    trimHi: "#e879f9",
+    trimDk: "#701a75",
+    eye: "#fb7185",
+    skinHi: "#f5d6be",
+    skinDk: "#c99f7e",
   },
   summoner: {
-    outline: "#0d1b20",
-    armorHi: "#5eead4",
-    armorMid: "#0d9488",
-    armorDk: "#115e59",
-    capeHi: "#7c3aed",
-    capeDk: "#4c1d95",
-    trim: "#facc15",
-    eye: "#2dd4bf",
-    skin: "#f8dfc6",
+    hi: "#99f6e4",
+    mid: "#14b8a6",
+    dk: "#115e59",
+    capeHi: "#a78bfa",
+    capeMid: "#6d28d9",
+    capeDk: "#2e1065",
+    trimHi: "#fde047",
+    trimDk: "#a16207",
+    eye: "#5eead4",
+    skinHi: "#ffedd5",
+    skinDk: "#d9b08e",
   },
 };
 
-function paintHeroCanvas(
+function paintHero64(
   classId: ClassId,
   anim: "idle" | "run" | "attack",
   frame: number
 ): HTMLCanvasElement {
-  const [canvas, ctx] = createCanvas(48, 48);
+  const [canvas, ctx] = createCanvas(64, 64);
   const p = CLASS_PALETTES[classId];
 
   let bob = 0;
   let legL = 0;
   let legR = 0;
-  let capeFlow = 0;
+  let capeWave = 0;
+  let weaponBob = 0;
 
   if (anim === "idle") {
     bob = frame === 1 || frame === 2 ? 1 : 0;
-    capeFlow = frame >= 2 ? 2 : 0;
+    capeWave = [0, 1, 2, 1][frame];
+    weaponBob = [0, 1, 1, 0][frame];
   } else if (anim === "run") {
-    bob = frame === 1 || frame === 3 ? -1 : 0;
-    legL = [-3, 1, 3, -1][frame];
-    legR = [3, -1, -3, 1][frame];
-    capeFlow = [2, 4, 3, 2][frame];
+    bob = frame === 1 || frame === 3 ? -2 : 0;
+    legL = [-4, 1, 4, -1][frame];
+    legR = [4, -1, -4, 1][frame];
+    capeWave = [3, 5, 4, 2][frame];
   } else {
-    bob = frame === 1 || frame === 2 ? 1 : 0;
-    capeFlow = frame === 1 || frame === 2 ? 4 : 1;
+    bob = frame === 1 || frame === 2 ? 1 : -1;
+    capeWave = frame === 1 || frame === 2 ? 5 : 1;
   }
 
-  const by = 11 + bob;
+  const by = 16 + bob;
 
-  // Flowing cloak / scarf / cape behind character
-  px(ctx, 11 - capeFlow, by + 13, 8 + capeFlow, 15, p.outline);
-  px(ctx, 12 - capeFlow, by + 14, 7 + capeFlow, 13, p.capeHi);
-  px(ctx, 12 - capeFlow, by + 22, 6 + capeFlow, 5, p.capeDk);
+  // Flowing 3-tone Cape / Cloak behind hero
+  px(ctx, 14 - capeWave, by + 16, 11 + capeWave, 20, p.capeMid);
+  px(ctx, 16 - capeWave, by + 17, 6 + capeWave, 10, p.capeHi);
+  px(ctx, 14 - capeWave, by + 28, 10 + capeWave, 8, p.capeDk);
   if (classId === "assassin") {
-    // Extra trailing crimson ninja scarf ribbon
-    px(ctx, 7 - capeFlow, by + 11, 8 + capeFlow, 3, p.capeHi);
+    // Trailing crimson scarf ribbons
+    px(ctx, 8 - capeWave, by + 14, 12 + capeWave, 3, p.capeHi);
+    px(ctx, 6 - capeWave, by + 17, 9 + capeWave, 2, p.capeMid);
   }
   if (classId === "archer") {
-    // Quiver with feathered arrows on back
-    px(ctx, 13, by + 10, 4, 11, "#78350f");
-    px(ctx, 13, by + 7, 2, 3, "#f8fafc");
-    px(ctx, 15, by + 8, 2, 2, "#ef4444");
+    // Quiver + feathered arrows
+    px(ctx, 17, by + 12, 5, 14, "#78350f");
+    px(ctx, 18, by + 13, 2, 12, "#b45309");
+    px(ctx, 17, by + 8, 2, 4, "#f8fafc");
+    px(ctx, 20, by + 9, 2, 3, "#ef4444");
   }
 
-  // Boots / Legs
-  px(ctx, 17 + legL, 36, 5, 9, p.outline);
-  px(ctx, 18 + legL, 37, 3, 7, p.armorDk);
-  px(ctx, 18 + legL, 42, 4, 2, p.trim);
-  px(ctx, 24 + legR, 36, 5, 9, p.outline);
-  px(ctx, 25 + legR, 37, 3, 7, p.armorMid);
-  px(ctx, 25 + legR, 42, 4, 2, p.trim);
+  // Boots / Legs (3-tone shaded)
+  px(ctx, 23 + legL, 47, 6, 11, p.dk);
+  px(ctx, 24 + legL, 48, 3, 8, p.mid);
+  px(ctx, 23 + legL, 55, 7, 3, p.trimDk);
+  px(ctx, 24 + legL, 55, 4, 2, p.trimHi);
 
-  // Detailed Torso / Robe / Chestplate
-  px(ctx, 16, by + 13, 15, 14, p.outline);
-  px(ctx, 17, by + 14, 13, 12, p.armorMid);
-  px(ctx, 18, by + 14, 6, 10, p.armorHi);
-  px(ctx, 25, by + 15, 5, 10, p.armorDk);
-  // Shoulder pauldrons
-  px(ctx, 14, by + 13, 5, 5, p.outline);
-  px(ctx, 15, by + 14, 3, 3, p.armorHi);
-  px(ctx, 28, by + 13, 5, 5, p.outline);
-  px(ctx, 29, by + 14, 3, 3, p.armorHi);
-  // Belt / sash + gold buckle
-  px(ctx, 17, by + 22, 13, 2, p.trim);
-  px(ctx, 22, by + 21, 3, 4, p.outline);
-  px(ctx, 23, by + 22, 1, 2, "#fef08a");
+  px(ctx, 32 + legR, 47, 6, 11, p.dk);
+  px(ctx, 33 + legR, 48, 4, 8, p.mid);
+  px(ctx, 33 + legR, 48, 2, 6, p.hi);
+  px(ctx, 32 + legR, 55, 7, 3, p.trimDk);
+  px(ctx, 33 + legR, 55, 4, 2, p.trimHi);
 
-  // Head / Helmet / Hood / Wizard Hat
-  px(ctx, 16, by + 1, 15, 13, p.outline);
-  px(ctx, 17, by + 2, 13, 11, p.armorMid);
-  px(ctx, 17, by + 2, 7, 4, p.armorHi);
+  // Torso Armor / Robe (3-tone shading: highlight left-top, mid center, shadow right-bottom)
+  px(ctx, 22, by + 16, 19, 17, p.mid);
+  px(ctx, 22, by + 16, 8, 14, p.hi);
+  px(ctx, 35, by + 17, 6, 16, p.dk);
+  px(ctx, 22, by + 29, 19, 4, p.dk);
+  // Pauldrons
+  px(ctx, 18, by + 16, 6, 7, p.mid);
+  px(ctx, 19, by + 16, 4, 3, p.hi);
+  px(ctx, 18, by + 21, 6, 2, p.dk);
+  px(ctx, 39, by + 16, 6, 7, p.mid);
+  px(ctx, 40, by + 16, 4, 3, p.hi);
+  px(ctx, 39, by + 21, 6, 2, p.dk);
+  // Gold belt + buckle
+  px(ctx, 22, by + 28, 19, 3, p.trimDk);
+  px(ctx, 23, by + 28, 14, 1, p.trimHi);
+  px(ctx, 29, by + 27, 5, 5, p.trimHi);
+  px(ctx, 30, by + 28, 3, 3, p.dk);
+
+  // Head / Helmet / Hood (3-tone shaded)
+  px(ctx, 22, by + 1, 19, 15, p.mid);
+  px(ctx, 22, by + 1, 9, 6, p.hi);
+  px(ctx, 36, by + 2, 5, 14, p.dk);
 
   if (classId === "knight") {
-    // Tall crimson knight plume
-    px(ctx, 18, by - 5, 8, 5, p.capeHi);
-    px(ctx, 15, by - 3, 5, 4, p.capeDk);
-    // Steel visor + glowing eyes
-    px(ctx, 20, by + 6, 9, 4, "#0f172a");
-    px(ctx, 22, by + 7, 2, 2, p.eye);
-    px(ctx, 26, by + 7, 2, 2, p.eye);
-    px(ctx, 21, by + 11, 7, 1, p.trim);
+    // Tall sweeping crimson crest plume
+    px(ctx, 23, by - 7, 11, 7, p.capeMid);
+    px(ctx, 25, by - 7, 7, 3, p.capeHi);
+    px(ctx, 19, by - 4, 6, 5, p.capeDk);
+    // Steel visor + glowing eyes + gold cheek trim
+    px(ctx, 26, by + 7, 13, 5, "#0f172a");
+    px(ctx, 29, by + 8, 2, 3, p.eye);
+    px(ctx, 35, by + 8, 2, 3, p.eye);
+    px(ctx, 29, by + 8, 1, 1, "#ffffff");
+    px(ctx, 35, by + 8, 1, 1, "#ffffff");
+    px(ctx, 26, by + 13, 12, 2, p.trimHi);
   } else if (classId === "archer") {
-    // Ranger hood + gold feather + face
-    px(ctx, 14, by, 17, 5, p.armorDk);
-    px(ctx, 15, by - 4, 4, 4, "#fde047");
-    px(ctx, 20, by + 5, 9, 7, p.skin);
-    px(ctx, 22, by + 7, 2, 2, p.outline);
-    px(ctx, 26, by + 7, 2, 2, p.outline);
-    px(ctx, 22, by + 7, 1, 1, p.eye);
-    px(ctx, 26, by + 7, 1, 1, p.eye);
+    px(ctx, 19, by, 22, 6, p.dk);
+    px(ctx, 21, by + 1, 14, 3, p.mid);
+    px(ctx, 20, by - 5, 5, 5, p.trimHi);
+    px(ctx, 26, by + 6, 13, 9, p.skinHi);
+    px(ctx, 26, by + 12, 13, 3, p.skinDk);
+    px(ctx, 29, by + 8, 2, 3, "#14532d");
+    px(ctx, 35, by + 8, 2, 3, "#14532d");
+    px(ctx, 29, by + 8, 1, 1, p.eye);
+    px(ctx, 35, by + 8, 1, 1, p.eye);
   } else if (classId === "mage") {
-    // Pointed wizard hat with brim & golden star band
-    px(ctx, 12, by + 2, 23, 3, p.armorDk);
-    px(ctx, 15, by - 4, 15, 6, p.armorMid);
-    px(ctx, 18, by - 8, 9, 4, p.armorHi);
-    px(ctx, 15, by, 15, 2, p.trim);
-    // Face under hat
-    px(ctx, 19, by + 6, 10, 6, p.skin);
-    px(ctx, 21, by + 8, 2, 2, p.eye);
-    px(ctx, 26, by + 8, 2, 2, p.eye);
+    // Tall pointed arcane hat with golden band
+    px(ctx, 15, by + 3, 32, 4, p.dk);
+    px(ctx, 18, by + 2, 24, 2, p.mid);
+    px(ctx, 21, by - 6, 19, 8, p.mid);
+    px(ctx, 23, by - 6, 9, 5, p.hi);
+    px(ctx, 25, by - 11, 10, 5, p.hi);
+    px(ctx, 21, by + 1, 19, 2, p.trimHi);
+    px(ctx, 25, by + 7, 13, 8, p.skinHi);
+    px(ctx, 25, by + 13, 13, 2, p.skinDk);
+    px(ctx, 28, by + 9, 2, 3, p.eye);
+    px(ctx, 34, by + 9, 2, 3, p.eye);
   } else if (classId === "assassin") {
-    // Dark hood + face mask + glowing crimson eyes
-    px(ctx, 15, by - 1, 17, 6, p.armorDk);
-    px(ctx, 19, by + 6, 10, 3, p.skin);
-    px(ctx, 18, by + 9, 12, 4, p.capeDk);
-    px(ctx, 21, by + 7, 2, 2, p.eye);
-    px(ctx, 26, by + 7, 2, 2, p.eye);
+    px(ctx, 20, by - 1, 22, 7, p.dk);
+    px(ctx, 22, by, 12, 3, p.hi);
+    px(ctx, 25, by + 7, 13, 4, p.skinHi);
+    px(ctx, 24, by + 11, 15, 5, p.capeDk);
+    px(ctx, 25, by + 11, 12, 2, p.capeMid);
+    px(ctx, 28, by + 8, 2, 2, p.eye);
+    px(ctx, 34, by + 8, 2, 2, p.eye);
   } else {
-    // Summoner horned mystic crown & hood
-    px(ctx, 14, by - 2, 4, 5, p.trim);
-    px(ctx, 29, by - 2, 4, 5, p.trim);
-    px(ctx, 16, by, 15, 5, p.capeHi);
-    px(ctx, 19, by + 6, 10, 6, p.skin);
-    px(ctx, 21, by + 8, 2, 2, p.eye);
-    px(ctx, 26, by + 8, 2, 2, p.eye);
+    // Summoner horned golden diadem & violet hood
+    px(ctx, 18, by - 4, 5, 7, p.trimHi);
+    px(ctx, 39, by - 4, 5, 7, p.trimHi);
+    px(ctx, 21, by, 20, 6, p.capeMid);
+    px(ctx, 23, by + 1, 10, 3, p.capeHi);
+    px(ctx, 25, by + 7, 13, 8, p.skinHi);
+    px(ctx, 28, by + 9, 2, 3, p.eye);
+    px(ctx, 34, by + 9, 2, 3, p.eye);
   }
 
-  // Class Signature Weapons & Attack Poses
+  // Signature Weapons (3-tone shaded)
   if (classId === "knight") {
-    // Kite shield on off-hand
-    px(ctx, 15, by + 16, 7, 9, p.outline);
-    px(ctx, 16, by + 17, 5, 7, p.armorHi);
-    px(ctx, 18, by + 18, 1, 5, p.trim);
-    px(ctx, 17, by + 20, 3, 1, p.trim);
+    // Heater shield
+    px(ctx, 19, by + 20, 9, 12, p.mid);
+    px(ctx, 20, by + 21, 4, 9, p.hi);
+    px(ctx, 25, by + 21, 3, 10, p.dk);
+    px(ctx, 23, by + 22, 2, 8, p.trimHi);
+    px(ctx, 21, by + 25, 6, 2, p.trimHi);
+
     if (anim === "attack" && frame === 1) {
-      px(ctx, 30, by + 15, 16, 5, p.outline);
-      px(ctx, 31, by + 16, 14, 3, "#f8fafc");
-      px(ctx, 28, by + 14, 4, 7, p.trim);
-      px(ctx, 38, by + 5, 7, 24, "rgba(250, 204, 21, 0.75)");
+      px(ctx, 41, by + 20, 20, 5, "#cbd5e1");
+      px(ctx, 41, by + 20, 20, 2, "#ffffff");
+      px(ctx, 39, by + 18, 4, 9, p.trimHi);
     } else if (anim === "attack" && frame === 0) {
-      px(ctx, 27, by - 4, 5, 19, p.outline);
-      px(ctx, 28, by - 3, 3, 17, "#f8fafc");
-      px(ctx, 26, by + 12, 7, 3, p.trim);
+      px(ctx, 37, by - 6, 5, 24, "#cbd5e1");
+      px(ctx, 37, by - 6, 2, 24, "#ffffff");
+      px(ctx, 35, by + 16, 9, 3, p.trimHi);
     } else {
-      const sy = by + 7 + (frame % 2);
-      px(ctx, 31, sy, 5, 15, p.outline);
-      px(ctx, 32, sy + 1, 3, 13, "#f8fafc");
-      px(ctx, 29, sy + 11, 8, 3, p.trim);
+      const sy = by + 7 + weaponBob;
+      px(ctx, 43, sy, 5, 20, "#cbd5e1");
+      px(ctx, 43, sy, 2, 20, "#ffffff");
+      px(ctx, 40, sy + 16, 10, 3, p.trimHi);
     }
   } else if (classId === "archer") {
-    // Curved longbow + drawn arrow
-    const pull = anim === "attack" && frame === 1 ? 3 : 0;
-    px(ctx, 32, by + 6, 3, 20, "#92400e");
-    px(ctx, 34, by + 9, 3, 14, "#b45309");
-    px(ctx, 30 - pull, by + 7, 2, 18, "#e2e8f0");
+    const pull = anim === "attack" && frame === 1 ? 4 : 0;
+    px(ctx, 43, by + 8 + weaponBob, 4, 24, "#92400e");
+    px(ctx, 45, by + 11 + weaponBob, 3, 18, "#d97706");
+    px(ctx, 41 - pull, by + 9 + weaponBob, 2, 22, "#e2e8f0");
     if (anim === "attack" && (frame === 1 || frame === 2)) {
-      px(ctx, 28 - pull, by + 15, 17, 2, "#fef08a");
-      px(ctx, 43 - pull, by + 14, 4, 4, "#38bdf8");
+      px(ctx, 38 - pull, by + 19, 22, 2, "#fef08a");
+      px(ctx, 56 - pull, by + 17, 5, 6, "#38bdf8");
     }
   } else if (classId === "mage") {
-    // Arcane crystal staff
-    const lift = anim === "attack" && frame >= 1 ? -4 : 0;
-    px(ctx, 32, by + 6 + lift, 3, 25, "#78350f");
-    px(ctx, 30, by + 1 + lift, 7, 7, p.outline);
-    px(ctx, 31, by + 2 + lift, 5, 5, "#38bdf8");
-    px(ctx, 32, by + 3 + lift, 3, 3, "#e0f2fe");
-    if (anim === "attack" && frame === 1) {
-      px(ctx, 38, by + 1 + lift, 8, 8, "rgba(56, 189, 248, 0.7)");
-      px(ctx, 40, by + 3 + lift, 4, 4, "#ffffff");
-    }
+    const lift = anim === "attack" && frame >= 1 ? -5 : weaponBob;
+    px(ctx, 43, by + 8 + lift, 4, 30, "#78350f");
+    px(ctx, 44, by + 8 + lift, 1, 30, "#b45309");
+    px(ctx, 40, by + 1 + lift, 10, 10, "#0284c7");
+    px(ctx, 41, by + 2 + lift, 7, 7, "#38bdf8");
+    px(ctx, 43, by + 3 + lift, 4, 4, "#f0f9ff");
   } else if (classId === "assassin") {
-    // Twin glowing daggers
     if (anim === "attack" && frame === 1) {
-      px(ctx, 31, by + 13, 14, 3, "#e879f9");
-      px(ctx, 30, by + 19, 13, 3, "#f43f5e");
-      px(ctx, 37, by + 9, 8, 16, "rgba(192, 132, 252, 0.55)");
+      px(ctx, 42, by + 16, 18, 3, "#e879f9");
+      px(ctx, 42, by + 16, 16, 1, "#ffffff");
+      px(ctx, 41, by + 24, 17, 3, "#f43f5e");
     } else {
-      px(ctx, 30, by + 15, 9, 3, p.outline);
-      px(ctx, 31, by + 16, 7, 1, "#e879f9");
-      px(ctx, 12, by + 17, 7, 3, p.outline);
-      px(ctx, 13, by + 18, 5, 1, "#f43f5e");
+      px(ctx, 41, by + 20 + weaponBob, 12, 3, "#c084fc");
+      px(ctx, 42, by + 20 + weaponBob, 10, 1, "#f5d0fe");
+      px(ctx, 13, by + 22 + weaponBob, 9, 3, "#f43f5e");
     }
   } else {
-    // Summoner floating grimoire + glowing teal spirit orb
     const orbY = by + 7 + (frame % 2 === 0 ? -1 : 1);
-    px(ctx, 31, by + 12, 3, 20, "#4c1d95");
-    px(ctx, 30, orbY, 7, 7, "#0f766e");
-    px(ctx, 31, orbY + 1, 5, 5, "#2dd4bf");
-    px(ctx, 32, orbY + 2, 3, 3, "#ccfbf1");
-    // Floating magic book behind shoulder
-    px(ctx, 7, by + 6 + (frame % 2), 6, 7, "#facc15");
-    px(ctx, 8, by + 7 + (frame % 2), 4, 5, "#5b21b6");
+    px(ctx, 43, by + 15, 4, 24, "#4c1d95");
+    px(ctx, 40, orbY, 10, 10, "#0f766e");
+    px(ctx, 41, orbY + 1, 8, 8, "#2dd4bf");
+    px(ctx, 43, orbY + 3, 4, 4, "#f0fdfa");
+    // Floating golden grimoire
+    px(ctx, 10, by + 7 + weaponBob, 8, 9, "#eab308");
+    px(ctx, 11, by + 8 + weaponBob, 6, 7, "#6d28d9");
+    px(ctx, 13, by + 10 + weaponBob, 2, 3, "#fef08a");
   }
 
-  return canvas;
+  return finalizePixelArt64(canvas, 13, 60);
 }
 
 export function renderClassAvatarDataUrl(classId: ClassId): string {
-  const canvas = paintHeroCanvas(classId, "idle", 0);
-  return canvas.toDataURL("image/png");
+  return paintHero64(classId, "idle", 0).toDataURL("image/png");
 }
 
-function drawSummonFrame(kind: "wolf" | "spirit" | "golem", frame: number): Texture {
-  const [canvas, ctx] = createCanvas(48, 48);
+function drawSummon64(kind: "wolf" | "spirit" | "golem", frame: number): Texture {
+  const [canvas, ctx] = createCanvas(64, 64);
   const bob = frame === 1 || frame === 3 ? -2 : 0;
 
   if (kind === "wolf") {
-    const leg = [-2, 2, 2, -2][frame];
-    const y = 24 + bob;
-    // Shadow wolf body & tail
-    px(ctx, 6, y + 2, 8, 4, "#312e81");
-    px(ctx, 12, y + 3, 21, 10, "#0f172a");
-    px(ctx, 13, y + 4, 19, 8, "#334155");
-    px(ctx, 14, y + 4, 14, 3, "#64748b");
-    // Wolf head & pointed ears
-    px(ctx, 29, y - 4, 12, 10, "#0f172a");
-    px(ctx, 30, y - 3, 10, 8, "#475569");
-    px(ctx, 30, y - 7, 3, 4, "#1e293b");
-    px(ctx, 35, y - 7, 3, 4, "#1e293b");
-    px(ctx, 36, y - 1, 2, 2, "#22d3ee"); // glowing cyan eye
-    px(ctx, 38, y + 2, 4, 3, "#cbd5e1"); // fangs
-    // Running paws
-    px(ctx, 14 + leg, 37, 4, 8, "#1e293b");
-    px(ctx, 28 - leg, 37, 4, 8, "#1e293b");
+    const leg = [-3, 2, 3, -2][frame];
+    const y = 32 + bob;
+    px(ctx, 8, y + 3, 11, 5, "#312e81");
+    px(ctx, 16, y + 4, 26, 13, "#334155");
+    px(ctx, 17, y + 4, 22, 5, "#64748b");
+    px(ctx, 16, y + 13, 26, 4, "#1e293b");
+    px(ctx, 38, y - 5, 16, 13, "#475569");
+    px(ctx, 39, y - 5, 11, 4, "#94a3b8");
+    px(ctx, 39, y - 10, 4, 5, "#1e293b");
+    px(ctx, 46, y - 10, 4, 5, "#1e293b");
+    px(ctx, 47, y - 1, 3, 3, "#22d3ee");
+    px(ctx, 50, y + 3, 5, 4, "#e2e8f0");
+    px(ctx, 19 + leg, 48, 5, 10, "#1e293b");
+    px(ctx, 36 - leg, 48, 5, 10, "#334155");
+    return toNearest(finalizePixelArt64(canvas, 15, 60));
   } else if (kind === "spirit") {
-    const floatY = 14 + Math.round(Math.sin((frame / 4) * Math.PI * 2) * 3);
-    // Floating flame spirit + orbiting wisps
-    px(ctx, 16, floatY, 16, 18, "rgba(251, 146, 60, 0.35)");
-    px(ctx, 18, floatY + 2, 12, 14, "#ea580c");
-    px(ctx, 20, floatY + 4, 8, 10, "#facc15");
-    px(ctx, 22, floatY + 6, 4, 5, "#fef9c3");
-    // Eyes
-    px(ctx, 21, floatY + 7, 2, 2, "#0f172a");
-    px(ctx, 26, floatY + 7, 2, 2, "#0f172a");
-    // Orbiting fire sparks
-    const ox = frame % 2 === 0 ? 11 : 33;
-    px(ctx, ox, floatY + 6, 4, 4, "#fbbf24");
-    px(ctx, 44 - ox, floatY + 14, 3, 3, "#f97316");
+    const floatY = 18 + Math.round(Math.sin((frame / 4) * Math.PI * 2) * 4);
+    px(ctx, 21, floatY, 22, 24, "#ea580c");
+    px(ctx, 23, floatY + 2, 18, 20, "#f97316");
+    px(ctx, 26, floatY + 5, 12, 14, "#facc15");
+    px(ctx, 29, floatY + 7, 6, 7, "#fef9c3");
+    px(ctx, 27, floatY + 9, 3, 3, "#0f172a");
+    px(ctx, 34, floatY + 9, 3, 3, "#0f172a");
+    const ox = frame % 2 === 0 ? 13 : 45;
+    px(ctx, ox, floatY + 8, 5, 5, "#fde047");
+    px(ctx, 58 - ox, floatY + 18, 4, 4, "#fb923c");
+    return toNearest(finalizePixelArt64(canvas, 11, 60));
   } else {
-    // Hulking Rune Stone Golem
+    // Ancient Rune Stone Golem (64x64)
     const stomp = frame === 2 ? 2 : 0;
-    const y = 10 + stomp;
-    // Heavy legs
-    px(ctx, 14, 35, 7, 10, "#1f2937");
-    px(ctx, 27, 35, 7, 10, "#1f2937");
-    // Boulder torso
-    px(ctx, 11, y + 6, 26, 22, "#111827");
-    px(ctx, 12, y + 7, 24, 20, "#4b5563");
-    px(ctx, 13, y + 8, 12, 9, "#9ca3af");
+    const y = 13 + stomp;
+    px(ctx, 19, 46, 9, 13, "#374151");
+    px(ctx, 20, 46, 4, 11, "#6b7280");
+    px(ctx, 36, 46, 9, 13, "#374151");
+    px(ctx, 37, 46, 4, 11, "#6b7280");
+    // Massive torso
+    px(ctx, 15, y + 8, 34, 28, "#4b5563");
+    px(ctx, 16, y + 8, 16, 13, "#9ca3af");
+    px(ctx, 38, y + 10, 11, 26, "#1f2937");
     // Glowing emerald rune core
-    px(ctx, 20, y + 14, 8, 8, "#064e3b");
-    px(ctx, 21, y + 15, 6, 6, "#34d399");
-    px(ctx, 23, y + 17, 2, 2, "#ecfdf5");
-    // Head & eyes
-    px(ctx, 18, y, 12, 8, "#374151");
-    px(ctx, 20, y + 3, 2, 2, "#34d399");
-    px(ctx, 26, y + 3, 2, 2, "#34d399");
-    // Massive stone fists
-    px(ctx, 6, y + 12 + stomp, 6, 12, "#374151");
-    px(ctx, 36, y + 12 - stomp, 6, 12, "#6b7280");
+    px(ctx, 26, y + 17, 12, 12, "#065f46");
+    px(ctx, 28, y + 19, 8, 8, "#34d399");
+    px(ctx, 30, y + 21, 4, 4, "#ecfdf5");
+    // Head
+    px(ctx, 24, y, 16, 10, "#6b7280");
+    px(ctx, 25, y, 8, 4, "#9ca3af");
+    px(ctx, 27, y + 4, 3, 3, "#34d399");
+    px(ctx, 34, y + 4, 3, 3, "#34d399");
+    // Boulder fists
+    px(ctx, 7, y + 15 + stomp, 8, 17, "#4b5563");
+    px(ctx, 8, y + 15 + stomp, 4, 12, "#9ca3af");
+    px(ctx, 49, y + 15 - stomp, 8, 17, "#374151");
+    px(ctx, 50, y + 15 - stomp, 4, 12, "#6b7280");
+    return toNearest(finalizePixelArt64(canvas, 18, 60));
   }
-
-  return toNearest(canvas);
 }
 
-function drawMonster48(kind: "slime" | "goblin" | "skeleton", frame: number): Texture {
-  const [canvas, ctx] = createCanvas(48, 48);
+function drawMonster64(kind: "slime" | "goblin" | "skeleton", frame: number): Texture {
+  const [canvas, ctx] = createCanvas(64, 64);
 
   if (kind === "slime") {
     const shapes: [number, number, number, number][] = [
-      [10, 23, 28, 21],
-      [8, 26, 32, 18],
-      [12, 17, 24, 25],
-      [10, 21, 28, 23],
+      [14, 30, 36, 28],
+      [11, 34, 42, 24],
+      [17, 23, 30, 33],
+      [14, 28, 36, 30],
     ];
     const [x, y, w, h] = shapes[frame];
-    px(ctx, x + 3, y, w - 6, h, "#0e3b20");
-    px(ctx, x, y + 4, w, h - 6, "#0e3b20");
-    px(ctx, x + 4, y + 2, w - 8, h - 4, "#22c55e");
-    px(ctx, x + 2, y + 6, w - 4, h - 9, "#22c55e");
-    px(ctx, x + 6, y + 4, w - 12, 4, "#86efac");
-    px(ctx, x + 8, y + 5, 4, 3, "#f0fdf4");
-    px(ctx, x + 4, y + h - 5, w - 8, 3, "#15803d");
+    px(ctx, x + 4, y, w - 8, h, "#22c55e");
+    px(ctx, x, y + 6, w, h - 8, "#22c55e");
+    // 3-tone shading: bright top highlight, mid body, deep underside
+    px(ctx, x + 6, y + 2, w - 12, 6, "#86efac");
+    px(ctx, x + 9, y + 4, 6, 4, "#f0fdf4");
+    px(ctx, x + 2, y + h - 7, w - 4, 6, "#15803d");
+    // Cute expressive eyes
     const ey = y + Math.floor(h * 0.5);
-    px(ctx, x + 8, ey - 2, 3, 5, "#0f172a");
-    px(ctx, x + w - 11, ey - 2, 3, 5, "#0f172a");
-    px(ctx, x + 8, ey - 2, 1, 2, "#ffffff");
-    px(ctx, x + w - 11, ey - 2, 1, 2, "#ffffff");
+    px(ctx, x + 10, ey - 2, 4, 6, "#0f172a");
+    px(ctx, x + w - 14, ey - 2, 4, 6, "#0f172a");
+    px(ctx, x + 10, ey - 2, 2, 2, "#ffffff");
+    px(ctx, x + w - 14, ey - 2, 2, 2, "#ffffff");
+    return toNearest(finalizePixelArt64(canvas, 15, 60));
   } else if (kind === "goblin") {
-    const bob = frame === 1 || frame === 3 ? -1 : 0;
-    const step = [-2, 2, 2, -2][frame];
-    const by = 13 + bob;
-    px(ctx, 16 + step, 36, 5, 9, "#141c12");
-    px(ctx, 17 + step, 37, 3, 7, "#3f6212");
-    px(ctx, 25 - step, 36, 5, 9, "#141c12");
-    px(ctx, 26 - step, 37, 3, 7, "#65a30d");
-
-    px(ctx, 16, by + 12, 16, 12, "#141c12");
-    px(ctx, 17, by + 13, 14, 10, "#78350f");
-    px(ctx, 18, by + 13, 7, 8, "#b45309");
-
+    const bob = frame === 1 || frame === 3 ? -2 : 0;
+    const step = [-3, 2, 3, -2][frame];
+    const by = 18 + bob;
+    px(ctx, 22 + step, 47, 6, 11, "#3f6212");
+    px(ctx, 34 - step, 47, 6, 11, "#65a30d");
+    // Tunic 3-tone
+    px(ctx, 21, by + 16, 21, 15, "#92400e");
+    px(ctx, 22, by + 16, 9, 13, "#d97706");
+    px(ctx, 36, by + 17, 6, 14, "#451a03");
     // Pointy ears
-    px(ctx, 8, by + 3, 8, 4, "#141c12");
-    px(ctx, 9, by + 4, 7, 2, "#65a30d");
-    px(ctx, 32, by + 3, 8, 4, "#141c12");
-    px(ctx, 32, by + 4, 7, 2, "#65a30d");
-
-    px(ctx, 15, by, 18, 13, "#141c12");
-    px(ctx, 16, by + 1, 16, 11, "#65a30d");
-    px(ctx, 17, by + 2, 9, 4, "#a3e635");
-    px(ctx, 19, by + 6, 3, 3, "#ef4444");
-    px(ctx, 27, by + 6, 3, 3, "#ef4444");
-    px(ctx, 21, by + 10, 6, 1, "#141c12");
-
-    const atk = frame === 2 ? 3 : 0;
-    px(ctx, 32 + atk, by + 14, 10, 4, "#141c12");
-    px(ctx, 33 + atk, by + 15, 8, 2, "#e2e8f0");
+    px(ctx, 10, by + 4, 11, 5, "#65a30d");
+    px(ctx, 11, by + 4, 8, 2, "#a3e635");
+    px(ctx, 43, by + 4, 11, 5, "#4d7c0f");
+    // Head 3-tone
+    px(ctx, 20, by, 23, 17, "#65a30d");
+    px(ctx, 21, by + 1, 11, 6, "#a3e635");
+    px(ctx, 37, by + 2, 6, 14, "#3f6212");
+    px(ctx, 25, by + 8, 4, 4, "#ef4444");
+    px(ctx, 35, by + 8, 4, 4, "#ef4444");
+    px(ctx, 26, by + 8, 1, 1, "#fef08a");
+    px(ctx, 36, by + 8, 1, 1, "#fef08a");
+    px(ctx, 28, by + 14, 8, 2, "#141c12");
+    // Jagged dagger
+    const atk = frame === 2 ? 4 : 0;
+    px(ctx, 43 + atk, by + 19, 13, 4, "#cbd5e1");
+    px(ctx, 43 + atk, by + 19, 13, 2, "#ffffff");
+    return toNearest(finalizePixelArt64(canvas, 13, 60));
   } else {
-    const bob = frame === 1 || frame === 3 ? -1 : 0;
-    const step = [-2, 2, 2, -2][frame];
-    const by = 9 + bob;
-    px(ctx, 17 + step, 34, 4, 11, "#0f172a");
-    px(ctx, 18 + step, 35, 2, 9, "#cbd5e1");
-    px(ctx, 26 - step, 34, 4, 11, "#0f172a");
-    px(ctx, 27 - step, 35, 2, 9, "#f8fafc");
-
-    px(ctx, 16, by + 15, 16, 13, "#0f172a");
-    px(ctx, 23, by + 16, 2, 11, "#cbd5e1");
-    px(ctx, 17, by + 17, 14, 2, "#f8fafc");
-    px(ctx, 17, by + 20, 14, 2, "#f8fafc");
-    px(ctx, 18, by + 23, 12, 2, "#94a3b8");
-
-    px(ctx, 15, by, 18, 15, "#0f172a");
-    px(ctx, 16, by + 1, 16, 13, "#f8fafc");
-    px(ctx, 18, by + 6, 4, 4, "#0f172a");
-    px(ctx, 26, by + 6, 4, 4, "#0f172a");
-    px(ctx, 19, by + 7, 2, 2, "#c084fc");
-    px(ctx, 27, by + 7, 2, 2, "#c084fc");
-    px(ctx, 19, by + 12, 2, 2, "#0f172a");
-    px(ctx, 23, by + 12, 2, 2, "#0f172a");
-    px(ctx, 27, by + 12, 2, 2, "#0f172a");
-
-    const sw = frame === 2 ? 3 : 0;
-    px(ctx, 32 + sw, by + 10, 5, 17, "#0f172a");
-    px(ctx, 33 + sw, by + 11, 3, 15, "#cbd5e1");
+    const bob = frame === 1 || frame === 3 ? -2 : 0;
+    const step = [-3, 2, 3, -2][frame];
+    const by = 13 + bob;
+    px(ctx, 23 + step, 45, 5, 13, "#cbd5e1");
+    px(ctx, 35 - step, 45, 5, 13, "#f8fafc");
+    // Ribcage
+    px(ctx, 22, by + 19, 20, 16, "#1e293b");
+    px(ctx, 30, by + 20, 4, 15, "#cbd5e1");
+    px(ctx, 23, by + 21, 18, 3, "#f8fafc");
+    px(ctx, 23, by + 26, 18, 3, "#e2e8f0");
+    px(ctx, 24, by + 31, 16, 3, "#94a3b8");
+    // Skull 3-tone
+    px(ctx, 20, by, 23, 19, "#e2e8f0");
+    px(ctx, 21, by + 1, 12, 8, "#ffffff");
+    px(ctx, 37, by + 3, 6, 15, "#94a3b8");
+    px(ctx, 24, by + 8, 5, 5, "#0f172a");
+    px(ctx, 34, by + 8, 5, 5, "#0f172a");
+    px(ctx, 25, by + 9, 3, 3, "#c084fc");
+    px(ctx, 35, by + 9, 3, 3, "#c084fc");
+    px(ctx, 25, by + 16, 2, 3, "#0f172a");
+    px(ctx, 30, by + 16, 2, 3, "#0f172a");
+    px(ctx, 35, by + 16, 2, 3, "#0f172a");
+    // Bone blade
+    const sw = frame === 2 ? 4 : 0;
+    px(ctx, 43 + sw, by + 13, 5, 22, "#cbd5e1");
+    px(ctx, 43 + sw, by + 13, 2, 22, "#ffffff");
+    return toNearest(finalizePixelArt64(canvas, 13, 60));
   }
-
-  return toNearest(canvas);
 }
 
 function drawItemSprite(kind: "sword" | "armor" | "ring" | "chest" | "coin"): Texture {
@@ -499,9 +579,8 @@ function drawItemSprite(kind: "sword" | "armor" | "ring" | "chest" | "coin"): Te
 }
 
 /**
- * Generates high-detail 48x48 procedural Pixel Art sprites for all 5 Classes
- * (Knight, Archer, Mage, Assassin, Summoner), 3 Summon units (Wolf, Spirit, Golem),
- * 3 detailed Monsters, and 5 Item sprites.
+ * Generates high-detail 64x64 procedural Pixel Art sprites with crisp 1px black outlines,
+ * 3-tone shading, and grounded oval shadows for all 5 Classes, 3 Summons, and 3 Monsters.
  */
 export function buildPlaceholderSpriteBank(): SpriteBank {
   const classes: ClassId[] = ["knight", "archer", "mage", "assassin", "summoner"];
@@ -509,23 +588,23 @@ export function buildPlaceholderSpriteBank(): SpriteBank {
 
   for (const cid of classes) {
     heroes[cid] = {
-      idle: [0, 1, 2, 3].map((f) => toNearest(paintHeroCanvas(cid, "idle", f))),
-      run: [0, 1, 2, 3].map((f) => toNearest(paintHeroCanvas(cid, "run", f))),
-      attack: [0, 1, 2, 3].map((f) => toNearest(paintHeroCanvas(cid, "attack", f))),
+      idle: [0, 1, 2, 3].map((f) => toNearest(paintHero64(cid, "idle", f))),
+      run: [0, 1, 2, 3].map((f) => toNearest(paintHero64(cid, "run", f))),
+      attack: [0, 1, 2, 3].map((f) => toNearest(paintHero64(cid, "attack", f))),
     };
   }
 
   return {
     heroes,
     summons: {
-      wolf: [0, 1, 2, 3].map((f) => drawSummonFrame("wolf", f)),
-      spirit: [0, 1, 2, 3].map((f) => drawSummonFrame("spirit", f)),
-      golem: [0, 1, 2, 3].map((f) => drawSummonFrame("golem", f)),
+      wolf: [0, 1, 2, 3].map((f) => drawSummon64("wolf", f)),
+      spirit: [0, 1, 2, 3].map((f) => drawSummon64("spirit", f)),
+      golem: [0, 1, 2, 3].map((f) => drawSummon64("golem", f)),
     },
     monsters: {
-      slime: [0, 1, 2, 3].map((f) => drawMonster48("slime", f)),
-      goblin: [0, 1, 2, 3].map((f) => drawMonster48("goblin", f)),
-      skeleton: [0, 1, 2, 3].map((f) => drawMonster48("skeleton", f)),
+      slime: [0, 1, 2, 3].map((f) => drawMonster64("slime", f)),
+      goblin: [0, 1, 2, 3].map((f) => drawMonster64("goblin", f)),
+      skeleton: [0, 1, 2, 3].map((f) => drawMonster64("skeleton", f)),
     },
     items: {
       sword: drawItemSprite("sword"),

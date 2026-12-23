@@ -17,46 +17,91 @@ function ensureNearest(textures: Texture[]): Texture[] {
   return textures;
 }
 
+async function tryLoadAtlas(url: string): Promise<Spritesheet | null> {
+  try {
+    const res = await fetch(url, { method: "HEAD" });
+    if (!res.ok) return null;
+    const sheet = await Assets.load<Spritesheet>(url);
+    return sheet ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Builds the detailed 48x48 SpriteBank for all 5 classes, 3 summons, monsters, and items.
- * Also supports loading custom AI Texture Atlases from `/sprites/<classId>.json` or `/sprites/items.json`
- * when dropped in via `tools/slice_sprites.py`.
+ * Auto-loads custom Texture Atlases (`.png` + `.json`) dropped by the user into `assets/sprites/`
+ * (served at `/sprites/`), automatically prioritizing custom art over the built-in 64x64 procedural sprites:
+ * - Heroes: `hero_<class>.json` (knight/archer/mage/assassin/summoner) or shared `hero.json`
+ * - Monsters: `monsters.json` (animations: slime/goblin/skeleton) or individual `slime.json`, `goblin.json`, `skeleton.json`
+ * - Summons: `summon_wolf.json`, `summon_spirit.json`, `summon_golem.json`
+ * - Items: `items.json`
  */
 export async function loadSpriteBank(): Promise<SpriteBank> {
   TextureStyle.defaultOptions.scaleMode = "nearest";
 
   const bank = buildPlaceholderSpriteBank();
 
-  // Optionally override with custom AI-sliced item sheets if present
-  try {
-    const itemSheet = await Assets.load<Spritesheet>("/sprites/items.json");
-    if (itemSheet?.textures) {
-      for (const [frameKey, tex] of Object.entries(itemSheet.textures)) {
-        if (!tex) continue;
-        tex.source.scaleMode = "nearest";
-        const normalized = frameKey.replace(/^item_/, "");
-        bank.items[normalized] = tex;
-        bank.items[frameKey] = tex;
-      }
+  // 1. Custom Items Atlas
+  const itemSheet = await tryLoadAtlas("/sprites/items.json");
+  if (itemSheet?.textures) {
+    for (const [frameKey, tex] of Object.entries(itemSheet.textures)) {
+      if (!tex) continue;
+      tex.source.scaleMode = "nearest";
+      const normalized = frameKey.replace(/^item_/, "");
+      bank.items[normalized] = tex;
+      bank.items[frameKey] = tex;
     }
-  } catch {
-    // Keep procedural 48x48/32x32 sprites
   }
 
-  // Optionally override per-class custom AI sheets if `/sprites/hero_<class>.json` exists
+  // 2. Shared custom hero.json fallback (if user drops a single custom hero atlas)
+  const sharedHero = await tryLoadAtlas("/sprites/hero.json");
   const classIds: ClassId[] = ["knight", "archer", "mage", "assassin", "summoner"];
   for (const cid of classIds) {
-    try {
-      const sheet = await Assets.load<Spritesheet>(`/sprites/hero_${cid}.json`);
-      if (sheet?.animations?.idle && sheet?.animations?.run && sheet?.animations?.attack) {
-        bank.heroes[cid] = {
-          idle: ensureNearest(sheet.animations.idle),
-          run: ensureNearest(sheet.animations.run),
-          attack: ensureNearest(sheet.animations.attack),
-        };
+    const perClass = await tryLoadAtlas(`/sprites/hero_${cid}.json`);
+    const chosen = perClass ?? sharedHero;
+    if (chosen?.animations?.idle && chosen?.animations?.run && chosen?.animations?.attack) {
+      bank.heroes[cid] = {
+        idle: ensureNearest(chosen.animations.idle),
+        run: ensureNearest(chosen.animations.run),
+        attack: ensureNearest(chosen.animations.attack),
+      };
+    }
+  }
+
+  // 3. Custom Monsters Atlases (`monsters.json` or per-monster `<key>.json`)
+  const monstersSheet = await tryLoadAtlas("/sprites/monsters.json");
+  if (monstersSheet?.animations) {
+    for (const [key, frames] of Object.entries(monstersSheet.animations)) {
+      if (frames && frames.length > 0) {
+        bank.monsters[key] = ensureNearest(frames);
       }
-    } catch {
-      // Use detailed 48x48 procedural sprites for this class
+    }
+  }
+  for (const mKey of ["slime", "goblin", "skeleton"]) {
+    const single = await tryLoadAtlas(`/sprites/${mKey}.json`);
+    if (single) {
+      const animFrames =
+        single.animations?.[mKey] ??
+        single.animations?.idle ??
+        Object.values(single.animations ?? {})[0] ??
+        Object.values(single.textures ?? {});
+      if (animFrames && animFrames.length > 0) {
+        bank.monsters[mKey] = ensureNearest(animFrames);
+      }
+    }
+  }
+
+  // 4. Custom Summon Atlases
+  for (const sKey of ["wolf", "spirit", "golem"]) {
+    const single = await tryLoadAtlas(`/sprites/summon_${sKey}.json`);
+    if (single) {
+      const animFrames =
+        single.animations?.[sKey] ??
+        Object.values(single.animations ?? {})[0] ??
+        Object.values(single.textures ?? {});
+      if (animFrames && animFrames.length > 0) {
+        bank.summons[sKey] = ensureNearest(animFrames);
+      }
     }
   }
 

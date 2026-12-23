@@ -22,6 +22,7 @@ import type {
 import { EnvironmentLayer } from "./environmentLayer";
 import { ObjectPool } from "./objectPool";
 import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
+import { VfxSystem } from "./vfxSystem";
 
 interface FloatingTextNode {
   text: Text;
@@ -29,6 +30,7 @@ interface FloatingTextNode {
   vy: number;
   life: number;
   maxLife: number;
+  popScale: number;
 }
 
 interface SlashVfxNode {
@@ -38,25 +40,18 @@ interface SlashVfxNode {
   isCrit: boolean;
 }
 
-interface SkillVfxNode {
-  gfx: Graphics;
-  vfxType: string;
-  startX: number;
-  endX: number;
-  baseY: number;
-  life: number;
-  maxLife: number;
-  isUltimate: boolean;
-}
-
 interface MonsterVisual {
   container: Container;
   sprite: AnimatedSprite;
+  flashOverlay: Graphics;
   hpBg: Graphics;
   hpFill: Graphics;
   bossCrown: Graphics;
   baseTint: number;
   scale: number;
+  recoilX: number;
+  squash: number;
+  prevHp: number;
 }
 
 interface SummonVisual {
@@ -99,6 +94,7 @@ export class TaskbarRenderer {
   private app!: Application;
   private sprites!: SpriteBank;
   private environmentLayer!: EnvironmentLayer;
+  private vfxSystem!: VfxSystem;
   private callbacks: RendererCallbacks;
   private hostEl: HTMLElement;
 
@@ -107,7 +103,7 @@ export class TaskbarRenderer {
   private summonLayer = new Container();
   private monsterLayer = new Container();
   private heroLayer = new Container();
-  private vfxLayer = new Container();
+  private textLayer = new Container();
 
   private heroContainer = new Container();
   private heroRageAura = new Graphics();
@@ -116,6 +112,7 @@ export class TaskbarRenderer {
   private heroHpFill = new Graphics();
   private heroClassId: ClassId = "knight";
   private heroAnim: HeroAnimState = "idle";
+  private heroSquash = 0;
 
   private monsterVisuals = new Map<number, MonsterVisual>();
   private summonVisuals = new Map<number, SummonVisual>();
@@ -123,11 +120,11 @@ export class TaskbarRenderer {
 
   private textPool!: ObjectPool<FloatingTextNode>;
   private slashPool!: ObjectPool<SlashVfxNode>;
-  private skillVfxPool!: ObjectPool<SkillVfxNode>;
 
   private zoneEnvironmentMap = new Map<string, EnvironmentTheme>();
-  private stageWidth = 1280;
-  private stageHeight = 48;
+  private stageWidth = 1920;
+  private stageHeight = 1080;
+  private taskbarHeight = 48;
   private elapsedSec = 0;
   private activeHovers = 0;
   private lastSnapshot: GameSnapshot | null = null;
@@ -145,11 +142,12 @@ export class TaskbarRenderer {
     }
   }
 
-  async init(width: number, taskbarHeight: number): Promise<void> {
+  async init(width: number, height: number, taskbarHeight: number): Promise<void> {
     TextureStyle.defaultOptions.scaleMode = "nearest";
 
     this.stageWidth = Math.max(320, Math.round(width));
-    this.stageHeight = Math.max(36, Math.round(taskbarHeight));
+    this.stageHeight = Math.max(200, Math.round(height));
+    this.taskbarHeight = Math.max(36, Math.round(taskbarHeight));
 
     this.app = new Application();
     await this.app.init({
@@ -169,7 +167,12 @@ export class TaskbarRenderer {
     this.hostEl.appendChild(this.app.canvas);
 
     this.sprites = await loadSpriteBank();
-    this.environmentLayer = new EnvironmentLayer(this.stageWidth, this.stageHeight);
+    this.environmentLayer = new EnvironmentLayer(
+      this.stageWidth,
+      this.stageHeight,
+      this.taskbarHeight
+    );
+    this.vfxSystem = new VfxSystem(this.stageWidth, this.stageHeight, this.taskbarHeight);
 
     this.worldLayer.addChild(
       this.environmentLayer.container,
@@ -177,7 +180,8 @@ export class TaskbarRenderer {
       this.summonLayer,
       this.monsterLayer,
       this.heroLayer,
-      this.vfxLayer
+      this.vfxSystem.container,
+      this.textLayer
     );
     this.app.stage.addChild(this.worldLayer);
 
@@ -189,14 +193,19 @@ export class TaskbarRenderer {
       this.elapsedSec += dt;
       const hx = this.lastSnapshot?.player.x ?? this.heroContainer.x;
       this.environmentLayer.update(dt, hx);
+      this.vfxSystem.update(dt);
       this.updateVisualAnimations(dt);
     });
+  }
+
+  private get groundY(): number {
+    return this.stageHeight - 1;
   }
 
   private setupHero(): void {
     this.heroSprite = new AnimatedSprite(this.sprites.heroes.knight.idle);
     this.heroSprite.anchor.set(0.5, 1);
-    this.heroSprite.scale.set(0.92);
+    this.heroSprite.scale.set(0.88);
     this.heroSprite.animationSpeed = 0.18;
     this.heroSprite.play();
 
@@ -209,35 +218,35 @@ export class TaskbarRenderer {
       this.callbacks.onHeroClick(hx);
     });
 
-    this.heroHpBg.rect(-15, -44, 30, 4).fill({ color: 0x0f172a, alpha: 0.85 });
+    this.heroHpBg.rect(-17, -58, 34, 4).fill({ color: 0x090b12, alpha: 0.9 });
     this.heroContainer.addChild(
       this.heroRageAura,
       this.heroSprite,
       this.heroHpBg,
       this.heroHpFill
     );
-    this.heroContainer.y = this.stageHeight - 1;
+    this.heroContainer.y = this.groundY;
     this.heroLayer.addChild(this.heroContainer);
   }
 
   private setupPools(): void {
     const baseStyle = new TextStyle({
       fontFamily: "Consolas, monospace",
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: "bold",
       fill: 0xffffff,
-      stroke: { color: 0x090b12, width: 3 },
+      stroke: { color: 0x07090f, width: 3.5 },
     });
 
     this.textPool = new ObjectPool<FloatingTextNode>(
-      22,
-      56,
+      24,
+      64,
       () => {
         const text = new Text({ text: "", style: baseStyle.clone() });
         text.anchor.set(0.5, 1);
         text.visible = false;
-        this.vfxLayer.addChild(text);
-        return { text, vx: 0, vy: 0, life: 0, maxLife: 0.72 };
+        this.textLayer.addChild(text);
+        return { text, vx: 0, vy: 0, life: 0, maxLife: 0.85, popScale: 1 };
       },
       (node) => {
         node.text.visible = false;
@@ -252,42 +261,15 @@ export class TaskbarRenderer {
       28,
       () => {
         const gfx = new Graphics();
+        gfx.blendMode = "add";
         gfx.visible = false;
-        this.vfxLayer.addChild(gfx);
+        this.textLayer.addChild(gfx);
         return { gfx, life: 0, maxLife: 0.22, isCrit: false };
       },
       (node) => {
         node.gfx.visible = false;
         node.gfx.alpha = 1;
         node.gfx.scale.set(1);
-        node.life = 0;
-      }
-    );
-
-    this.skillVfxPool = new ObjectPool<SkillVfxNode>(
-      14,
-      36,
-      () => {
-        const gfx = new Graphics();
-        gfx.visible = false;
-        this.vfxLayer.addChild(gfx);
-        return {
-          gfx,
-          vfxType: "slash_wave",
-          startX: 0,
-          endX: 0,
-          baseY: 28,
-          life: 0,
-          maxLife: 0.35,
-          isUltimate: false,
-        };
-      },
-      (node) => {
-        node.gfx.clear();
-        node.gfx.visible = false;
-        node.gfx.alpha = 1;
-        node.gfx.scale.set(1);
-        node.gfx.rotation = 0;
         node.life = 0;
       }
     );
@@ -302,27 +284,26 @@ export class TaskbarRenderer {
     }
   }
 
-  resize(width: number, taskbarHeight: number): void {
+  resize(width: number, height: number, taskbarHeight: number): void {
     const nextW = Math.max(320, Math.round(width));
-    const nextH = Math.max(36, Math.round(taskbarHeight));
-    if (nextW === this.stageWidth && nextH === this.stageHeight) {
+    const nextH = Math.max(200, Math.round(height));
+    const nextTb = Math.max(36, Math.round(taskbarHeight));
+    if (nextW === this.stageWidth && nextH === this.stageHeight && nextTb === this.taskbarHeight) {
       return;
     }
     this.stageWidth = nextW;
     this.stageHeight = nextH;
-    this.hostEl.style.height = `${nextH}px`;
+    this.taskbarHeight = nextTb;
     this.app.renderer.resize(nextW, nextH);
-    this.environmentLayer.resize(nextW, nextH);
-    this.heroContainer.y = nextH - 1;
+    this.environmentLayer.resize(nextW, nextH, nextTb);
+    this.vfxSystem.resize(nextW, nextH, nextTb);
 
-    for (const mv of this.monsterVisuals.values()) {
-      mv.container.y = nextH - 1;
-    }
-    for (const sv of this.summonVisuals.values()) {
-      sv.container.y = nextH - 1;
-    }
+    const gy = this.groundY;
+    this.heroContainer.y = gy;
+    for (const mv of this.monsterVisuals.values()) mv.container.y = gy;
+    for (const sv of this.summonVisuals.values()) sv.container.y = gy;
     for (const lv of this.lootVisuals.values()) {
-      lv.baseY = nextH - 4;
+      lv.baseY = gy - 4;
       lv.container.y = lv.baseY;
     }
   }
@@ -340,30 +321,32 @@ export class TaskbarRenderer {
   applySnapshot(snapshot: GameSnapshot): void {
     this.lastSnapshot = snapshot;
 
-    // 0. Sync Parallax Environment Theme & Opacity
+    // 0. Sync Parallax Environment & Full-Screen VFX Settings
     const theme = this.zoneEnvironmentMap.get(snapshot.active_zone_id) ?? "forest";
     this.environmentLayer.setTheme(theme);
-    this.environmentLayer.setSettings(
-      snapshot.environment.visible,
-      snapshot.environment.opacity
+    this.environmentLayer.setSettings(snapshot.environment.visible, snapshot.environment.opacity);
+    this.vfxSystem.setSettings(
+      snapshot.vfx_settings.fullscreen_enabled,
+      snapshot.vfx_settings.vfx_opacity
     );
 
-    // 1. Update Hero (including live 5-class sprite switching)
+    // 1. Update Hero (64x64 3-tone shaded class sprites)
     const hero = snapshot.player;
     this.heroContainer.x = Math.round(hero.x);
-    this.heroContainer.y = this.stageHeight - 1;
-    const scaleX = hero.facing === "right" ? 0.92 : -0.92;
-    this.heroSprite.scale.set(scaleX, 0.92);
-    this.heroSprite.tint = snapshot.hero_hit_flash_ms > 0 ? 0xff7b7b : 0xffffff;
+    this.heroContainer.y = this.groundY;
+    this.heroSprite.tint = snapshot.hero_hit_flash_ms > 0 ? 0xff9494 : 0xffffff;
 
     if (this.heroClassId !== hero.class_id || this.heroAnim !== hero.anim_state) {
+      if (hero.anim_state === "attack") {
+        this.heroSquash = 1;
+      }
       this.heroClassId = hero.class_id;
       this.heroAnim = hero.anim_state;
       const classSet = this.sprites.heroes[hero.class_id] ?? this.sprites.heroes.knight;
       const frames = classSet[hero.anim_state] ?? classSet.idle;
       this.heroSprite.textures = frames;
       this.heroSprite.animationSpeed =
-        hero.anim_state === "attack" ? 0.38 : hero.anim_state === "run" ? 0.24 : 0.14;
+        hero.anim_state === "attack" ? 0.4 : hero.anim_state === "run" ? 0.25 : 0.14;
       this.heroSprite.gotoAndPlay(0);
     }
 
@@ -373,26 +356,23 @@ export class TaskbarRenderer {
     );
     this.heroHpFill.clear();
     this.heroHpFill
-      .rect(-14, -43, Math.round(28 * hpRatio), 2)
+      .rect(-16, -57, Math.round(32 * hpRatio), 2)
       .fill({ color: hpRatio > 0.35 ? 0x22c55e : 0xef4444 });
 
-    // Glowing gold aura when Rage is 100%
+    // Glowing gold Rage aura at 100%
     this.heroRageAura.clear();
     if (hero.rage >= 99.5) {
-      const pulse = 0.28 + 0.22 * Math.sin(this.elapsedSec * 9);
-      this.heroRageAura.ellipse(0, -18, 17, 20).fill({ color: 0xfacc15, alpha: pulse });
+      const pulse = 0.26 + 0.18 * Math.sin(this.elapsedSec * 9);
+      this.heroRageAura.blendMode = "add";
+      this.heroRageAura.ellipse(0, -24, 22, 26).fill({ color: 0xfacc15, alpha: pulse });
     }
 
-    // 2. Sync Summoner Minions
+    // 2. Sync Summons, Monsters, Loots
     this.syncSummons(snapshot.summons);
-
-    // 3. Sync Monsters
     this.syncMonsters(snapshot.monsters);
-
-    // 4. Sync Dropped Loots
     this.syncLoots(snapshot.loots);
 
-    // 5. Spawn Pooled Combat & Skill VFX Events
+    // 3. Process Combat & Full-Screen VFX Events
     for (const ev of snapshot.events) {
       this.handleCombatEvent(ev);
     }
@@ -400,6 +380,8 @@ export class TaskbarRenderer {
 
   private syncSummons(summons: SummonInstance[]): void {
     const alive = new Set<number>();
+    const gy = this.groundY;
+
     for (const s of summons) {
       alive.add(s.uid);
       let visual = this.summonVisuals.get(s.uid);
@@ -418,17 +400,17 @@ export class TaskbarRenderer {
         this.summonVisuals.set(s.uid, visual);
       }
 
-      const scale = s.kind === "golem" ? 0.85 : 0.72;
+      const scale = s.kind === "golem" ? 0.92 : 0.72;
       visual.container.x = Math.round(s.x);
-      visual.container.y = this.stageHeight - 1;
+      visual.container.y = gy;
       visual.sprite.scale.set(s.facing === "right" ? scale : -scale, scale);
 
       const lifeRatio = Math.max(0, Math.min(1, s.remaining_life_ms / Math.max(1, s.max_life_ms)));
-      const barY = s.kind === "golem" ? -39 : -33;
-      visual.lifeBg.clear().rect(-10, barY, 20, 3).fill({ color: 0x0f172a, alpha: 0.75 });
+      const barY = s.kind === "golem" ? -56 : -44;
+      visual.lifeBg.clear().rect(-12, barY, 24, 3).fill({ color: 0x090b12, alpha: 0.8 });
       visual.lifeFill
         .clear()
-        .rect(-9, barY + 1, Math.round(18 * lifeRatio), 1)
+        .rect(-11, barY + 1, Math.round(22 * lifeRatio), 1)
         .fill({ color: 0x2dd4bf });
     }
 
@@ -443,6 +425,8 @@ export class TaskbarRenderer {
 
   private syncMonsters(monsters: MonsterInstance[]): void {
     const aliveUids = new Set<number>();
+    const gy = this.groundY;
+    const heroX = this.lastSnapshot?.player.x ?? 0;
 
     for (const m of monsters) {
       aliveUids.add(m.uid);
@@ -453,20 +437,33 @@ export class TaskbarRenderer {
         this.monsterLayer.addChild(visual.container);
       }
 
-      const drawScale = 0.82 * m.scale;
-      visual.container.x = Math.round(m.x);
-      visual.container.y = this.stageHeight - 1;
-      visual.sprite.scale.x = (m.facing === "right" ? 1 : -1) * drawScale;
-      visual.sprite.scale.y = drawScale;
-      visual.sprite.tint = m.hit_flash_ms > 0 ? 0xffffff : visual.baseTint;
-      visual.sprite.alpha = m.hit_flash_ms > 0 ? 0.85 : 1;
+      // Trigger snappy recoil & squash whenever HP drops
+      if (m.hp < visual.prevHp) {
+        visual.recoilX = m.x >= heroX ? 8 : -8;
+        visual.squash = 1;
+      }
+      visual.prevHp = m.hp;
+
+      visual.container.x = Math.round(m.x + visual.recoilX);
+      visual.container.y = gy;
+
+      // Crisp 80ms pure white hit flash overlay + tint
+      visual.flashOverlay.clear();
+      if (m.hit_flash_ms > 0) {
+        visual.sprite.tint = 0xffffff;
+        visual.flashOverlay
+          .ellipse(0, -24 * m.scale, 18 * m.scale, 20 * m.scale)
+          .fill({ color: 0xffffff, alpha: 0.65 });
+      } else {
+        visual.sprite.tint = visual.baseTint;
+      }
 
       const hpRatio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.max_hp)));
-      const barY = Math.round(-38 * m.scale);
-      visual.hpBg.clear().rect(-13, barY, 26, 4).fill({ color: 0x0f172a, alpha: 0.85 });
+      const barY = Math.round(-56 * m.scale);
+      visual.hpBg.clear().rect(-15, barY, 30, 4).fill({ color: 0x090b12, alpha: 0.88 });
       visual.hpFill
         .clear()
-        .rect(-12, barY + 1, Math.round(24 * hpRatio), 2)
+        .rect(-14, barY + 1, Math.round(28 * hpRatio), 2)
         .fill({ color: m.is_boss ? 0xfacc15 : 0xef4444 });
     }
 
@@ -490,16 +487,19 @@ export class TaskbarRenderer {
     const baseTint = parseTint(m.tint);
     sprite.tint = baseTint;
 
+    const flashOverlay = new Graphics();
+    flashOverlay.blendMode = "add";
+
     const hpBg = new Graphics();
     const hpFill = new Graphics();
     const bossCrown = new Graphics();
     if (m.is_boss) {
-      const cy = Math.round(-43 * m.scale);
+      const cy = Math.round(-62 * m.scale);
       bossCrown
-        .rect(-5, cy, 10, 3)
-        .rect(-5, cy - 2, 2, 2)
-        .rect(-1, cy - 3, 2, 3)
-        .rect(3, cy - 2, 2, 2)
+        .rect(-6, cy, 12, 3)
+        .rect(-6, cy - 3, 2, 3)
+        .rect(-1, cy - 4, 2, 4)
+        .rect(4, cy - 3, 2, 3)
         .fill({ color: 0xfacc15 });
     }
 
@@ -511,12 +511,25 @@ export class TaskbarRenderer {
       this.callbacks.onMonsterClick(m.uid);
     });
 
-    container.addChild(sprite, hpBg, hpFill, bossCrown);
-    return { container, sprite, hpBg, hpFill, bossCrown, baseTint, scale: m.scale };
+    container.addChild(sprite, flashOverlay, hpBg, hpFill, bossCrown);
+    return {
+      container,
+      sprite,
+      flashOverlay,
+      hpBg,
+      hpFill,
+      bossCrown,
+      baseTint,
+      scale: m.scale,
+      recoilX: 0,
+      squash: 0,
+      prevHp: m.hp,
+    };
   }
 
   private syncLoots(loots: DroppedLoot[]): void {
     const activeUids = new Set<number>();
+    const gy = this.groundY;
 
     for (const loot of loots) {
       activeUids.add(loot.uid);
@@ -527,7 +540,7 @@ export class TaskbarRenderer {
         this.lootLayer.addChild(visual.container);
       }
       visual.container.x = Math.round(loot.x);
-      visual.baseY = this.stageHeight - 4;
+      visual.baseY = gy - 4;
 
       const remaining = loot.auto_pickup_ms - loot.age_ms;
       visual.container.alpha =
@@ -546,13 +559,14 @@ export class TaskbarRenderer {
   private createLootVisual(loot: DroppedLoot): LootVisual {
     const container = new Container();
     const aura = new Graphics();
+    aura.blendMode = "add";
     const rarityColor = RARITY_HEX[loot.rarity] ?? 0xfacc15;
-    aura.circle(0, -10, 10).fill({ color: rarityColor, alpha: 0.25 });
+    aura.circle(0, -10, 11).fill({ color: rarityColor, alpha: 0.3 });
 
     const tex = this.sprites.items[loot.sprite_key] ?? this.sprites.items.coin;
     const sprite = new Sprite(tex);
     sprite.anchor.set(0.5, 1);
-    sprite.scale.set(0.75);
+    sprite.scale.set(0.8);
     sprite.tint = parseTint(loot.tint);
 
     container.eventMode = "static";
@@ -564,254 +578,46 @@ export class TaskbarRenderer {
     });
 
     container.addChild(aura, sprite);
-    const baseY = this.stageHeight - 4;
+    const baseY = this.groundY - 4;
     container.y = baseY;
     return { container, aura, sprite, baseY };
   }
 
   private handleCombatEvent(ev: CombatEvent): void {
-    const yBase = this.stageHeight - 26;
+    // Open sky above the Taskbar -> damage numbers & skill callouts float cleanly without clipping!
+    const yBase = this.groundY - 52;
 
     if (ev.type === "damage") {
       if (!ev.is_player_hit) {
-        this.spawnSlashVfx(ev.x, this.stageHeight - 16, ev.is_crit || ev.from_click);
+        this.spawnSlashVfx(ev.x, this.groundY - 24, ev.is_crit || ev.from_click);
+        this.vfxSystem.spawnHitSparks(ev.x, this.groundY - 24, ev.is_crit || ev.from_click);
       }
       const label = ev.is_crit ? `${ev.amount}!` : `${ev.amount}`;
       const color = ev.is_player_hit
         ? 0xf87171
-        : ev.from_click
-          ? 0xfacc15
-          : ev.is_crit
-            ? 0xfb923c
-            : 0xffffff;
-      this.spawnFloatingText(ev.x, yBase, label, color, ev.is_crit ? 14 : 11);
+        : ev.from_click || ev.is_crit
+          ? 0xf59e0b
+          : 0xffffff;
+      this.spawnFloatingText(ev.x, yBase, label, color, ev.is_crit ? 17 : 12, ev.is_crit ? 1.35 : 1.0);
     } else if (ev.type === "skill_cast") {
-      this.spawnSkillVfx(ev.vfx_type, ev.caster_x, ev.target_x, ev.is_ultimate);
+      this.vfxSystem.spawnSkill(ev.vfx_type, ev.caster_x, ev.target_x, ev.is_ultimate);
       if (ev.label) {
         this.spawnFloatingText(
           ev.caster_x,
-          yBase - (ev.is_ultimate ? 10 : 4),
+          yBase - (ev.is_ultimate ? 22 : 12),
           ev.is_ultimate ? `★ ${ev.label.toUpperCase()} ★` : ev.label,
-          ev.is_ultimate ? 0xfacc15 : 0x7dd3fc,
-          ev.is_ultimate ? 12 : 9
+          ev.is_ultimate ? 0xfde047 : 0x7dd3fc,
+          ev.is_ultimate ? 14 : 10,
+          ev.is_ultimate ? 1.25 : 1.0
         );
       }
     } else if (ev.type === "loot_picked_up") {
       const color = RARITY_HEX[ev.rarity] ?? 0xfacc15;
-      this.spawnFloatingText(ev.x, yBase - 4, ev.label, color, 10);
+      this.spawnFloatingText(ev.x, yBase - 4, ev.label, color, 11, 1.0);
     } else if (ev.type === "level_up") {
-      this.spawnFloatingText(ev.x, yBase - 8, `LEVEL UP! LV.${ev.new_level}`, 0x38bdf8, 13);
+      this.spawnFloatingText(ev.x, yBase - 18, `LEVEL UP! LV.${ev.new_level}`, 0x38bdf8, 15, 1.3);
     } else if (ev.type === "hero_respawned") {
-      this.spawnFloatingText(ev.x, yBase - 6, "HỒI SINH!", 0x4ade80, 12);
-    }
-  }
-
-  private spawnSkillVfx(
-    vfxType: string,
-    casterX: number,
-    targetX: number,
-    isUltimate: boolean
-  ): void {
-    const node = this.skillVfxPool.acquire();
-    node.vfxType = vfxType;
-    node.startX = casterX;
-    node.endX = targetX;
-    node.baseY = this.stageHeight - 20;
-    node.life = 0;
-    node.isUltimate = isUltimate;
-    node.maxLife = isUltimate ? 0.65 : 0.36;
-    node.gfx.visible = true;
-    node.gfx.alpha = 1;
-  }
-
-  private renderSkillVfx(node: SkillVfxNode): void {
-    const t = Math.min(1, node.life / node.maxLife);
-    const g = node.gfx;
-    g.clear();
-
-    const dir = node.endX >= node.startX ? 1 : -1;
-    const curX = node.startX + (node.endX - node.startX) * Math.min(1, t * 1.45);
-    const y = node.baseY;
-
-    switch (node.vfxType) {
-      case "arrow_pierce":
-      case "arrow_multi":
-      case "ice_arrow":
-      case "wind_arrow": {
-        const color =
-          node.vfxType === "ice_arrow"
-            ? 0x7dd3fc
-            : node.vfxType === "wind_arrow"
-              ? 0x86efac
-              : 0xfef08a;
-        const count = node.vfxType === "arrow_multi" ? 3 : 1;
-        for (let i = 0; i < count; i++) {
-          const ox = curX - dir * i * 12;
-          const oy = y + (i - Math.floor(count / 2)) * 5;
-          g.moveTo(ox - dir * 16, oy)
-            .lineTo(ox + dir * 4, oy)
-            .stroke({ color, width: 2 });
-          g.rect(ox + dir * 3, oy - 2, 4, 4).fill({ color: 0xffffff });
-        }
-        g.alpha = 1 - t * 0.6;
-        break;
-      }
-
-      case "ult_arrow_rain": {
-        // Diagonal volley of glowing arrows across the taskbar
-        const baseSpan = 160;
-        for (let i = -4; i <= 4; i++) {
-          const ax = node.endX + i * 24 + (1 - t) * -18;
-          const ay = -6 + t * (this.stageHeight + 10) - ((i * 7) % 12);
-          g.moveTo(ax - 8, ay - 12)
-            .lineTo(ax + 4, ay + 4)
-            .stroke({ color: 0x4ade80, width: 2 });
-          g.rect(ax + 2, ay + 2, 3, 3).fill({ color: 0xfef08a });
-        }
-        g.circle(node.startX, y + 6, 10 + t * 24).stroke({ color: 0x4ade80, width: 2, alpha: 1 - t });
-        g.rect(node.endX - baseSpan / 2, this.stageHeight - 4, baseSpan, 3).fill({
-          color: 0x86efac,
-          alpha: (1 - t) * 0.5,
-        });
-        break;
-      }
-
-      case "fireball":
-      case "ult_meteor": {
-        const isMeteor = node.vfxType === "ult_meteor";
-        if (t < 0.52) {
-          const p = t / 0.52;
-          const fx = isMeteor ? node.endX - 48 * (1 - p) : node.startX + (node.endX - node.startX) * p;
-          const fy = isMeteor ? -8 + (y + 12) * p : y - Math.sin(p * Math.PI) * 8;
-          const r = isMeteor ? 13 : 7;
-          g.circle(fx, fy, r + 4).fill({ color: 0xf97316, alpha: 0.45 });
-          g.circle(fx, fy, r).fill({ color: 0xfacc15 });
-          g.circle(fx, fy, r * 0.5).fill({ color: 0xffffff });
-        } else {
-          // Fiery explosion burst at impact
-          const e = (t - 0.52) / 0.48;
-          const maxR = isMeteor ? 56 : 26;
-          g.circle(node.endX, y + 2, maxR * e).fill({ color: 0xea580c, alpha: (1 - e) * 0.55 });
-          g.circle(node.endX, y + 2, maxR * 0.65 * e).stroke({
-            color: 0xfef08a,
-            width: isMeteor ? 4 : 2,
-            alpha: 1 - e,
-          });
-        }
-        break;
-      }
-
-      case "lightning": {
-        // Jagged electric lightning bolt from top of Taskbar straight down onto target
-        const lx = node.endX;
-        g.moveTo(lx - 4, 0)
-          .lineTo(lx + 6, 12)
-          .lineTo(lx - 5, 24)
-          .lineTo(lx + 4, 34)
-          .lineTo(lx, this.stageHeight - 2)
-          .stroke({ color: 0x38bdf8, width: 5, alpha: 1 - t });
-        g.moveTo(lx - 4, 0)
-          .lineTo(lx + 6, 12)
-          .lineTo(lx - 5, 24)
-          .lineTo(lx + 4, 34)
-          .lineTo(lx, this.stageHeight - 2)
-          .stroke({ color: 0xffffff, width: 2, alpha: 1 - t });
-        g.circle(lx, this.stageHeight - 6, 8 + t * 18).stroke({
-          color: 0x7dd3fc,
-          width: 2,
-          alpha: 1 - t,
-        });
-        break;
-      }
-
-      case "frost_nova":
-      case "holy_aura":
-      case "whirlwind":
-      case "shield_bash": {
-        const color =
-          node.vfxType === "frost_nova"
-            ? 0x7dd3fc
-            : node.vfxType === "holy_aura"
-              ? 0xfef08a
-              : node.vfxType === "whirlwind"
-                ? 0xfb923c
-                : 0x60a5fa;
-        const cx =
-          node.vfxType === "whirlwind" || node.vfxType === "holy_aura"
-            ? node.startX
-            : node.endX;
-        const r = 10 + t * 38;
-        g.ellipse(cx, y + 6, r, r * 0.45).stroke({ color, width: 3, alpha: 1 - t });
-        g.ellipse(cx, y + 6, r * 0.65, r * 0.3).fill({ color, alpha: (1 - t) * 0.25 });
-        break;
-      }
-
-      case "shadow_clone":
-      case "ult_phantom":
-      case "dagger_fan":
-      case "venom_slash": {
-        const isUlt = node.vfxType === "ult_phantom";
-        const color = node.vfxType === "venom_slash" ? 0x4ade80 : 0xc084fc;
-        // Translucent shadow clones + crimson/violet X-slashes
-        const clones = isUlt ? 3 : 2;
-        for (let i = 0; i < clones; i++) {
-          const sx = node.endX + (i - 1) * 22 * dir;
-          g.rect(sx - 6, y - 10, 12, 24).fill({ color: 0x581c87, alpha: (1 - t) * 0.55 });
-          g.moveTo(sx - 14, y - 10)
-            .lineTo(sx + 14, y + 12)
-            .moveTo(sx + 14, y - 10)
-            .lineTo(sx - 14, y + 12)
-            .stroke({ color, width: isUlt ? 3 : 2, alpha: 1 - t });
-        }
-        break;
-      }
-
-      case "summon_circle":
-      case "ult_summon": {
-        const isUlt = node.vfxType === "ult_summon";
-        const r = (isUlt ? 36 : 20) * (0.6 + t * 0.6);
-        g.ellipse(node.startX, this.stageHeight - 5, r, 6).stroke({
-          color: 0x2dd4bf,
-          width: isUlt ? 3 : 2,
-          alpha: 1 - t,
-        });
-        g.rect(node.startX - r * 0.4, 2, r * 0.8, this.stageHeight - 6).fill({
-          color: 0x5eead4,
-          alpha: (1 - t) * 0.28,
-        });
-        break;
-      }
-
-      case "ult_judgment": {
-        // Giant golden holy sword beam descending from sky
-        const gx = node.endX;
-        const w = 16 + t * 24;
-        g.rect(gx - w / 2, 0, w, this.stageHeight).fill({ color: 0xfacc15, alpha: (1 - t) * 0.55 });
-        g.rect(gx - 5, 0, 10, this.stageHeight).fill({ color: 0xffffff, alpha: 1 - t });
-        g.ellipse(gx, this.stageHeight - 5, 18 + t * 54, 7).stroke({
-          color: 0xfef08a,
-          width: 3,
-          alpha: 1 - t,
-        });
-        break;
-      }
-
-      default: {
-        // Slash wave / Arcane bolt / Soul bolt
-        const color =
-          node.vfxType === "soul_bolt"
-            ? 0x2dd4bf
-            : node.vfxType === "arcane_bolt"
-              ? 0x60a5fa
-              : 0xfacc15;
-        g.arc(curX, y, 12, -Math.PI * 0.6, Math.PI * 0.6).stroke({
-          color,
-          width: 3,
-          alpha: 1 - t * 0.7,
-        });
-        g.circle(curX, y, 5).fill({ color: 0xffffff, alpha: 1 - t * 0.7 });
-        break;
-      }
+      this.spawnFloatingText(ev.x, yBase - 10, "HỒI SINH!", 0x4ade80, 13, 1.15);
     }
   }
 
@@ -820,37 +626,43 @@ export class TaskbarRenderer {
     y: number,
     message: string,
     color: number,
-    fontSize: number
+    fontSize: number,
+    popScale: number
   ): void {
     const node = this.textPool.acquire();
     node.text.text = message;
     node.text.style.fill = color;
     node.text.style.fontSize = fontSize;
-    node.text.x = Math.round(x + (Math.random() - 0.5) * 14);
+    node.text.x = Math.round(x + (Math.random() - 0.5) * 18);
     node.text.y = Math.round(y);
     node.text.alpha = 1;
+    node.text.scale.set(popScale);
     node.text.visible = true;
-    node.vx = (Math.random() - 0.5) * 16;
-    node.vy = -34 - Math.random() * 10;
+    node.vx = (Math.random() - 0.5) * 20;
+    node.vy = -52 - Math.random() * 14;
     node.life = 0;
-    node.maxLife = 0.74;
+    node.maxLife = 0.88;
+    node.popScale = popScale;
   }
 
   private spawnSlashVfx(x: number, y: number, isCrit: boolean): void {
     const node = this.slashPool.acquire();
     node.gfx.clear();
-    const color = isCrit ? 0xfacc15 : 0xe0f2fe;
-    const radius = isCrit ? 15 : 10;
+    const glow = isCrit ? 0xf59e0b : 0x7dd3fc;
+    const radius = isCrit ? 19 : 13;
     node.gfx
-      .arc(0, 0, radius, -Math.PI * 0.7, Math.PI * 0.35)
-      .stroke({ color, width: isCrit ? 3 : 2 });
+      .arc(0, 0, radius, -Math.PI * 0.72, Math.PI * 0.35)
+      .stroke({ color: glow, width: isCrit ? 5 : 3.5, alpha: 0.85 });
+    node.gfx
+      .arc(0, 0, radius, -Math.PI * 0.72, Math.PI * 0.35)
+      .stroke({ color: 0xffffff, width: 2 });
     if (isCrit) {
       node.gfx
-        .moveTo(-10, -10)
-        .lineTo(10, 10)
-        .moveTo(10, -10)
-        .lineTo(-10, 10)
-        .stroke({ color: 0xfef08a, width: 2 });
+        .moveTo(-13, -13)
+        .lineTo(13, 13)
+        .moveTo(13, -13)
+        .lineTo(-13, 13)
+        .stroke({ color: 0xfef08a, width: 2.5 });
     }
     node.gfx.x = Math.round(x);
     node.gfx.y = Math.round(y);
@@ -862,23 +674,59 @@ export class TaskbarRenderer {
   }
 
   private updateVisualAnimations(dt: number): void {
+    // 1. Hero smooth breathing + attack squash & stretch
+    if (this.lastSnapshot) {
+      this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
+      const breath = this.heroAnim === "idle" ? Math.sin(this.elapsedSec * 4.2) * 0.028 : 0;
+      const sx = 0.88 * (1 + this.heroSquash * 0.16);
+      const sy = 0.88 * (1 - this.heroSquash * 0.12 + breath);
+      const facing = this.lastSnapshot.player.facing === "right" ? 1 : -1;
+      this.heroSprite.scale.set(facing * sx, sy);
+    }
+
+    // 2. Monster recoil spring-back & hit squash/stretch
+    const monstersByUid = new Map<number, MonsterInstance>();
+    if (this.lastSnapshot) {
+      for (const m of this.lastSnapshot.monsters) monstersByUid.set(m.uid, m);
+    }
+    for (const [uid, mv] of this.monsterVisuals.entries()) {
+      mv.recoilX *= Math.pow(0.001, dt);
+      if (Math.abs(mv.recoilX) < 0.2) mv.recoilX = 0;
+      mv.squash = Math.max(0, mv.squash - dt * 6.5);
+
+      const m = monstersByUid.get(uid);
+      if (m) {
+        const base = 0.8 * m.scale;
+        const idleBreath = Math.sin(this.elapsedSec * 4.5 + uid) * 0.025;
+        const sx = base * (1 + mv.squash * 0.18);
+        const sy = base * (1 - mv.squash * 0.15 + idleBreath);
+        mv.sprite.scale.set((m.facing === "right" ? 1 : -1) * sx, sy);
+        mv.container.x = Math.round(m.x + mv.recoilX);
+      }
+    }
+
+    // 3. Loot bobbing
     let idx = 0;
     for (const lv of this.lootVisuals.values()) {
       lv.container.y = Math.round(lv.baseY + Math.sin(this.elapsedSec * 5 + idx) * 2.5);
       idx += 1;
     }
 
+    // 4. Pooled unclipped floating combat texts
     this.textPool.forEachActive((node) => {
       node.life += dt;
       if (node.life >= node.maxLife) return false;
       const t = node.life / node.maxLife;
       node.text.x += node.vx * dt;
       node.text.y += node.vy * dt;
-      node.vy += 40 * dt;
-      node.text.alpha = t > 0.6 ? Math.max(0, 1 - (t - 0.6) / 0.4) : 1;
+      node.vy += 48 * dt;
+      const s = 1 + (node.popScale - 1) * Math.max(0, 1 - t * 3.5);
+      node.text.scale.set(s);
+      node.text.alpha = t > 0.58 ? Math.max(0, 1 - (t - 0.58) / 0.42) : 1;
       return true;
     });
 
+    // 5. Pooled additive hit slash arcs
     this.slashPool.forEachActive((node) => {
       node.life += dt;
       if (node.life >= node.maxLife) return false;
@@ -886,13 +734,6 @@ export class TaskbarRenderer {
       const s = 0.8 + t * (node.isCrit ? 0.65 : 0.35);
       node.gfx.scale.set(s);
       node.gfx.alpha = 1 - t;
-      return true;
-    });
-
-    this.skillVfxPool.forEachActive((node) => {
-      node.life += dt;
-      if (node.life >= node.maxLife) return false;
-      this.renderSkillVfx(node);
       return true;
     });
   }

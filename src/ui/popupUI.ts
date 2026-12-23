@@ -32,6 +32,7 @@ export interface PopupCallbacks {
   onCastUltimate: () => Promise<void>;
   onSetAutoUltimate: (enabled: boolean) => Promise<void>;
   onSetEnvironment: (visible: boolean, opacity: number) => Promise<void>;
+  onSetVfxSettings: (fullscreenEnabled: boolean, vfxOpacity: number) => Promise<void>;
   onEquip: (instanceId: string) => Promise<void>;
   onUnequip: (slot: EquipSlot) => Promise<void>;
   onSell: (instanceId: string) => Promise<void>;
@@ -132,7 +133,8 @@ export class PopupUI {
 
   private anchorX = 440;
   private taskbarHeight = 48;
-  private viewportWidth = 1280;
+  private viewportWidth = window.innerWidth || 1920;
+  private viewportHeight = window.innerHeight || 1080;
   private lastStructureDigest = "";
 
   constructor(container: HTMLElement, callbacks: PopupCallbacks) {
@@ -191,8 +193,9 @@ export class PopupUI {
     this.forceRender();
   }
 
-  updateMetrics(viewportWidth: number, taskbarHeight: number): void {
+  updateMetrics(viewportWidth: number, viewportHeight: number, taskbarHeight: number): void {
     this.viewportWidth = Math.max(400, viewportWidth);
+    this.viewportHeight = Math.max(300, viewportHeight);
     this.taskbarHeight = Math.max(36, taskbarHeight);
     if (this.isOpen) {
       this.positionPanel();
@@ -256,6 +259,7 @@ export class PopupUI {
       invKey,
       loadout ? `${loadout.active_skills.join(",")}:${loadout.ultimate_skill}` : "",
       snapshot.environment.visible ? "1" : "0",
+      snapshot.vfx_settings.fullscreen_enabled ? "1" : "0",
     ].join("|");
 
     if (digest !== this.lastStructureDigest) {
@@ -281,9 +285,10 @@ export class PopupUI {
       8,
       Math.min(this.viewportWidth - effW - 8, Math.round(this.anchorX - effW / 2))
     );
+    const top = Math.max(8, Math.round(this.viewportHeight - this.taskbarHeight - 6 - POPUP_HEIGHT));
     return {
       x: left,
-      y: 6,
+      y: top,
       width: effW,
       height: POPUP_HEIGHT,
     };
@@ -376,8 +381,11 @@ export class PopupUI {
       } else if (el.dataset.action === "toggle-auto-ult") {
         await this.callbacks.onSetAutoUltimate((el as HTMLInputElement).checked);
       } else if (el.dataset.action === "toggle-env-visible") {
-        const opacity = this.snapshot?.environment.opacity ?? 0.68;
+        const opacity = this.snapshot?.environment.opacity ?? 0.55;
         await this.callbacks.onSetEnvironment((el as HTMLInputElement).checked, opacity);
+      } else if (el.dataset.action === "toggle-vfx-fullscreen") {
+        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.35;
+        await this.callbacks.onSetVfxSettings((el as HTMLInputElement).checked, opacity);
       }
     } catch (err) {
       this.showToast(typeof err === "string" ? err : "Lỗi cập nhật cài đặt");
@@ -386,12 +394,20 @@ export class PopupUI {
 
   private async handleInput(e: Event): Promise<void> {
     const el = e.target as HTMLInputElement | null;
-    if (!el || el.dataset.action !== "env-opacity") return;
-    const pct = Number(el.value);
-    const label = this.panelEl.querySelector<HTMLElement>('[data-live="env-opacity-pct"]');
-    if (label) label.textContent = `${pct}%`;
-    const visible = this.snapshot?.environment.visible ?? true;
-    await this.callbacks.onSetEnvironment(visible, pct / 100);
+    if (!el) return;
+    if (el.dataset.action === "env-opacity") {
+      const pct = Number(el.value);
+      const label = this.panelEl.querySelector<HTMLElement>('[data-live="env-opacity-pct"]');
+      if (label) label.textContent = `${pct}%`;
+      const visible = this.snapshot?.environment.visible ?? true;
+      await this.callbacks.onSetEnvironment(visible, pct / 100);
+    } else if (el.dataset.action === "vfx-opacity") {
+      const pct = Number(el.value);
+      const label = this.panelEl.querySelector<HTMLElement>('[data-live="vfx-opacity-pct"]');
+      if (label) label.textContent = `${pct}%`;
+      const enabled = this.snapshot?.vfx_settings.fullscreen_enabled ?? true;
+      await this.callbacks.onSetVfxSettings(enabled, pct / 100);
+    }
   }
 
   private async handleClick(e: MouseEvent): Promise<void> {
@@ -616,7 +632,7 @@ export class PopupUI {
   private renderStructure(): void {
     const snap = this.snapshot;
     if (!snap || !this.catalog) {
-      this.panelEl.innerHTML = `<div class="p-4 text-center text-slate-400">Đang tải Taskbar RPG v2.0...</div>`;
+      this.panelEl.innerHTML = `<div class="p-4 text-center text-slate-400">Đang tải Taskbar RPG v2.5...</div>`;
       return;
     }
 
@@ -628,7 +644,7 @@ export class PopupUI {
       <div class="h-8 shrink-0 flex items-center justify-between px-3 bg-rpg-panel border-b border-rpg-border">
         <div class="flex items-center gap-2 min-w-0">
           <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[10px]">LV.${p.level}</span>
-          <span class="font-bold text-slate-100 truncate">TASKBAR RPG <span class="text-sky-400 text-[10px]">v2.0</span></span>
+          <span class="font-bold text-slate-100 truncate">TASKBAR RPG <span class="text-sky-400 text-[10px]">v2.5</span></span>
           <span class="text-[10px] text-slate-400 truncate">• ${escapeHtml(activeZone?.name ?? "")}</span>
           <span data-live="kills" class="text-[10px] text-emerald-300">☠ ${p.total_kills}</span>
         </div>
@@ -910,27 +926,25 @@ export class PopupUI {
   private renderMapSettingsTab(snap: GameSnapshot): string {
     const zones = this.catalog?.zones ?? [];
     const envPct = Math.round(snap.environment.opacity * 100);
+    const vfxPct = Math.round(snap.vfx_settings.vfx_opacity * 100);
 
     const zoneCards = zones
       .map((z) => {
         const current = z.id === snap.active_zone_id;
         const unlocked = snap.player.level >= z.min_level;
         return `
-          <div class="px-2 py-1.5 rounded bg-rpg-card border ${
+          <div class="px-2 py-1 rounded bg-rpg-card border ${
             current ? "border-rpg-gold" : "border-rpg-border"
           } flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <span class="w-2 h-2 rounded-full shrink-0" style="background:${z.accent_color}"></span>
-                <span class="font-bold text-[10px] truncate">${escapeHtml(z.name)}</span>
-                <span class="text-[9px] text-slate-400">Lv.${z.recommended_level}+</span>
-              </div>
-              <div class="text-[9px] text-slate-400 truncate">🪙x${z.gold_multiplier.toFixed(1)} • ✨x${z.exp_multiplier.toFixed(1)}</div>
+            <div class="min-w-0 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${z.accent_color}"></span>
+              <span class="font-bold text-[10px] truncate">${escapeHtml(z.name)}</span>
+              <span class="text-[9px] text-slate-400">Lv.${z.recommended_level}+ • 🪙x${z.gold_multiplier.toFixed(1)}</span>
             </div>
             ${
               current
                 ? `<span class="shrink-0 text-[9px] font-bold text-rpg-gold">ĐANG FARM</span>`
-                : `<button data-action="select-zone" data-id="${z.id}" ${unlocked ? "" : "disabled"} class="shrink-0 px-2 py-1 rounded text-[9px] font-bold ${
+                : `<button data-action="select-zone" data-id="${z.id}" ${unlocked ? "" : "disabled"} class="shrink-0 px-2 py-0.5 rounded text-[9px] font-bold ${
                     unlocked
                       ? "bg-sky-600 hover:bg-sky-500 text-white"
                       : "bg-slate-800 text-slate-500 cursor-not-allowed"
@@ -942,26 +956,48 @@ export class PopupUI {
       .join("");
 
     return `
-      <div class="space-y-2">
+      <div class="space-y-1.5">
         <div class="space-y-1">${zoneCards}</div>
-        <!-- Environment Parallax Opacity Slider (0% - 100%) -->
-        <div class="p-2 rounded bg-slate-900/80 border border-rpg-border space-y-1.5">
-          <div class="flex items-center justify-between text-[10px]">
-            <label class="flex items-center gap-1.5 cursor-pointer font-bold text-slate-200">
-              <input type="checkbox" data-action="toggle-env-visible" ${snap.environment.visible ? "checked" : ""} class="accent-emerald-400" />
-              Môi trường Parallax
-            </label>
-            <span class="text-sky-300 font-bold">Độ mờ: <span data-live="env-opacity-pct">${envPct}%</span></span>
+
+        <!-- Environment Opacity (0%-100%) + Full-Screen VFX Opacity (10%-80%) -->
+        <div class="grid grid-cols-2 gap-1.5">
+          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1">
+            <div class="flex items-center justify-between text-[9px]">
+              <label class="flex items-center gap-1 cursor-pointer font-bold text-slate-200">
+                <input type="checkbox" data-action="toggle-env-visible" ${snap.environment.visible ? "checked" : ""} class="accent-emerald-400" />
+                Môi trường
+              </label>
+              <span class="text-sky-300 font-bold" data-live="env-opacity-pct">${envPct}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="2"
+              value="${envPct}"
+              data-action="env-opacity"
+              class="w-full h-1 accent-sky-400 cursor-pointer"
+            />
           </div>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            step="2"
-            value="${envPct}"
-            data-action="env-opacity"
-            class="w-full h-1.5 accent-sky-400 cursor-pointer"
-          />
+
+          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1">
+            <div class="flex items-center justify-between text-[9px]">
+              <label class="flex items-center gap-1 cursor-pointer font-bold text-amber-200">
+                <input type="checkbox" data-action="toggle-vfx-fullscreen" ${snap.vfx_settings.fullscreen_enabled ? "checked" : ""} class="accent-amber-400" />
+                VFX Full màn
+              </label>
+              <span class="text-amber-300 font-bold" data-live="vfx-opacity-pct">${vfxPct}%</span>
+            </div>
+            <input
+              type="range"
+              min="10"
+              max="80"
+              step="2"
+              value="${vfxPct}"
+              data-action="vfx-opacity"
+              class="w-full h-1 accent-amber-400 cursor-pointer"
+            />
+          </div>
         </div>
       </div>
     `;

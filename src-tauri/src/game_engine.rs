@@ -7,7 +7,7 @@ use crate::models::{
     ClassDef, CombatEvent, DerivedStats, DroppedLoot, EnvironmentSettings, EquipSlot, Facing,
     GameCatalog, GameSnapshot, HeroAnimState, HitRect, InventoryItem, ItemDef, ItemRarity,
     LootKind, MonsterDef, MonsterInstance, MonsterState, PlayerState, SaveData, SkillDef,
-    SkillLoadout, SummonInstance, ZoneDef,
+    SkillLoadout, SummonInstance, VfxSettings, ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../assets/data/zones.json");
@@ -16,7 +16,7 @@ const EMBEDDED_ITEMS_JSON: &str = include_str!("../../assets/data/items.json");
 const EMBEDDED_CLASSES_JSON: &str = include_str!("../../assets/data/classes.json");
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../assets/data/skills.json");
 
-const SAVE_VERSION: u32 = 2;
+const SAVE_VERSION: u32 = 3;
 const BASE_HERO_MOVE_SPEED: f32 = 74.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
@@ -39,6 +39,7 @@ pub struct GameEngine {
     pub loots: Vec<DroppedLoot>,
     pub skill_cooldowns: HashMap<String, u32>,
     pub environment: EnvironmentSettings,
+    pub vfx_settings: VfxSettings,
     pub pending_events: Vec<CombatEvent>,
     pub paused: bool,
     pub playfield_width: f32,
@@ -109,6 +110,7 @@ impl GameEngine {
             loots: Vec::new(),
             skill_cooldowns: HashMap::new(),
             environment: EnvironmentSettings::default(),
+            vfx_settings: VfxSettings::default(),
             pending_events: Vec::new(),
             paused: false,
             playfield_width: 1280.0,
@@ -267,6 +269,7 @@ impl GameEngine {
             player: self.player.clone(),
             next_item_seq: self.next_item_seq,
             environment: self.environment.clone(),
+            vfx_settings: self.vfx_settings.clone(),
         };
         let json =
             serde_json::to_string_pretty(&data).map_err(|e| format!("Serialize error: {e}"))?;
@@ -291,6 +294,8 @@ impl GameEngine {
         self.next_item_seq = save.next_item_seq.max(1);
         self.environment = save.environment;
         self.environment.opacity = self.environment.opacity.clamp(0.0, 1.0);
+        self.vfx_settings = save.vfx_settings;
+        self.vfx_settings.vfx_opacity = self.vfx_settings.vfx_opacity.clamp(0.10, 0.80);
         self.ensure_all_class_loadouts();
         let stats = self.derived_stats();
         self.player.current_hp = self.player.current_hp.clamp(1, stats.max_hp);
@@ -1004,13 +1009,18 @@ impl GameEngine {
 
         let mx = self.monsters[pos].x;
         self.monsters[pos].hp -= damage;
-        self.monsters[pos].hit_flash_ms = 140;
+        self.monsters[pos].hit_flash_ms = 80;
 
-        if knockback {
-            let push = if mx >= self.player.x { 28.0 } else { -28.0 };
-            let max_x = (self.playfield_width - 48.0).max(160.0);
-            self.monsters[pos].x = (mx + push).clamp(48.0, max_x);
-        }
+        let push_dist = if knockback {
+            28.0
+        } else if is_crit {
+            9.0
+        } else {
+            4.5
+        };
+        let push = if mx >= self.player.x { push_dist } else { -push_dist };
+        let max_x = (self.playfield_width - 48.0).max(160.0);
+        self.monsters[pos].x = (mx + push).clamp(48.0, max_x);
 
         self.pending_events.push(CombatEvent::Damage {
             target_uid: Some(target_uid),
@@ -1361,6 +1371,11 @@ impl GameEngine {
         self.environment.opacity = opacity.clamp(0.0, 1.0);
     }
 
+    pub fn set_vfx_settings(&mut self, fullscreen_enabled: bool, vfx_opacity: f32) {
+        self.vfx_settings.fullscreen_enabled = fullscreen_enabled;
+        self.vfx_settings.vfx_opacity = vfx_opacity.clamp(0.10, 0.80);
+    }
+
     pub fn toggle_environment(&mut self) -> bool {
         self.environment.visible = !self.environment.visible;
         self.environment.visible
@@ -1491,32 +1506,34 @@ impl GameEngine {
     }
 
     pub fn compute_entity_hitboxes(&self, window_height: f64, taskbar_height: f64) -> Vec<HitRect> {
-        let strip_top = (window_height - taskbar_height).max(0.0);
+        let hero_h = taskbar_height.max(58.0);
+        let hero_top = (window_height - hero_h).max(0.0);
         let mut rects = Vec::with_capacity(1 + self.monsters.len() + self.loots.len());
 
         rects.push(HitRect {
-            x: (self.player.x as f64 - 24.0).max(0.0),
-            y: strip_top,
-            width: 48.0,
-            height: taskbar_height,
+            x: (self.player.x as f64 - 26.0).max(0.0),
+            y: hero_top,
+            width: 52.0,
+            height: hero_h,
         });
 
         for m in &self.monsters {
-            let half_w = 24.0 * (m.scale as f64);
+            let half_w = 26.0 * (m.scale as f64);
+            let mon_h = (54.0 * (m.scale as f64)).max(taskbar_height);
             rects.push(HitRect {
                 x: (m.x as f64 - half_w).max(0.0),
-                y: strip_top,
+                y: (window_height - mon_h).max(0.0),
                 width: half_w * 2.0,
-                height: taskbar_height,
+                height: mon_h,
             });
         }
 
         for l in &self.loots {
             rects.push(HitRect {
                 x: (l.x as f64 - 16.0).max(0.0),
-                y: strip_top + (taskbar_height - 34.0).max(0.0),
+                y: (window_height - 36.0).max(0.0),
                 width: 32.0,
-                height: 34.0,
+                height: 36.0,
             });
         }
 
@@ -1534,6 +1551,7 @@ impl GameEngine {
             loots: self.loots.clone(),
             skill_cooldowns: self.skill_cooldowns.clone(),
             environment: self.environment.clone(),
+            vfx_settings: self.vfx_settings.clone(),
             events,
             paused: self.paused,
             playfield_width: self.playfield_width,
@@ -1551,6 +1569,7 @@ impl GameEngine {
             loots: self.loots.clone(),
             skill_cooldowns: self.skill_cooldowns.clone(),
             environment: self.environment.clone(),
+            vfx_settings: self.vfx_settings.clone(),
             events: Vec::new(),
             paused: self.paused,
             playfield_width: self.playfield_width,

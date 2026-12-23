@@ -6,15 +6,13 @@
     <title>Taskbar RPG</title>
   </head>
   <body class="bg-transparent overflow-hidden select-none m-0 p-0">
-    <!-- Full transparent overlay container:
-         - Popup RPG UI floats above the taskbar strip without covering the hero
-         - PixiJS canvas stays pinned to the bottom taskbar height (~48px) -->
+    <!-- Full-screen transparent overlay:
+         - #taskbar-stage covers the entire primary monitor so full-screen translucent Ultimate VFX,
+           floating crit numbers, and HP bars never clip, while entities stand on the bottom Taskbar ground line.
+         - #popup-layer hosts the fixed 840x250 horizontal RPG Popup anchored right above the Taskbar. -->
     <div id="app-root" class="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none">
+      <div id="taskbar-stage" class="fixed inset-0 w-screen h-screen bg-transparent z-10 pointer-events-auto"></div>
       <div id="popup-layer" class="fixed inset-0 pointer-events-none z-20"></div>
-      <div
-        id="taskbar-stage"
-        class="fixed left-0 right-0 bottom-0 h-[48px] bg-transparent z-10 pointer-events-auto"
-      ></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

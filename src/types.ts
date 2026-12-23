@@ -263,6 +263,11 @@ export interface EnvironmentSettings {
   opacity: number;
 }
 
+export interface VfxSettings {
+  fullscreen_enabled: boolean;
+  vfx_opacity: number;
+}
+
 export interface GameSnapshot {
   player: PlayerState;
   derived_stats: DerivedStats;
@@ -272,6 +277,7 @@ export interface GameSnapshot {
   loots: DroppedLoot[];
   skill_cooldowns: Record<string, number>;
   environment: EnvironmentSettings;
+  vfx_settings: VfxSettings;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;

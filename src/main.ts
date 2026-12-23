@@ -5,8 +5,8 @@ import type { DockMetrics, GameCatalog, GameSnapshot, HitRect } from "./types";
 import { PopupUI } from "./ui/popupUI";
 
 let currentMetrics: DockMetrics = {
-  width: window.innerWidth || 1280,
-  height: window.innerHeight || 48,
+  width: window.innerWidth || 1920,
+  height: window.innerHeight || 1080,
   taskbar_height: 48,
   dpi_scale: window.devicePixelRatio || 1,
   popup_open: false,
@@ -106,10 +106,11 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
     summons: [],
     loots: [],
     skill_cooldowns: {},
-    environment: { visible: true, opacity: 0.68 },
+    environment: { visible: true, opacity: 0.55 },
+    vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.35 },
     events: [],
     paused: false,
-    playfield_width: window.innerWidth || 1280,
+    playfield_width: window.innerWidth || 1920,
     hero_hit_flash_ms: 0,
   };
 
@@ -133,7 +134,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
           snap.player.anim_state = "attack";
           snap.player.rage = Math.min(100, snap.player.rage + 12);
           m.hp -= 16;
-          m.hit_flash_ms = 140;
+          m.hit_flash_ms = 80;
           snap.events.push({
             type: "damage",
             target_uid: m.uid,
@@ -161,7 +162,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
       const m = snap.monsters.find((item) => item.uid === uid);
       if (m) {
         m.hp = Math.max(1, m.hp - 34);
-        m.hit_flash_ms = 160;
+        m.hit_flash_ms = 80;
         snap.player.anim_state = "attack";
         snap.events.push({
           type: "damage",
@@ -238,6 +239,10 @@ async function bootstrap(): Promise<void> {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.setEnvironmentSettings(visible, opacity));
     },
+    onSetVfxSettings: async (fullscreenEnabled, vfxOpacity) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.setVfxSettings(fullscreenEnabled, vfxOpacity));
+    },
     onEquip: async (instanceId) => {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.equipItem(instanceId));
@@ -310,12 +315,12 @@ async function bootstrap(): Promise<void> {
     catalog.zones.map((z) => ({ id: z.id, environment: z.environment }))
   );
 
-  await renderer.init(currentMetrics.width, currentMetrics.taskbar_height);
+  await renderer.init(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
 
   await tauriBridge.onDockMetricsChanged((metrics) => {
     currentMetrics = metrics;
-    renderer.resize(metrics.width, metrics.taskbar_height);
-    popup.updateMetrics(metrics.width, metrics.taskbar_height);
+    renderer.resize(metrics.width, metrics.height, metrics.taskbar_height);
+    popup.updateMetrics(metrics.width, metrics.height, metrics.taskbar_height);
   });
 
   await tauriBridge.onVisibilityChanged((payload) => {
@@ -343,9 +348,10 @@ async function bootstrap(): Promise<void> {
   }
 
   window.addEventListener("resize", () => {
-    const w = window.innerWidth || 1280;
-    renderer.resize(w, currentMetrics.taskbar_height);
-    popup.updateMetrics(w, currentMetrics.taskbar_height);
+    const w = window.innerWidth || 1920;
+    const h = window.innerHeight || 1080;
+    renderer.resize(w, h, currentMetrics.taskbar_height);
+    popup.updateMetrics(w, h, currentMetrics.taskbar_height);
   });
 
   window.addEventListener("keydown", (e) => {

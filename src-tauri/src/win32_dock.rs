@@ -7,14 +7,13 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::models::{DockMetrics, HitRect, VisibilityPayload};
 
-/// Shared docking, click-through, and visibility controller.
+/// Shared Full-Screen Transparent Overlay, dynamic click-through, and visibility controller.
 pub struct DockState {
     pub user_hidden: AtomicBool,
     pub fullscreen_hidden: AtomicBool,
     pub click_through_enabled: AtomicBool,
     pub manual_interactive_lock: AtomicBool,
     pub popup_open: AtomicBool,
-    pub popup_extra_height: Mutex<f64>,
     pub popup_rect: Mutex<Option<HitRect>>,
     pub entity_hitboxes: Mutex<Vec<HitRect>>,
     pub last_metrics: Mutex<DockMetrics>,
@@ -28,12 +27,11 @@ impl Default for DockState {
             click_through_enabled: AtomicBool::new(true),
             manual_interactive_lock: AtomicBool::new(false),
             popup_open: AtomicBool::new(false),
-            popup_extra_height: Mutex::new(0.0),
             popup_rect: Mutex::new(None),
             entity_hitboxes: Mutex::new(Vec::new()),
             last_metrics: Mutex::new(DockMetrics {
-                width: 1280.0,
-                height: 48.0,
+                width: 1920.0,
+                height: 1080.0,
                 taskbar_height: 48.0,
                 dpi_scale: 1.0,
                 popup_open: false,
@@ -61,7 +59,7 @@ impl DockState {
 }
 
 // ============================================================================
-// Windows Win32 Implementation
+// Windows Win32 Full-Screen Transparent Overlay Implementation
 // ============================================================================
 #[cfg(target_os = "windows")]
 mod imp {
@@ -74,11 +72,11 @@ mod imp {
         QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SET_WINDOW_POS_FLAGS,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-        SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT,
+        FindWindowW, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
+        SET_WINDOW_POS_FLAGS, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     fn get_hwnd(window: &WebviewWindow) -> Option<HWND> {
@@ -115,6 +113,7 @@ mod imp {
         }
     }
 
+    /// Apply borderless layered toolwindow + topmost + no-activate + full click-through styles.
     pub fn configure_window_styles(window: &WebviewWindow, click_through: bool) {
         let Some(hwnd) = get_hwnd(window) else {
             return;
@@ -154,41 +153,28 @@ mod imp {
         }
     }
 
-    /// Position and size the overlay directly glued to `Shell_TrayWnd`.
-    /// When the horizontal 840x250 Popup opens, expands upward by `extra_logical`
-    /// while keeping the bottom edge strictly locked to `tray.bottom` so the popup
-    /// always sits directly above the Taskbar and never jumps to screen center.
-    pub fn sync_taskbar_geometry(window: &WebviewWindow, dock: &DockState) -> Option<DockMetrics> {
+    /// Size the transparent overlay to cover the entire Primary Monitor `(0, 0, SM_CXSCREEN, SM_CYSCREEN)`
+    /// while querying `Shell_TrayWnd` to report the exact Windows Taskbar height (Ground Line) to the Frontend.
+    pub fn sync_fullscreen_geometry(window: &WebviewWindow, dock: &DockState) -> Option<DockMetrics> {
         let hwnd = get_hwnd(window)?;
-        let tray = query_taskbar_rect()?;
         let dpi_scale = get_dpi_scale(hwnd);
 
-        let tray_w = (tray.right - tray.left).max(320);
-        let tray_h = (tray.bottom - tray.top).max(36);
+        let (screen_w, screen_h) = unsafe {
+            let cx = GetSystemMetrics(SM_CXSCREEN).max(640);
+            let cy = GetSystemMetrics(SM_CYSCREEN).max(480);
+            (cx, cy)
+        };
+
+        let tray_h_phys = query_taskbar_rect()
+            .map(|r| (r.bottom - r.top).clamp(32, 140))
+            .unwrap_or_else(|| (48.0 * dpi_scale).round() as i32);
 
         let popup_open = dock.popup_open.load(Ordering::Relaxed);
-        let extra_logical = if popup_open {
-            dock.popup_extra_height.lock().map(|g| *g).unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        let extra_phys = (extra_logical * dpi_scale).round() as i32;
-
-        let (win_x, win_y, win_w, win_h) = if tray.top <= 4 {
-            (tray.left, tray.top, tray_w, tray_h + extra_phys)
-        } else {
-            (
-                tray.left,
-                (tray.top - extra_phys).max(0),
-                tray_w,
-                tray_h + extra_phys,
-            )
-        };
 
         let metrics = DockMetrics {
-            width: win_w as f64 / dpi_scale,
-            height: win_h as f64 / dpi_scale,
-            taskbar_height: tray_h as f64 / dpi_scale,
+            width: screen_w as f64 / dpi_scale,
+            height: screen_h as f64 / dpi_scale,
+            taskbar_height: (tray_h_phys as f64 / dpi_scale).clamp(36.0, 96.0),
             dpi_scale,
             popup_open,
         };
@@ -201,7 +187,7 @@ mod imp {
                 } else {
                     SET_WINDOW_POS_FLAGS(0)
                 };
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, win_x, win_y, win_w, win_h, flags);
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, screen_w, screen_h, flags);
         }
 
         if let Ok(mut guard) = dock.last_metrics.lock() {
@@ -245,6 +231,9 @@ mod imp {
         }
     }
 
+    /// Strict Full-Screen Dynamic Click-Through Hit-Tester (30Hz):
+    /// Entire desktop above the Taskbar ALWAYS remains `WS_EX_TRANSPARENT`.
+    /// Only disables click-through when cursor enters an RPG entity hitbox or the open Popup UI.
     pub fn poll_cursor_hit_test(window: &WebviewWindow, dock: &DockState) {
         if !dock.is_effectively_visible() {
             return;
@@ -281,6 +270,7 @@ mod imp {
 
         let mut hit = false;
 
+        // 1. Open Popup UI bounds (only when open)
         if dock.popup_open.load(Ordering::Relaxed) {
             if let Ok(guard) = dock.popup_rect.lock() {
                 if let Some(rect) = *guard {
@@ -291,6 +281,7 @@ mod imp {
             }
         }
 
+        // 2. RPG Entities (Hero, Monsters, Dropped Loots) along bottom Taskbar strip
         if !hit {
             if let Ok(rects) = dock.entity_hitboxes.lock() {
                 for rect in rects.iter() {
@@ -320,16 +311,14 @@ mod imp {
         let _ = window.set_ignore_cursor_events(enabled);
     }
 
-    pub fn sync_taskbar_geometry(_window: &WebviewWindow, dock: &DockState) -> Option<DockMetrics> {
+    pub fn sync_fullscreen_geometry(
+        _window: &WebviewWindow,
+        dock: &DockState,
+    ) -> Option<DockMetrics> {
         let popup_open = dock.popup_open.load(Ordering::Relaxed);
-        let extra = if popup_open {
-            dock.popup_extra_height.lock().map(|g| *g).unwrap_or(0.0)
-        } else {
-            0.0
-        };
         let metrics = DockMetrics {
-            width: 1280.0,
-            height: 48.0 + extra,
+            width: 1920.0,
+            height: 1080.0,
             taskbar_height: 48.0,
             dpi_scale: 1.0,
             popup_open,
@@ -362,11 +351,12 @@ mod imp {
 pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     if let Some(window) = app.get_webview_window("main") {
         imp::configure_window_styles(&window, true);
-        if let Some(metrics) = imp::sync_taskbar_geometry(&window, &dock) {
+        if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock) {
             let _ = app.emit("dock-metrics-changed", &metrics);
         }
     }
 
+    // 30Hz dynamic click-through cursor monitor
     let app_cursor = app.clone();
     let dock_cursor = Arc::clone(&dock);
     tauri::async_runtime::spawn(async move {
@@ -379,6 +369,7 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
         }
     });
 
+    // 2Hz monitor for resolution/DPI changes, Taskbar height updates, and Fullscreen app hiding
     let app_env = app.clone();
     let dock_env = Arc::clone(&dock);
     tauri::async_runtime::spawn(async move {
@@ -412,7 +403,7 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
             }
 
             if dock_env.is_effectively_visible() {
-                if let Some(metrics) = imp::sync_taskbar_geometry(&window, &dock_env) {
+                if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock_env) {
                     let changed = match &last_sent {
                         None => true,
                         Some(prev) => {
@@ -439,24 +430,22 @@ pub fn set_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool
     imp::apply_click_through(window, dock, enabled);
 }
 
+/// Toggle Popup RPG hit-test region without resizing the Full-Screen Transparent Overlay.
 pub fn set_popup_mode(
     app: &AppHandle,
     dock: &DockState,
     open: bool,
-    extra_height: f64,
+    _extra_height: f64,
     popup_rect: Option<HitRect>,
 ) -> Option<DockMetrics> {
     dock.popup_open.store(open, Ordering::Relaxed);
-    if let Ok(mut guard) = dock.popup_extra_height.lock() {
-        *guard = if open { extra_height.clamp(220.0, 360.0) } else { 0.0 };
-    }
     dock.set_popup_rect(if open { popup_rect } else { None });
     if !open {
         dock.manual_interactive_lock.store(false, Ordering::Relaxed);
     }
 
     let window = app.get_webview_window("main")?;
-    let metrics = imp::sync_taskbar_geometry(&window, dock)?;
+    let metrics = imp::sync_fullscreen_geometry(&window, dock)?;
     let _ = app.emit("dock-metrics-changed", &metrics);
     Some(metrics)
 }
