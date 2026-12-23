@@ -484,9 +484,11 @@ impl GameEngine {
         }
         let loadout = self.active_loadout();
         let ult_id = loadout.ultimate_skill;
-        self.player.rage = 0.0;
         self.player.ultimate_cooldown_ms = ULTIMATE_HARD_COOLDOWN_MS;
         self.execute_skill(&ult_id, None, true);
+        // Always consume full Rage after resolving the Ultimate so kills caused by the Ultimate
+        // itself do not immediately self-refund Rage (e.g. +4.0 kill rage per normal monster).
+        self.player.rage = 0.0;
         Ok(())
     }
 
