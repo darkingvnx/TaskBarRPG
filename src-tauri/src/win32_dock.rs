@@ -7,14 +7,16 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::models::{DockMetrics, HitRect, VisibilityPayload};
 
-/// Shared Full-Screen Transparent Overlay, dynamic click-through, and visibility controller.
+/// Shared Full-Screen Transparent Overlay, Rust Global Hit-Test (`GetCursorPos`),
+/// fail-safe click-through, and visibility controller.
 pub struct DockState {
     pub user_hidden: AtomicBool,
     pub fullscreen_hidden: AtomicBool,
+    pub view_only_mode: AtomicBool,
     pub click_through_enabled: AtomicBool,
-    pub manual_interactive_lock: AtomicBool,
     pub popup_open: AtomicBool,
     pub popup_rect: Mutex<Option<HitRect>>,
+    pub frontend_hitboxes: Mutex<Vec<HitRect>>,
     pub entity_hitboxes: Mutex<Vec<HitRect>>,
     pub last_metrics: Mutex<DockMetrics>,
     pub last_phys_size: Mutex<(i32, i32)>,
@@ -25,10 +27,11 @@ impl Default for DockState {
         Self {
             user_hidden: AtomicBool::new(false),
             fullscreen_hidden: AtomicBool::new(false),
+            view_only_mode: AtomicBool::new(false),
             click_through_enabled: AtomicBool::new(true),
-            manual_interactive_lock: AtomicBool::new(false),
             popup_open: AtomicBool::new(false),
             popup_rect: Mutex::new(None),
+            frontend_hitboxes: Mutex::new(Vec::new()),
             entity_hitboxes: Mutex::new(Vec::new()),
             last_metrics: Mutex::new(DockMetrics {
                 width: 1920.0,
@@ -47,6 +50,12 @@ impl DockState {
         !self.user_hidden.load(Ordering::Relaxed) && !self.fullscreen_hidden.load(Ordering::Relaxed)
     }
 
+    pub fn update_frontend_hitboxes(&self, rects: Vec<HitRect>) {
+        if let Ok(mut guard) = self.frontend_hitboxes.lock() {
+            *guard = rects;
+        }
+    }
+
     pub fn update_entity_hitboxes(&self, rects: Vec<HitRect>) {
         if let Ok(mut guard) = self.entity_hitboxes.lock() {
             *guard = rects;
@@ -60,8 +69,17 @@ impl DockState {
     }
 }
 
+/// Official Tauri v2 click-through toggle (only invokes Win32/WebView API on state transition
+/// unless `force` is true).
+fn set_ignore_cursor(window: &WebviewWindow, dock: &DockState, enabled: bool, force: bool) {
+    let prev = dock.click_through_enabled.swap(enabled, Ordering::Relaxed);
+    if force || prev != enabled {
+        let _ = window.set_ignore_cursor_events(enabled);
+    }
+}
+
 // ============================================================================
-// Windows Win32 Full-Screen Transparent Overlay Implementation
+// Windows Win32 Overlay & Global GetCursorPos Hit-Test Implementation
 // ============================================================================
 #[cfg(target_os = "windows")]
 mod imp {
@@ -77,7 +95,7 @@ mod imp {
         GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
         SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
     fn get_hwnd(window: &WebviewWindow) -> Option<HWND> {
@@ -114,53 +132,30 @@ mod imp {
         }
     }
 
-    /// Apply borderless layered toolwindow + topmost + no-activate + full click-through styles.
-    pub fn configure_window_styles(window: &WebviewWindow, click_through: bool) {
-        let Some(hwnd) = get_hwnd(window) else {
-            return;
-        };
-        unsafe {
-            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let mut ex = current
-                | (WS_EX_LAYERED.0 as isize)
-                | (WS_EX_TOOLWINDOW.0 as isize)
-                | (WS_EX_NOACTIVATE.0 as isize)
-                | (WS_EX_TOPMOST.0 as isize);
-            if click_through {
-                ex |= WS_EX_TRANSPARENT.0 as isize;
-            } else {
-                ex &= !(WS_EX_TRANSPARENT.0 as isize);
+    /// Apply borderless layered toolwindow + topmost + no-activate styles and enforce
+    /// 100% click-through via Tauri v2 `set_ignore_cursor_events(true)` immediately.
+    pub fn configure_window_styles(window: &WebviewWindow, dock: &DockState) {
+        if let Some(hwnd) = get_hwnd(window) {
+            unsafe {
+                let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let ex = current
+                    | (WS_EX_LAYERED.0 as isize)
+                    | (WS_EX_TOOLWINDOW.0 as isize)
+                    | (WS_EX_NOACTIVATE.0 as isize)
+                    | (WS_EX_TOPMOST.0 as isize);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+                );
             }
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
-            );
         }
-    }
-
-    pub fn apply_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool) {
-        let prev = dock.click_through_enabled.swap(enabled, Ordering::Relaxed);
-        if prev == enabled {
-            return;
-        }
-        let Some(hwnd) = get_hwnd(window) else {
-            return;
-        };
-        unsafe {
-            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let updated = if enabled {
-                current | (WS_EX_TRANSPARENT.0 as isize)
-            } else {
-                current & !(WS_EX_TRANSPARENT.0 as isize)
-            };
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
-        }
+        set_ignore_cursor(window, dock, true, true);
     }
 
     /// Lightweight Z-order keep-alive: keeps overlay above Taskbar without moving, resizing,
@@ -183,15 +178,18 @@ mod imp {
     }
 
     /// Size the transparent overlay to `(x = 0, y = 1, width = SM_CXSCREEN, height = SM_CYSCREEN - 1)`.
-    /// Leaving a 1px inset at the top edge prevents Windows Shell from ever misclassifying
-    /// this overlay as a Fullscreen application while keeping its bottom edge flush with the Taskbar.
+    /// Leaving a 1px inset at the top prevents Windows Shell from ever misclassifying
+    /// this overlay as a Fullscreen application while keeping its bottom flush with the Taskbar.
     pub fn sync_fullscreen_geometry(
         window: &WebviewWindow,
         dock: &DockState,
         force_apply: bool,
     ) -> Option<DockMetrics> {
         let hwnd = get_hwnd(window)?;
-        let dpi_scale = get_dpi_scale(hwnd);
+        let dpi_scale = window
+            .scale_factor()
+            .unwrap_or_else(|_| get_dpi_scale(hwnd))
+            .max(0.5);
 
         let (screen_w, screen_h) = unsafe {
             let cx = GetSystemMetrics(SM_CXSCREEN).max(640);
@@ -234,7 +232,6 @@ mod imp {
                 };
                 let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, win_y, screen_w, win_h, flags);
             } else if dock.is_effectively_visible() {
-                // Only refresh topmost Z-order gently without resizing or flickering
                 let _ = SetWindowPos(
                     hwnd,
                     HWND_TOPMOST,
@@ -278,7 +275,6 @@ mod imp {
     /// Strict true-fullscreen detector:
     /// Only hides overlay when Windows reports `QUNS_RUNNING_D3D_FULL_SCREEN` AND
     /// the foreground window is neither this overlay nor the Windows Taskbar (`Shell_TrayWnd`).
-    /// Never hides on `QUNS_BUSY` or when the user clicks the Taskbar.
     pub fn is_fullscreen_active(window: &WebviewWindow) -> bool {
         unsafe {
             let Ok(state) = SHQueryUserNotificationState() else {
@@ -309,15 +305,15 @@ mod imp {
         }
     }
 
-    /// Strict Full-Screen Dynamic Click-Through Hit-Tester (30Hz):
-    /// Entire desktop above the Taskbar ALWAYS remains `WS_EX_TRANSPARENT`.
-    /// Only disables click-through when cursor enters an RPG entity hitbox or the open Popup UI.
+    /// Global Rust Hit-Test (runs every 40ms on a dedicated background thread):
+    /// 1. View-Only Mode or hidden overlay -> ALWAYS click-through (`true`).
+    /// 2. Absolute Fail-Safe: When Popup is CLOSED and cursor is above
+    ///    `screen_height - taskbar_height - 15px` -> ALWAYS click-through (`true`).
+    /// 3. Converts physical `GetCursorPos` coordinates using exact DPI `scale_factor`
+    ///    and only disables click-through while cursor is inside a registered Hitbox.
     pub fn poll_cursor_hit_test(window: &WebviewWindow, dock: &DockState) {
-        if !dock.is_effectively_visible() {
-            return;
-        }
-        if dock.manual_interactive_lock.load(Ordering::Relaxed) {
-            apply_click_through(window, dock, false);
+        if dock.view_only_mode.load(Ordering::Relaxed) || !dock.is_effectively_visible() {
+            set_ignore_cursor(window, dock, true, false);
             return;
         }
 
@@ -327,29 +323,48 @@ mod imp {
 
         let mut pt = POINT::default();
         let mut win_rect = RECT::default();
-        unsafe {
+        let screen_h_phys = unsafe {
             if GetCursorPos(&mut pt).is_err() || GetWindowRect(hwnd, &mut win_rect).is_err() {
                 return;
             }
-        }
+            GetSystemMetrics(SM_CYSCREEN).max(win_rect.bottom)
+        };
 
         if pt.x < win_rect.left
             || pt.x > win_rect.right
             || pt.y < win_rect.top
             || pt.y > win_rect.bottom
         {
-            apply_click_through(window, dock, true);
+            set_ignore_cursor(window, dock, true, false);
             return;
         }
 
-        let dpi_scale = get_dpi_scale(hwnd);
-        let local_x = (pt.x - win_rect.left) as f64 / dpi_scale;
-        let local_y = (pt.y - win_rect.top) as f64 / dpi_scale;
+        let scale_factor = window
+            .scale_factor()
+            .unwrap_or_else(|_| get_dpi_scale(hwnd))
+            .max(0.5);
+        let taskbar_h_logical = dock
+            .last_metrics
+            .lock()
+            .map(|m| m.taskbar_height)
+            .unwrap_or(40.0);
+        let popup_open = dock.popup_open.load(Ordering::Relaxed);
+
+        // ABSOLUTE FAIL-SAFE: Never block desktop clicks above the Taskbar when Popup is closed!
+        let taskbar_h_phys = (taskbar_h_logical * scale_factor).round() as i32;
+        let safety_margin_phys = (15.0 * scale_factor).round() as i32;
+        if !popup_open && pt.y < (screen_h_phys - taskbar_h_phys - safety_margin_phys) {
+            set_ignore_cursor(window, dock, true, false);
+            return;
+        }
+
+        let local_x = (pt.x - win_rect.left) as f64 / scale_factor;
+        let local_y = (pt.y - win_rect.top) as f64 / scale_factor;
 
         let mut hit = false;
 
-        // 1. Open Popup UI bounds (only when open)
-        if dock.popup_open.load(Ordering::Relaxed) {
+        // 1. Open Popup UI bounds
+        if popup_open {
             if let Ok(guard) = dock.popup_rect.lock() {
                 if let Some(rect) = *guard {
                     if rect.contains(local_x, local_y) {
@@ -359,19 +374,38 @@ mod imp {
             }
         }
 
-        // 2. RPG Entities (Hero, Monsters, Dropped Loots) along bottom Taskbar strip
+        // 2. Frontend-synced Hitboxes (Hero, Monsters, Dropped Loots, Popup UI),
+        //    falling back to Rust-computed entity hitboxes if frontend list is empty.
         if !hit {
-            if let Ok(rects) = dock.entity_hitboxes.lock() {
-                for rect in rects.iter() {
-                    if rect.contains(local_x, local_y) {
-                        hit = true;
-                        break;
+            let checked_frontend = if let Ok(rects) = dock.frontend_hitboxes.lock() {
+                if !rects.is_empty() {
+                    for rect in rects.iter() {
+                        if rect.contains(local_x, local_y) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if !checked_frontend {
+                if let Ok(rects) = dock.entity_hitboxes.lock() {
+                    for rect in rects.iter() {
+                        if rect.contains(local_x, local_y) {
+                            hit = true;
+                            break;
+                        }
                     }
                 }
             }
         }
 
-        apply_click_through(window, dock, !hit);
+        set_ignore_cursor(window, dock, !hit, false);
     }
 }
 
@@ -382,11 +416,8 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub fn configure_window_styles(_window: &WebviewWindow, _click_through: bool) {}
-
-    pub fn apply_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool) {
-        dock.click_through_enabled.store(enabled, Ordering::Relaxed);
-        let _ = window.set_ignore_cursor_events(enabled);
+    pub fn configure_window_styles(window: &WebviewWindow, dock: &DockState) {
+        set_ignore_cursor(window, dock, true, true);
     }
 
     pub fn keep_topmost(_window: &WebviewWindow) {}
@@ -422,7 +453,11 @@ mod imp {
         false
     }
 
-    pub fn poll_cursor_hit_test(_window: &WebviewWindow, _dock: &DockState) {}
+    pub fn poll_cursor_hit_test(window: &WebviewWindow, dock: &DockState) {
+        if dock.view_only_mode.load(Ordering::Relaxed) {
+            set_ignore_cursor(window, dock, true, false);
+        }
+    }
 }
 
 // ============================================================================
@@ -431,22 +466,19 @@ mod imp {
 
 pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     if let Some(window) = app.get_webview_window("main") {
-        imp::configure_window_styles(&window, true);
+        imp::configure_window_styles(&window, &dock);
         if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock, true) {
             let _ = app.emit("dock-metrics-changed", &metrics);
         }
     }
 
-    // 30Hz dynamic click-through cursor monitor
+    // Dedicated 40ms background OS thread for global GetCursorPos hit-testing
     let app_cursor = app.clone();
     let dock_cursor = Arc::clone(&dock);
-    tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_millis(33));
-        loop {
-            ticker.tick().await;
-            if let Some(window) = app_cursor.get_webview_window("main") {
-                imp::poll_cursor_hit_test(&window, &dock_cursor);
-            }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(40));
+        if let Some(window) = app_cursor.get_webview_window("main") {
+            imp::poll_cursor_hit_test(&window, &dock_cursor);
         }
     });
 
@@ -471,6 +503,9 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
             if fs_now != fs_prev {
                 let effective_visible = dock_env.is_effectively_visible();
                 imp::set_window_visible(&window, effective_visible);
+                if !effective_visible {
+                    set_ignore_cursor(&window, &dock_env, true, true);
+                }
                 let _ = app_env.emit(
                     "overlay-visibility-changed",
                     VisibilityPayload {
@@ -506,10 +541,15 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     });
 }
 
-pub fn set_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool) {
-    dock.manual_interactive_lock
-        .store(!enabled, Ordering::Relaxed);
-    imp::apply_click_through(window, dock, enabled);
+/// Toggle "View-Only Mode (100% Locked Click-Through)" from System Tray.
+pub fn set_view_only_mode(app: &AppHandle, dock: &DockState, enabled: bool) -> bool {
+    dock.view_only_mode.store(enabled, Ordering::Relaxed);
+    if enabled {
+        if let Some(window) = app.get_webview_window("main") {
+            set_ignore_cursor(&window, dock, true, true);
+        }
+    }
+    enabled
 }
 
 /// Toggle Popup RPG hit-test region without resizing or flickering the overlay.
@@ -522,11 +562,11 @@ pub fn set_popup_mode(
 ) -> Option<DockMetrics> {
     dock.popup_open.store(open, Ordering::Relaxed);
     dock.set_popup_rect(if open { popup_rect } else { None });
-    if !open {
-        dock.manual_interactive_lock.store(false, Ordering::Relaxed);
-    }
-
     let window = app.get_webview_window("main")?;
+    if !open {
+        // Immediately restore click-through when closing Popup
+        set_ignore_cursor(&window, dock, true, true);
+    }
     imp::keep_topmost(&window);
     let metrics = dock.last_metrics.lock().ok().map(|mut m| {
         m.popup_open = open;
@@ -560,6 +600,9 @@ pub fn toggle_user_visibility(app: &AppHandle, dock: &DockState) -> bool {
     let effective_visible = dock.is_effectively_visible();
     if let Some(window) = app.get_webview_window("main") {
         imp::set_window_visible(&window, effective_visible);
+        if !effective_visible {
+            set_ignore_cursor(&window, dock, true, true);
+        }
     }
     let _ = app.emit(
         "overlay-visibility-changed",

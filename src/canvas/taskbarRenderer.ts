@@ -16,6 +16,7 @@ import type {
   EnvironmentTheme,
   GameSnapshot,
   HeroAnimState,
+  HitRect,
   ItemRarity,
   MonsterInstance,
   SummonInstance,
@@ -77,7 +78,6 @@ export interface RendererCallbacks {
   onHeroClick: (heroX: number) => void;
   onMonsterClick: (monsterUid: number) => void;
   onLootClick: (lootUid: number) => void;
-  onInteractiveHoverChange: (hovering: boolean) => void;
 }
 
 const RARITY_HEX: Record<ItemRarity, number> = {
@@ -142,9 +142,8 @@ export class TaskbarRenderer {
   private zoneEnvironmentMap = new Map<string, EnvironmentTheme>();
   private stageWidth = 1920;
   private stageHeight = 1080;
-  private taskbarHeight = 48;
+  private taskbarHeight = 40;
   private elapsedSec = 0;
-  private activeHovers = 0;
   private lastSnapshot: GameSnapshot | null = null;
   private isRenderingEnabled = true;
 
@@ -259,8 +258,6 @@ export class TaskbarRenderer {
 
     this.heroContainer.eventMode = "static";
     this.heroContainer.cursor = "pointer";
-    this.heroContainer.on("pointerover", () => this.adjustHover(1));
-    this.heroContainer.on("pointerout", () => this.adjustHover(-1));
     this.heroContainer.on("pointerdown", () => {
       const hx = this.lastSnapshot?.player.x ?? this.heroContainer.x;
       this.callbacks.onHeroClick(hx);
@@ -340,13 +337,51 @@ export class TaskbarRenderer {
     );
   }
 
-  private adjustHover(delta: number): void {
-    const prev = this.activeHovers > 0;
-    this.activeHovers = Math.max(0, this.activeHovers + delta);
-    const now = this.activeHovers > 0;
-    if (prev !== now) {
-      this.callbacks.onInteractiveHoverChange(now);
+  /**
+   * Computes exact logical screen-space HitRects for interactive entities on the Taskbar
+   * (Hero, Monsters, Dropped Loots) for Rust's global GetCursorPos hit-tester.
+   */
+  getEntityHitboxes(): HitRect[] {
+    const rects: HitRect[] = [];
+    const gy = this.groundY;
+
+    // 1. Hero hitbox inside Taskbar
+    const heroX = this.lastSnapshot?.player.x ?? this.heroContainer.x;
+    const heroH = Math.max(38, Math.min(48, this.taskbarHeight));
+    rects.push({
+      x: Math.max(0, heroX - 20),
+      y: Math.max(0, gy - heroH),
+      width: 40,
+      height: heroH + 4,
+    });
+
+    // 2. Monster hitboxes
+    if (this.lastSnapshot) {
+      for (const m of this.lastSnapshot.monsters) {
+        const disp = this.monsterDisplayScale(m);
+        const rel = disp / 0.56;
+        const halfW = 20 * rel;
+        const monH = Math.max(30, Math.min(56, 36 * rel));
+        rects.push({
+          x: Math.max(0, m.x - halfW),
+          y: Math.max(0, gy - monH - m.y_offset),
+          width: halfW * 2,
+          height: monH + 4,
+        });
+      }
+
+      // 3. Dropped Loot hitboxes
+      for (const l of this.lastSnapshot.loots) {
+        rects.push({
+          x: Math.max(0, l.x - 14),
+          y: Math.max(0, gy - 28),
+          width: 28,
+          height: 30,
+        });
+      }
     }
+
+    return rects;
   }
 
   resize(width: number, height: number, taskbarHeight: number): void {
@@ -386,10 +421,14 @@ export class TaskbarRenderer {
   applySnapshot(snapshot: GameSnapshot): void {
     this.lastSnapshot = snapshot;
 
-    // 0. Sync Parallax Environment & Full-Screen VFX Settings
+    // 0. Sync Parallax Environment (Theme, Opacity, Brightness) & Full-Screen VFX Settings
     const theme = this.zoneEnvironmentMap.get(snapshot.active_zone_id) ?? "forest";
     this.environmentLayer.setTheme(theme);
-    this.environmentLayer.setSettings(snapshot.environment.visible, snapshot.environment.opacity);
+    this.environmentLayer.setSettings(
+      snapshot.environment.visible,
+      snapshot.environment.opacity,
+      snapshot.environment.brightness ?? 1.0
+    );
     this.vfxSystem.setSettings(
       snapshot.vfx_settings.fullscreen_enabled,
       snapshot.vfx_settings.vfx_opacity
@@ -686,8 +725,6 @@ export class TaskbarRenderer {
 
     container.eventMode = "static";
     container.cursor = "crosshair";
-    container.on("pointerover", () => this.adjustHover(1));
-    container.on("pointerout", () => this.adjustHover(-1));
     container.on("pointerdown", () => {
       this.callbacks.onMonsterClick(m.uid);
     });
@@ -755,8 +792,6 @@ export class TaskbarRenderer {
 
     container.eventMode = "static";
     container.cursor = "pointer";
-    container.on("pointerover", () => this.adjustHover(1));
-    container.on("pointerout", () => this.adjustHover(-1));
     container.on("pointerdown", () => {
       this.callbacks.onLootClick(loot.uid);
     });

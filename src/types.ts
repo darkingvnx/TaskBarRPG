@@ -13,7 +13,7 @@ export type MonsterState = "idle" | "patrol" | "chase" | "attack" | "flee";
 export type MonsterBehavior = "melee" | "ranged" | "flying" | "splitter" | "treasure";
 export type EliteTrait = "armored" | "enraged" | "vampiric" | "swift";
 export type ClassId = "knight" | "archer" | "mage" | "assassin" | "summoner";
-export type EnvironmentTheme = "forest" | "cave" | "river";
+export type EnvironmentTheme = "forest" | "cave" | "river" | "sakura" | "desert" | "frost";
 
 export interface ItemAffix {
   kind: AffixKind;
@@ -337,6 +337,7 @@ export type CombatEvent =
 export interface EnvironmentSettings {
   visible: boolean;
   opacity: number;
+  brightness: number;
 }
 
 export interface VfxSettings {

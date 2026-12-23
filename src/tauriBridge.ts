@@ -48,9 +48,9 @@ export const tauriBridge = {
     await invoke("exit_app");
   },
 
-  async setClickThrough(enabled: boolean): Promise<void> {
+  async updateHitboxes(hitboxes: HitRect[]): Promise<void> {
     if (!isTauriRuntime()) return;
-    await invoke("set_click_through", { enabled });
+    await invoke("update_hitboxes", { hitboxes });
   },
 
   async setPopupState(
@@ -62,7 +62,7 @@ export const tauriBridge = {
       return {
         width: window.innerWidth,
         height: window.innerHeight,
-        taskbar_height: 48,
+        taskbar_height: 40,
         dpi_scale: window.devicePixelRatio || 1,
         popup_open: open,
       };
@@ -111,8 +111,12 @@ export const tauriBridge = {
     return invoke<GameSnapshot>("set_auto_ultimate", { enabled });
   },
 
-  async setEnvironmentSettings(visible: boolean, opacity: number): Promise<GameSnapshot> {
-    return invoke<GameSnapshot>("set_environment_settings", { visible, opacity });
+  async setEnvironmentSettings(
+    visible: boolean,
+    opacity: number,
+    brightness: number
+  ): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("set_environment_settings", { visible, opacity, brightness });
   },
 
   async setVfxSettings(fullscreenEnabled: boolean, vfxOpacity: number): Promise<GameSnapshot> {

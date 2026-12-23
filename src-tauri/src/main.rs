@@ -57,14 +57,8 @@ fn exit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_click_through(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("main") {
-        win32_dock::set_click_through(&window, &state.dock, enabled);
-    }
+fn update_hitboxes(state: State<'_, AppState>, hitboxes: Vec<HitRect>) -> Result<(), String> {
+    state.dock.update_frontend_hitboxes(hitboxes);
     Ok(())
 }
 
@@ -166,12 +160,13 @@ fn set_environment_settings(
     state: State<'_, AppState>,
     visible: bool,
     opacity: f32,
+    brightness: f32,
 ) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
-    engine.set_environment_settings(visible, opacity);
+    engine.set_environment_settings(visible, opacity, brightness);
     let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
 }
@@ -401,6 +396,12 @@ fn setup_system_tray(
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
 
     let open_popup_item = MenuItemBuilder::with_id("open_popup", "Mở Bảng Nhân Vật").build(app)?;
+    let toggle_view_only = CheckMenuItemBuilder::with_id(
+        "toggle_view_only",
+        "Chế độ chỉ xem (Khóa xuyên chuột 100%)",
+    )
+    .checked(false)
+    .build(app)?;
     let toggle_env_item =
         MenuItemBuilder::with_id("toggle_environment", "Hiện/Ẩn Môi Trường").build(app)?;
     let toggle_vis_item =
@@ -413,6 +414,7 @@ fn setup_system_tray(
 
     let menu = MenuBuilder::new(app)
         .item(&open_popup_item)
+        .item(&toggle_view_only)
         .item(&toggle_env_item)
         .item(&toggle_vis_item)
         .item(&toggle_autostart)
@@ -425,7 +427,7 @@ fn setup_system_tray(
         .or_else(|| app.default_window_icon().cloned());
 
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG v3.0 — Chuột phải để mở menu")
+        .tooltip("Taskbar RPG v3.2 — Chuột phải để mở menu")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
@@ -436,12 +438,20 @@ fn setup_system_tray(
     let engine_menu = Arc::clone(&engine);
     let dock_menu = Arc::clone(&dock);
     let autostart_item_clone = toggle_autostart.clone();
+    let view_only_item_clone = toggle_view_only.clone();
 
     builder
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
             "open_popup" => {
                 win32_dock::ensure_user_visible(app_handle, &dock_menu);
                 let _ = app_handle.emit("tray-open-popup", ());
+            }
+            "toggle_view_only" => {
+                let next = !dock_menu
+                    .view_only_mode
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                win32_dock::set_view_only_mode(app_handle, &dock_menu, next);
+                let _ = view_only_item_clone.set_checked(next);
             }
             "toggle_environment" => {
                 if let Ok(mut guard) = engine_menu.lock() {
@@ -508,8 +518,8 @@ fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<D
                 .map(|g| g.clone())
                 .unwrap_or(DockMetrics {
                     width: 1920.0,
-                    height: 1080.0,
-                    taskbar_height: 48.0,
+                    height: 1079.0,
+                    taskbar_height: 40.0,
                     dpi_scale: 1.0,
                     popup_open: false,
                 });
@@ -564,6 +574,10 @@ fn main() {
         })
         .setup(move |app| {
             let handle = app.handle();
+            // Enforce 100% click-through immediately at window creation before any rendering
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.set_ignore_cursor_events(true);
+            }
             win32_dock::init_docking(handle, Arc::clone(&dock_setup));
             setup_system_tray(handle, Arc::clone(&engine_setup), Arc::clone(&dock_setup))?;
             spawn_game_loops(handle, Arc::clone(&engine_setup), Arc::clone(&dock_setup));
@@ -573,7 +587,7 @@ fn main() {
             get_game_data,
             get_game_state,
             exit_app,
-            set_click_through,
+            update_hitboxes,
             set_popup_state,
             update_popup_rect,
             click_monster,

@@ -33,7 +33,7 @@ export interface PopupCallbacks {
   ) => Promise<void>;
   onCastUltimate: () => Promise<void>;
   onSetAutoUltimate: (enabled: boolean) => Promise<void>;
-  onSetEnvironment: (visible: boolean, opacity: number) => Promise<void>;
+  onSetEnvironment: (visible: boolean, opacity: number, brightness: number) => Promise<void>;
   onSetVfxSettings: (fullscreenEnabled: boolean, vfxOpacity: number) => Promise<void>;
   onEquip: (instanceId: string) => Promise<void>;
   onUnequip: (slot: EquipSlot) => Promise<void>;
@@ -53,7 +53,6 @@ export interface PopupCallbacks {
   onSelectZone: (zoneId: string) => Promise<void>;
   onTogglePause: (paused: boolean) => Promise<void>;
   onManualSave: () => Promise<void>;
-  onHoverChange: (hovering: boolean) => void;
   onBoundsChange: (rect: HitRect | null) => void;
 }
 
@@ -206,8 +205,6 @@ export class PopupUI {
     this.panelEl.style.maxWidth = "calc(100vw - 16px)";
     this.panelEl.style.height = `${POPUP_HEIGHT}px`;
 
-    this.panelEl.addEventListener("mouseenter", () => this.callbacks.onHoverChange(true));
-    this.panelEl.addEventListener("mouseleave", () => this.callbacks.onHoverChange(false));
     this.panelEl.addEventListener("click", (e) => void this.handleClick(e));
     this.panelEl.addEventListener("change", (e) => void this.handleChange(e));
     this.panelEl.addEventListener("input", (e) => void this.handleInput(e));
@@ -221,6 +218,15 @@ export class PopupUI {
 
   get opened(): boolean {
     return this.isOpen;
+  }
+
+  getCurrentRect(): HitRect | null {
+    if (!this.isOpen) return null;
+    const r = this.panelEl.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    }
+    return this.computePlannedRect();
   }
 
   setCatalog(catalog: GameCatalog): void {
@@ -260,7 +266,6 @@ export class PopupUI {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.panelEl.classList.add("hidden");
-    this.callbacks.onHoverChange(false);
     this.callbacks.onBoundsChange(null);
   }
 
@@ -452,10 +457,15 @@ export class PopupUI {
       } else if (el.dataset.action === "toggle-auto-ult") {
         await this.callbacks.onSetAutoUltimate((el as HTMLInputElement).checked);
       } else if (el.dataset.action === "toggle-env-visible") {
-        const opacity = this.snapshot?.environment.opacity ?? 0.5;
-        await this.callbacks.onSetEnvironment((el as HTMLInputElement).checked, opacity);
+        const opacity = this.snapshot?.environment.opacity ?? 0.65;
+        const brightness = this.snapshot?.environment.brightness ?? 1.0;
+        await this.callbacks.onSetEnvironment(
+          (el as HTMLInputElement).checked,
+          opacity,
+          brightness
+        );
       } else if (el.dataset.action === "toggle-vfx-fullscreen") {
-        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.35;
+        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.30;
         await this.callbacks.onSetVfxSettings((el as HTMLInputElement).checked, opacity);
       }
     } catch (err) {
@@ -470,7 +480,20 @@ export class PopupUI {
       const pct = Number(el.value);
       const label = this.panelEl.querySelector<HTMLElement>('[data-live="env-opacity-pct"]');
       if (label) label.textContent = `${pct}%`;
-      await this.callbacks.onSetEnvironment(this.snapshot?.environment.visible ?? true, pct / 100);
+      await this.callbacks.onSetEnvironment(
+        this.snapshot?.environment.visible ?? true,
+        pct / 100,
+        this.snapshot?.environment.brightness ?? 1.0
+      );
+    } else if (el.dataset.action === "env-brightness") {
+      const pct = Number(el.value);
+      const label = this.panelEl.querySelector<HTMLElement>('[data-live="env-brightness-pct"]');
+      if (label) label.textContent = `${pct}%`;
+      await this.callbacks.onSetEnvironment(
+        this.snapshot?.environment.visible ?? true,
+        this.snapshot?.environment.opacity ?? 0.65,
+        pct / 100
+      );
     } else if (el.dataset.action === "vfx-opacity") {
       const pct = Number(el.value);
       const label = this.panelEl.querySelector<HTMLElement>('[data-live="vfx-opacity-pct"]');
@@ -1156,6 +1179,7 @@ export class PopupUI {
   private renderMapSettingsTab(snap: GameSnapshot): string {
     const zones = this.catalog?.zones ?? [];
     const envPct = Math.round(snap.environment.opacity * 100);
+    const brightPct = Math.round((snap.environment.brightness ?? 1.0) * 100);
     const vfxPct = Math.round(snap.vfx_settings.vfx_opacity * 100);
     const hasBoss = snap.monsters.some((m) => m.is_boss);
 
@@ -1187,7 +1211,7 @@ export class PopupUI {
       .join("");
 
     return `
-      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5">
+      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
         <div class="space-y-1">${zoneCards}</div>
         <button data-action="summon-boss" ${hasBoss ? "disabled" : ""} class="w-full py-1 rounded font-bold text-[10px] ${
           hasBoss
@@ -1196,22 +1220,27 @@ export class PopupUI {
         }">${hasBoss ? "👑 Boss Thế Giới đang chiến đấu!" : "👑 Triệu hồi Boss Thế Giới ngay"}</button>
 
         <div class="grid grid-cols-2 gap-1.5">
-          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-0.5">
+          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1">
             <div class="flex items-center justify-between text-[8.5px]">
               <label class="flex items-center gap-1 cursor-pointer font-bold text-slate-200">
                 <input type="checkbox" data-action="toggle-env-visible" ${snap.environment.visible ? "checked" : ""} class="accent-emerald-400" />
-                Môi trường
+                Độ mờ nền
               </label>
               <span class="text-sky-300 font-bold" data-live="env-opacity-pct">${envPct}%</span>
             </div>
             <input type="range" min="0" max="100" step="2" value="${envPct}" data-action="env-opacity" class="w-full h-1 accent-sky-400 cursor-pointer" />
+            <div class="flex items-center justify-between text-[8.5px] pt-0.5">
+              <span class="font-bold text-emerald-200">Độ sáng nền</span>
+              <span class="text-emerald-300 font-bold" data-live="env-brightness-pct">${brightPct}%</span>
+            </div>
+            <input type="range" min="50" max="150" step="2" value="${brightPct}" data-action="env-brightness" class="w-full h-1 accent-emerald-400 cursor-pointer" />
           </div>
 
-          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-0.5">
+          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1 flex flex-col justify-center">
             <div class="flex items-center justify-between text-[8.5px]">
               <label class="flex items-center gap-1 cursor-pointer font-bold text-amber-200">
                 <input type="checkbox" data-action="toggle-vfx-fullscreen" ${snap.vfx_settings.fullscreen_enabled ? "checked" : ""} class="accent-amber-400" />
-                VFX Full màn
+                VFX Ulti Full màn
               </label>
               <span class="text-amber-300 font-bold" data-live="vfx-opacity-pct">${vfxPct}%</span>
             </div>

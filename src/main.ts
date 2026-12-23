@@ -6,20 +6,14 @@ import { PopupUI } from "./ui/popupUI";
 
 let currentMetrics: DockMetrics = {
   width: window.innerWidth || 1920,
-  height: window.innerHeight || 1080,
-  taskbar_height: 48,
+  height: window.innerHeight || 1079,
+  taskbar_height: 40,
   dpi_scale: window.devicePixelRatio || 1,
   popup_open: false,
 };
 
-let hoveringEntity = false;
-let hoveringPopup = false;
 let lastHeroX = 320;
-
-function syncClickThrough(): void {
-  const interactive = hoveringEntity || hoveringPopup;
-  void tauriBridge.setClickThrough(!interactive);
-}
+let lastHitboxPushAt = 0;
 
 /**
  * Lightweight browser preview simulation when running `npm run dev` outside Tauri.
@@ -141,7 +135,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
     summons: [],
     loots: [],
     skill_cooldowns: {},
-    environment: { visible: true, opacity: 0.5 },
+    environment: { visible: true, opacity: 0.65, brightness: 1.0 },
     vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.30 },
     shop: {
       level: 1,
@@ -246,26 +240,42 @@ async function bootstrap(): Promise<void> {
   const previewMock = isTauriRuntime() ? null : createBrowserPreviewMock(catalog);
 
   let renderer!: TaskbarRenderer;
+  let popup!: PopupUI;
+
+  const pushInteractiveHitboxes = (force = false) => {
+    if (!isTauriRuntime() || !renderer) return;
+    const now = performance.now();
+    if (!force && now - lastHitboxPushAt < 80) return;
+    lastHitboxPushAt = now;
+
+    const rects = renderer.getEntityHitboxes();
+    const popupRect = popup?.getCurrentRect() ?? null;
+    if (popupRect) {
+      rects.push(popupRect);
+    }
+    void tauriBridge.updateHitboxes(rects);
+  };
 
   const applyAll = (snap: GameSnapshot) => {
     lastHeroX = snap.player.x;
     renderer.applySnapshot(snap);
     popup.updateSnapshot(snap);
+    pushInteractiveHitboxes(false);
   };
 
   const openPopupAt = (heroX: number) => {
     const plannedRect = popup.openAt(heroX);
     void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect);
+    pushInteractiveHitboxes(true);
   };
 
   const closePopup = () => {
     popup.close();
-    hoveringPopup = false;
-    syncClickThrough();
     void tauriBridge.setPopupState(false, 0, null);
+    pushInteractiveHitboxes(true);
   };
 
-  const popup = new PopupUI(popupLayerEl, {
+  popup = new PopupUI(popupLayerEl, {
     onClose: closePopup,
     onExitApp: async () => {
       await tauriBridge.exitApp();
@@ -286,9 +296,9 @@ async function bootstrap(): Promise<void> {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.setAutoUltimate(enabled));
     },
-    onSetEnvironment: async (visible, opacity) => {
+    onSetEnvironment: async (visible, opacity, brightness) => {
       if (!isTauriRuntime()) return;
-      applyAll(await tauriBridge.setEnvironmentSettings(visible, opacity));
+      applyAll(await tauriBridge.setEnvironmentSettings(visible, opacity, brightness));
     },
     onSetVfxSettings: async (fullscreenEnabled, vfxOpacity) => {
       if (!isTauriRuntime()) return;
@@ -367,12 +377,9 @@ async function bootstrap(): Promise<void> {
     onManualSave: async () => {
       await tauriBridge.saveNow();
     },
-    onHoverChange: (hovering) => {
-      hoveringPopup = hovering;
-      syncClickThrough();
-    },
     onBoundsChange: (rect: HitRect | null) => {
       void tauriBridge.updatePopupRect(rect);
+      pushInteractiveHitboxes(true);
     },
   });
   popup.setCatalog(catalog);
@@ -392,10 +399,6 @@ async function bootstrap(): Promise<void> {
     onLootClick: (lootUid) => {
       if (!isTauriRuntime()) return;
       void tauriBridge.pickupLoot(lootUid).then(applyAll);
-    },
-    onInteractiveHoverChange: (hovering) => {
-      hoveringEntity = hovering;
-      syncClickThrough();
     },
   });
 

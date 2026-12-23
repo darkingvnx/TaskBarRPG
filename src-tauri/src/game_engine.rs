@@ -368,6 +368,7 @@ impl GameEngine {
         self.next_item_seq = save.next_item_seq.max(1);
         self.environment = save.environment;
         self.environment.opacity = self.environment.opacity.clamp(0.0, 1.0);
+        self.environment.brightness = self.environment.brightness.clamp(0.50, 1.50);
         self.vfx_settings = save.vfx_settings;
         self.vfx_settings.vfx_opacity = self.vfx_settings.vfx_opacity.clamp(0.10, 0.80);
         self.shop_level = save.shop_level.clamp(1, MAX_SHOP_LEVEL);
@@ -2154,9 +2155,10 @@ impl GameEngine {
         Ok(())
     }
 
-    pub fn set_environment_settings(&mut self, visible: bool, opacity: f32) {
+    pub fn set_environment_settings(&mut self, visible: bool, opacity: f32, brightness: f32) {
         self.environment.visible = visible;
         self.environment.opacity = opacity.clamp(0.0, 1.0);
+        self.environment.brightness = brightness.clamp(0.50, 1.50);
     }
 
     pub fn set_vfx_settings(&mut self, fullscreen_enabled: bool, vfx_opacity: f32) {
@@ -2527,12 +2529,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_v3_catalog_with_6_slot_items_and_16_monsters() {
+    fn loads_v3_catalog_with_6_biomes_and_31_monsters() {
         let engine = GameEngine::new();
-        assert_eq!(engine.catalog.zones.len(), 3);
+        assert_eq!(engine.catalog.zones.len(), 6);
         assert_eq!(engine.catalog.classes.len(), 5);
         assert_eq!(engine.catalog.skills.len(), 25);
-        assert!(engine.catalog.monsters.len() >= 16);
+        assert!(engine.catalog.monsters.len() >= 31);
         assert!(engine.catalog.items.len() >= 30);
     }
 

@@ -524,17 +524,24 @@ pub enum CombatEvent {
     },
 }
 
+fn default_env_brightness() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvironmentSettings {
     pub visible: bool,
     pub opacity: f32,
+    #[serde(default = "default_env_brightness")]
+    pub brightness: f32,
 }
 
 impl Default for EnvironmentSettings {
     fn default() -> Self {
         Self {
             visible: true,
-            opacity: 0.50,
+            opacity: 0.65,
+            brightness: 1.0,
         }
     }
 }
