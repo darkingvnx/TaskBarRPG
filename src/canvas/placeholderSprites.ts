@@ -394,60 +394,93 @@ function drawSummon64(kind: "wolf" | "spirit" | "golem", frame: number): Texture
   const bob = frame === 1 || frame === 3 ? -2 : 0;
 
   if (kind === "wolf") {
-    const leg = [-3, 2, 3, -2][frame];
-    const y = 32 + bob;
-    px(ctx, 8, y + 3, 11, 5, "#312e81");
-    px(ctx, 16, y + 4, 26, 13, "#334155");
-    px(ctx, 17, y + 4, 22, 5, "#64748b");
-    px(ctx, 16, y + 13, 26, 4, "#1e293b");
-    px(ctx, 38, y - 5, 16, 13, "#475569");
-    px(ctx, 39, y - 5, 11, 4, "#94a3b8");
-    px(ctx, 39, y - 10, 4, 5, "#1e293b");
-    px(ctx, 46, y - 10, 4, 5, "#1e293b");
-    px(ctx, 47, y - 1, 3, 3, "#22d3ee");
-    px(ctx, 50, y + 3, 5, 4, "#e2e8f0");
-    px(ctx, 19 + leg, 48, 5, 10, "#1e293b");
-    px(ctx, 36 - leg, 48, 5, 10, "#334155");
-    return toNearest(finalizePixelArt64(canvas, 15, 60));
+    // Shadow Wolf: sleek dark fur, glowing cyan eyes, swirling purple smoke tail
+    const leg = [-4, 2, 4, -2][frame];
+    const tailW = [-3, 0, 3, -1][frame];
+    const y = 30 + bob;
+    px(ctx, 4, y + 1 + tailW, 13, 6, "#581c87");
+    px(ctx, 7, y + 2 + tailW, 11, 4, "#9333ea");
+    px(ctx, 11, y + 3, 7, 3, "#c084fc");
+    px(ctx, 2, y - 1 + tailW, 4, 3, "#a855f7");
+    px(ctx, 16, y + 4, 26, 13, "#1e1b4b");
+    px(ctx, 17, y + 4, 23, 6, "#334155");
+    px(ctx, 19, y + 4, 16, 3, "#64748b");
+    px(ctx, 16, y + 13, 26, 4, "#0f172a");
+    px(ctx, 32, y - 1, 9, 12, "#312e81");
+    px(ctx, 34, y, 6, 6, "#6366f1");
+    px(ctx, 38, y - 6, 16, 13, "#334155");
+    px(ctx, 39, y - 6, 12, 4, "#94a3b8");
+    px(ctx, 39, y - 12, 4, 6, "#1e293b");
+    px(ctx, 46, y - 12, 4, 6, "#1e293b");
+    px(ctx, 40, y - 10, 2, 4, "#a855f7");
+    px(ctx, 47, y - 10, 2, 4, "#a855f7");
+    px(ctx, 46, y - 2, 4, 3, "#22d3ee");
+    px(ctx, 47, y - 2, 2, 2, "#ffffff");
+    px(ctx, 51, y + 2, 5, 4, "#cbd5e1");
+    px(ctx, 53, y + 5, 2, 2, "#ffffff");
+    px(ctx, 18 + leg, 47, 5, 11, "#1e293b");
+    px(ctx, 24 - leg, 48, 4, 10, "#334155");
+    px(ctx, 36 - leg, 47, 5, 11, "#334155");
+    px(ctx, 42 + leg, 48, 4, 10, "#475569");
+    return toNearest(finalizePixelArt64(canvas, 16, 60));
   } else if (kind === "spirit") {
-    const floatY = 18 + Math.round(Math.sin((frame / 4) * Math.PI * 2) * 4);
-    px(ctx, 21, floatY, 22, 24, "#ea580c");
-    px(ctx, 23, floatY + 2, 18, 20, "#f97316");
-    px(ctx, 26, floatY + 5, 12, 14, "#facc15");
+    // Fire Spirit: hovering radiant core with animated sweeping flame wings
+    const floatY = 17 + Math.round(Math.sin((frame / 4) * Math.PI * 2) * 4);
+    const wingFlap = [-5, -1, 4, 0][frame];
+    px(ctx, 6, floatY + 2 + wingFlap, 14, 7, "#dc2626");
+    px(ctx, 9, floatY + 4 + wingFlap, 11, 5, "#f97316");
+    px(ctx, 13, floatY + 6 + wingFlap, 8, 3, "#facc15");
+    px(ctx, 44, floatY + 2 + wingFlap, 14, 7, "#dc2626");
+    px(ctx, 44, floatY + 4 + wingFlap, 11, 5, "#f97316");
+    px(ctx, 43, floatY + 6 + wingFlap, 8, 3, "#facc15");
+    px(ctx, 27, floatY - 7, 10, 8, "#ea580c");
+    px(ctx, 29, floatY - 10, 6, 7, "#facc15");
+    px(ctx, 21, floatY, 22, 23, "#ea580c");
+    px(ctx, 23, floatY + 2, 18, 19, "#f97316");
+    px(ctx, 26, floatY + 5, 12, 13, "#facc15");
     px(ctx, 29, floatY + 7, 6, 7, "#fef9c3");
-    px(ctx, 27, floatY + 9, 3, 3, "#0f172a");
-    px(ctx, 34, floatY + 9, 3, 3, "#0f172a");
-    const ox = frame % 2 === 0 ? 13 : 45;
-    px(ctx, ox, floatY + 8, 5, 5, "#fde047");
-    px(ctx, 58 - ox, floatY + 18, 4, 4, "#fb923c");
+    px(ctx, 26, floatY + 9, 3, 4, "#0f172a");
+    px(ctx, 35, floatY + 9, 3, 4, "#0f172a");
+    px(ctx, 27, floatY + 10, 1, 2, "#ffffff");
+    px(ctx, 36, floatY + 10, 1, 2, "#ffffff");
+    px(ctx, 27, floatY + 23, 10, 6, "#f97316");
+    px(ctx, 29, floatY + 29, 6, 5, "#facc15");
     return toNearest(finalizePixelArt64(canvas, 11, 60));
   } else {
-    // Ancient Rune Stone Golem (64x64)
-    const stomp = frame === 2 ? 2 : 0;
-    const y = 13 + stomp;
-    px(ctx, 19, 46, 9, 13, "#374151");
-    px(ctx, 20, 46, 4, 11, "#6b7280");
-    px(ctx, 36, 46, 9, 13, "#374151");
-    px(ctx, 37, 46, 4, 11, "#6b7280");
-    // Massive torso
-    px(ctx, 15, y + 8, 34, 28, "#4b5563");
-    px(ctx, 16, y + 8, 16, 13, "#9ca3af");
-    px(ctx, 38, y + 10, 11, 26, "#1f2937");
-    // Glowing emerald rune core
-    px(ctx, 26, y + 17, 12, 12, "#065f46");
-    px(ctx, 28, y + 19, 8, 8, "#34d399");
-    px(ctx, 30, y + 21, 4, 4, "#ecfdf5");
-    // Head
-    px(ctx, 24, y, 16, 10, "#6b7280");
-    px(ctx, 25, y, 8, 4, "#9ca3af");
-    px(ctx, 27, y + 4, 3, 3, "#34d399");
-    px(ctx, 34, y + 4, 3, 3, "#34d399");
-    // Boulder fists
-    px(ctx, 7, y + 15 + stomp, 8, 17, "#4b5563");
-    px(ctx, 8, y + 15 + stomp, 4, 12, "#9ca3af");
-    px(ctx, 49, y + 15 - stomp, 8, 17, "#374151");
-    px(ctx, 50, y + 15 - stomp, 4, 12, "#6b7280");
-    return toNearest(finalizePixelArt64(canvas, 18, 60));
+    // Ancient Golem: massive basalt stone torso with glowing magma & teal rune cracks
+    const stomp = frame === 2 ? -2 : 0;
+    const arm = frame === 1 || frame === 2 ? -5 : 1;
+    const y = 10 + stomp;
+    px(ctx, 16, y + 12, 32, 26, "#334155");
+    px(ctx, 18, y + 12, 18, 16, "#64748b");
+    px(ctx, 38, y + 14, 10, 22, "#1e293b");
+    // Glowing lava & ancient rune fissures
+    px(ctx, 27, y + 16, 10, 10, "#ea580c");
+    px(ctx, 29, y + 18, 6, 6, "#facc15");
+    px(ctx, 31, y + 20, 2, 2, "#ffffff");
+    px(ctx, 20, y + 18, 7, 2, "#2dd4bf");
+    px(ctx, 37, y + 22, 8, 2, "#f97316");
+    px(ctx, 24, y + 27, 14, 2, "#f97316");
+    // Head + glowing molten/rune eyes
+    px(ctx, 22, y + 2, 20, 11, "#475569");
+    px(ctx, 24, y + 2, 12, 4, "#94a3b8");
+    px(ctx, 26, y + 6, 4, 3, "#2dd4bf");
+    px(ctx, 34, y + 6, 4, 3, "#2dd4bf");
+    px(ctx, 27, y + 6, 2, 1, "#ffffff");
+    px(ctx, 35, y + 6, 2, 1, "#ffffff");
+    // Massive fissured stone fists
+    px(ctx, 7, y + 16 + arm, 10, 21, "#475569");
+    px(ctx, 8, y + 17 + arm, 5, 11, "#94a3b8");
+    px(ctx, 9, y + 25 + arm, 6, 2, "#f97316");
+    px(ctx, 47, y + 16 - arm, 10, 21, "#475569");
+    px(ctx, 48, y + 17 - arm, 5, 11, "#94a3b8");
+    px(ctx, 49, y + 25 - arm, 6, 2, "#2dd4bf");
+    // Pillar legs
+    px(ctx, 18, 46, 10, 13, "#334155");
+    px(ctx, 36, 46, 10, 13, "#1e293b");
+    px(ctx, 20, 49, 4, 2, "#f97316");
+    px(ctx, 38, 49, 4, 2, "#2dd4bf");
+    return toNearest(finalizePixelArt64(canvas, 20, 60));
   }
 }
 

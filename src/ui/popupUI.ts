@@ -11,9 +11,15 @@ import type {
   ItemDef,
   ItemRarity,
   SkillDef,
+  TalentBranch,
+  WeaponPassive,
+  WeaponType,
 } from "../types";
 
 export type PopupTab = "inventory" | "shop" | "skills" | "map_settings";
+type ShopSubTab = "gear" | "consumables";
+type SkillSubTab = "skills" | "talents";
+type MapSubTab = "zones" | "bounties";
 
 type SelectionState =
   | { kind: "inv"; instanceId: string }
@@ -37,8 +43,12 @@ export interface PopupCallbacks {
   onSetVfxSettings: (fullscreenEnabled: boolean, vfxOpacity: number) => Promise<void>;
   onEquip: (instanceId: string) => Promise<void>;
   onUnequip: (slot: EquipSlot) => Promise<void>;
-  onEnhanceItem: (instanceId: string) => Promise<void>;
-  onEnhanceEquipped: (slot: EquipSlot) => Promise<void>;
+  onEnhanceItem: (instanceId: string) => Promise<string>;
+  onEnhanceEquipped: (slot: EquipSlot) => Promise<string>;
+  onReforgeItem: (instanceId: string) => Promise<void>;
+  onReforgeEquipped: (slot: EquipSlot) => Promise<void>;
+  onUpgradeSkill: (skillId: string, useGold: boolean) => Promise<void>;
+  onUpgradeTalent: (branch: TalentBranch, useGold: boolean) => Promise<void>;
   onToggleLockItem: (instanceId: string) => Promise<void>;
   onSell: (instanceId: string) => Promise<void>;
   onSellByRarity: (rarity: ItemRarity) => Promise<void>;
@@ -47,8 +57,12 @@ export interface PopupCallbacks {
   onBuyShopOffer: (offerId: string) => Promise<void>;
   onRefreshShop: () => Promise<void>;
   onUpgradeShop: () => Promise<void>;
-  onBuyPotion: () => Promise<void>;
+  onBuySmallPotion: () => Promise<void>;
+  onBuyLargePotion: () => Promise<void>;
   onBuyBuff: () => Promise<void>;
+  onBuyLuckBuff: () => Promise<void>;
+  onBuyMysteryBox: (classFocused: boolean) => Promise<string>;
+  onClaimBounty: (bountyId: string) => Promise<string>;
   onSummonBoss: () => Promise<void>;
   onSelectZone: (zoneId: string) => Promise<void>;
   onTogglePause: (paused: boolean) => Promise<void>;
@@ -56,9 +70,11 @@ export interface PopupCallbacks {
   onBoundsChange: (rect: HitRect | null) => void;
 }
 
-const POPUP_WIDTH = 860;
-const POPUP_HEIGHT = 264;
-const MAX_ENHANCE = 10;
+const POPUP_WIDTH = 880;
+const POPUP_HEIGHT = 276;
+const MAX_ENHANCE = 15;
+const MAX_SKILL_LEVEL = 5;
+const MAX_TALENT_LEVEL = 20;
 
 const ALL_SLOTS: EquipSlot[] = ["weapon", "armor", "helmet", "boots", "ring", "amulet"];
 
@@ -116,6 +132,57 @@ const SLOT_ICONS: Record<EquipSlot, string> = {
   amulet: "📿",
 };
 
+const WEAPON_LABELS: Record<WeaponType, string> = {
+  sword: "Kiếm",
+  greatsword: "Trọng Kiếm",
+  spear: "Thương",
+  longbow: "Trường Cung",
+  crossbow: "Nỏ",
+  twin_bow: "Song Cung",
+  staff: "Trượng",
+  wand: "Đũa Phép",
+  grimoire: "Sách Phép",
+  dagger: "Dao Găm",
+  twin_blades: "Song Đao",
+  katana: "Kiếm Nhật",
+  scepter: "Quyền Trượng",
+  spirit_bell: "Chuông Linh Hồn",
+  ancient_tome: "Cổ Thư",
+};
+
+const WEAPON_OWNER_CLASS: Record<WeaponType, ClassId> = {
+  sword: "knight",
+  greatsword: "knight",
+  spear: "knight",
+  longbow: "archer",
+  crossbow: "archer",
+  twin_bow: "archer",
+  staff: "mage",
+  wand: "mage",
+  grimoire: "mage",
+  dagger: "assassin",
+  twin_blades: "assassin",
+  katana: "assassin",
+  scepter: "summoner",
+  spirit_bell: "summoner",
+  ancient_tome: "summoner",
+};
+
+const PASSIVE_LABELS: Record<WeaponPassive, string> = {
+  frost_strike: "❄ Băng Kích (Làm chậm 30%)",
+  venom_edge: "☠ Lưỡi Độc (Độc theo thời gian)",
+  chain_lightning: "⚡ Sét Lan (Lan 45% DMG quái bên)",
+  blood_crit: "🩸 Huyết Bạo (Crit hồi 4% HP)",
+  armor_break: "🛡 Phá Giáp (-25% Giáp quái)",
+  bleed_slash: "🔪 Huyết Trảm (Chảy máu cộng dồn)",
+};
+
+const SET_LABELS: Record<string, string> = {
+  warlord: "Bộ Chiến Thần",
+  shadow: "Bộ Sát Ảnh",
+  fortune: "Bộ Hoàng Kim",
+};
+
 const AFFIX_LABELS: Record<AffixKind, string> = {
   lifesteal: "Hút máu",
   attack_speed: "Tốc đánh",
@@ -124,6 +191,8 @@ const AFFIX_LABELS: Record<AffixKind, string> = {
   cooldown_reduction: "Giảm hồi chiêu",
   magic_find: "Magic Find",
 };
+
+const TIER_ROMAN = ["", "I", "II", "III", "IV", "V"];
 
 function escapeHtml(text: string): string {
   return text
@@ -166,6 +235,20 @@ function phaseBadge(phaseId: string): { icon: string; cls: string } {
   }
 }
 
+function enhanceRatePct(nextLevel: number): number {
+  if (nextLevel <= 10) return 100;
+  const table: Record<number, number> = { 11: 80, 12: 65, 13: 50, 14: 38, 15: 28 };
+  return table[nextLevel] ?? 28;
+}
+
+function skillUpgradeGoldCost(curLv: number): number {
+  return Math.round(160 * Math.pow(1.9, Math.max(1, curLv) - 1));
+}
+
+function talentUpgradeGoldCost(curRank: number): number {
+  return Math.round(110 * Math.pow(1.38, curRank));
+}
+
 export class PopupUI {
   private container: HTMLElement;
   private panelEl: HTMLDivElement;
@@ -179,9 +262,11 @@ export class PopupUI {
 
   private isOpen = false;
   private activeTab: PopupTab = "inventory";
+  private shopSubTab: ShopSubTab = "gear";
+  private skillSubTab: SkillSubTab = "skills";
+  private mapSubTab: MapSubTab = "zones";
   private selection: SelectionState = null;
 
-  // Bulk Multi-Select state in Inventory
   private multiSelectMode = false;
   private selectedBulkIds = new Set<string>();
 
@@ -275,7 +360,7 @@ export class PopupUI {
     this.toastTimeout = window.setTimeout(() => {
       this.toastMessage = null;
       this.updateToastInPlace();
-    }, 2300);
+    }, 2500);
     this.updateToastInPlace();
   }
 
@@ -283,7 +368,6 @@ export class PopupUI {
     this.snapshot = snapshot;
     if (!this.isOpen) return;
 
-    // Prune stale multi-select IDs
     const invIds = new Set(snapshot.player.inventory.map((i) => i.instance_id));
     for (const id of [...this.selectedBulkIds]) {
       if (!invIds.has(id)) this.selectedBulkIds.delete(id);
@@ -291,38 +375,55 @@ export class PopupUI {
 
     this.ensureValidSelection();
 
-    const loadout = snapshot.player.class_loadouts[snapshot.player.class_id];
-    const invKey = snapshot.player.inventory
-      .map((i) => `${i.instance_id}:${i.enhance_level}:${i.locked ? 1 : 0}`)
+    const p = snapshot.player;
+    const loadout = p.class_loadouts[p.class_id];
+    const invKey = p.inventory
+      .map(
+        (i) =>
+          `${i.instance_id}:${i.enhance_level}:${i.locked ? 1 : 0}:${i.affixes.length}:${i.weapon_passive ?? ""}`
+      )
       .join(",");
     const eqKey = ALL_SLOTS.map((s) => {
-      const e = snapshot.player.equipment[s];
-      return e ? `${e.instance_id}:${e.enhance_level}` : "";
+      const e = p.equipment[s];
+      return e ? `${e.instance_id}:${e.enhance_level}:${e.weapon_passive ?? ""}` : "";
     }).join(",");
     const shopKey = `${snapshot.shop.level}|${snapshot.shop.offers
       .map((o) => `${o.offer_id}:${o.sold ? 1 : 0}`)
       .join(",")}`;
-    const selKey = this.selection ? JSON.stringify(this.selection) : "none";
-    const bulkKey = `${this.multiSelectMode ? 1 : 0}:${[...this.selectedBulkIds].join(",")}`;
+    const skillLvKey = Object.entries(p.skill_levels ?? {})
+      .map(([k, v]) => `${k}:${v}`)
+      .join(",");
+    const tal = p.talents ?? { might: 0, vitality: 0, fortune: 0, agility: 0 };
+    const talKey = `${tal.might},${tal.vitality},${tal.fortune},${tal.agility},${p.skill_points}`;
+    const cons = p.consumables ?? { small_potions: 0, large_potions: 0 };
+    const btyKey = (p.bounties ?? []).map((b) => `${b.id}:${b.progress}/${b.target}`).join(",");
 
     const digest = [
       this.activeTab,
-      selKey,
-      bulkKey,
+      this.shopSubTab,
+      this.skillSubTab,
+      this.mapSubTab,
+      this.selection ? JSON.stringify(this.selection) : "none",
+      `${this.multiSelectMode ? 1 : 0}:${[...this.selectedBulkIds].join(",")}`,
       snapshot.paused ? "1" : "0",
       snapshot.active_zone_id,
-      snapshot.player.class_id,
-      snapshot.player.level,
-      snapshot.player.inventory_capacity,
-      snapshot.player.auto_ultimate ? "1" : "0",
+      p.class_id,
+      p.level,
+      p.inventory_capacity,
+      p.auto_ultimate ? "1" : "0",
       eqKey,
       invKey,
       shopKey,
+      skillLvKey,
+      talKey,
+      `${cons.small_potions}:${cons.large_potions}`,
+      btyKey,
       loadout ? `${loadout.active_skills.join(",")}:${loadout.ultimate_skill}` : "",
       snapshot.environment.visible ? "1" : "0",
       snapshot.vfx_settings.fullscreen_enabled ? "1" : "0",
       snapshot.threat_level,
       snapshot.time_phase.id,
+      snapshot.derived_stats.weapon_compatible ? "1" : "0",
     ].join("|");
 
     if (digest !== this.lastStructureDigest) {
@@ -351,13 +452,10 @@ export class PopupUI {
   }
 
   private positionPanel(): void {
-    const effW = Math.min(POPUP_WIDTH, this.viewportWidth - 16);
-    const left = Math.max(
-      8,
-      Math.min(this.viewportWidth - effW - 8, Math.round(this.anchorX - effW / 2))
-    );
-    this.panelEl.style.left = `${left}px`;
-    this.panelEl.style.bottom = `${Math.round(this.taskbarHeight + 6)}px`;
+    const r = this.computePlannedRect();
+    this.panelEl.style.left = `${r.x}px`;
+    this.panelEl.style.top = `${r.y}px`;
+    this.panelEl.style.bottom = "";
   }
 
   private reportBounds(): void {
@@ -365,52 +463,38 @@ export class PopupUI {
       this.callbacks.onBoundsChange(null);
       return;
     }
-    const r = this.panelEl.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) {
-      this.callbacks.onBoundsChange({ x: r.left, y: r.top, width: r.width, height: r.height });
-    } else {
-      this.callbacks.onBoundsChange(this.computePlannedRect());
-    }
+    window.requestAnimationFrame(() => {
+      if (!this.isOpen) return;
+      this.callbacks.onBoundsChange(this.getCurrentRect());
+    });
   }
 
   private ensureValidSelection(): void {
-    const snap = this.snapshot;
-    if (!snap || !this.catalog) return;
-
-    if (this.selection?.kind === "inv") {
-      const targetId = this.selection.instanceId;
-      if (!snap.player.inventory.some((i) => i.instance_id === targetId)) {
+    if (!this.snapshot) return;
+    const sel = this.selection;
+    if (sel?.kind === "inv") {
+      if (!this.snapshot.player.inventory.some((i) => i.instance_id === sel.instanceId)) {
         this.selection = null;
       }
-    } else if (this.selection?.kind === "equipped") {
-      if (!snap.player.equipment[this.selection.slot]) {
+    } else if (sel?.kind === "equipped") {
+      if (!this.snapshot.player.equipment[sel.slot]) this.selection = null;
+    } else if (sel?.kind === "shop") {
+      if (!this.snapshot.shop.offers.some((o) => o.offer_id === sel.offerId)) {
         this.selection = null;
       }
-    } else if (this.selection?.kind === "shop") {
-      const oid = this.selection.offerId;
-      if (!snap.shop.offers.some((o) => o.offer_id === oid)) {
-        this.selection = null;
-      }
-    } else if (this.selection?.kind === "skill") {
-      const sk = this.skillMap.get(this.selection.skillId);
-      if (!sk || sk.class_id !== snap.player.class_id) {
-        this.selection = null;
-      }
+    } else if (sel?.kind === "skill") {
+      const sk = this.skillMap.get(sel.skillId);
+      if (!sk || sk.class_id !== this.snapshot.player.class_id) this.selection = null;
     }
 
     if (!this.selection) {
-      if (this.activeTab === "skills") {
-        const firstSkill = this.catalog.skills.find((s) => s.class_id === snap.player.class_id);
-        if (firstSkill) this.selection = { kind: "skill", skillId: firstSkill.id };
-      } else if (this.activeTab === "shop") {
-        const firstOffer = snap.shop.offers.find((o) => !o.sold) ?? snap.shop.offers[0];
-        if (firstOffer) this.selection = { kind: "shop", offerId: firstOffer.offer_id };
-      } else if (this.activeTab === "inventory") {
-        if (snap.player.inventory.length > 0) {
-          this.selection = { kind: "inv", instanceId: snap.player.inventory[0].instance_id };
-        } else if (snap.player.equipment.weapon) {
-          this.selection = { kind: "equipped", slot: "weapon" };
-        }
+      if (this.activeTab === "inventory" && this.snapshot.player.inventory.length > 0) {
+        this.selection = { kind: "inv", instanceId: this.snapshot.player.inventory[0].instance_id };
+      } else if (this.activeTab === "shop" && this.snapshot.shop.offers.length > 0) {
+        this.selection = { kind: "shop", offerId: this.snapshot.shop.offers[0].offer_id };
+      } else if (this.activeTab === "skills" && this.catalog) {
+        const first = this.catalog.skills.find((s) => s.class_id === this.snapshot?.player.class_id);
+        if (first) this.selection = { kind: "skill", skillId: first.id };
       }
     }
   }
@@ -418,26 +502,37 @@ export class PopupUI {
   private calcItemSellPrice(item: InventoryItem): number {
     const def = this.itemMap.get(item.item_id);
     const base = def?.sell_value ?? 10;
+    const rarityMult = def && (def.rarity === "common" || def.rarity === "uncommon") ? 0.7 : 1.0;
     const enhMult = 1 + 0.15 * item.enhance_level;
-    const shopMult = 1 + ((this.snapshot?.shop.sell_bonus_pct ?? 0) / 100);
-    return Math.max(1, Math.round(base * enhMult * shopMult));
+    const shopMult = 1 + (this.snapshot?.shop.sell_bonus_pct ?? 0) / 100;
+    return Math.max(1, Math.round(base * rarityMult * enhMult * shopMult));
   }
 
   private calcEnhanceCost(item: InventoryItem): number | null {
     if (item.enhance_level >= MAX_ENHANCE) return null;
     const rarity = this.itemMap.get(item.item_id)?.rarity ?? "common";
     const baseMap: Record<ItemRarity, number> = {
-      common: 30,
-      uncommon: 60,
-      rare: 120,
-      epic: 240,
-      legendary: 450,
+      common: 32,
+      uncommon: 65,
+      rare: 130,
+      epic: 260,
+      legendary: 480,
     };
-    return Math.round(baseMap[rarity] * Math.pow(item.enhance_level + 1, 1.55));
+    const next = item.enhance_level + 1;
+    const hiMult = next > 10 ? 1 + (next - 10) * 0.35 : 1;
+    return Math.round(baseMap[rarity] * Math.pow(next, 1.55) * hiMult);
+  }
+
+  private calcReforgeCost(item: InventoryItem): number | null {
+    const def = this.itemMap.get(item.item_id);
+    if (!def || def.rarity === "common" || def.rarity === "uncommon") return null;
+    const base = def.rarity === "rare" ? 90 : def.rarity === "epic" ? 220 : 460;
+    return base + (def.tier || 1) * 35;
   }
 
   private effectiveItemStats(item: InventoryItem, def: ItemDef) {
-    const mult = 1 + 0.1 * item.enhance_level;
+    const lv = Math.min(MAX_ENHANCE, item.enhance_level);
+    const mult = lv <= 10 ? 1 + 0.1 * lv : 2.0 + 0.12 * (lv - 10);
     return {
       atk: Math.round(def.atk_bonus * mult),
       def: Math.round(def.def_bonus * mult),
@@ -465,7 +560,7 @@ export class PopupUI {
           brightness
         );
       } else if (el.dataset.action === "toggle-vfx-fullscreen") {
-        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.30;
+        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.32;
         await this.callbacks.onSetVfxSettings((el as HTMLInputElement).checked, opacity);
       }
     } catch (err) {
@@ -528,6 +623,18 @@ export class PopupUI {
           }
           break;
         }
+        case "subtab-shop":
+          this.shopSubTab = (target.dataset.sub as ShopSubTab) ?? "gear";
+          this.forceRender();
+          break;
+        case "subtab-skill":
+          this.skillSubTab = (target.dataset.sub as SkillSubTab) ?? "skills";
+          this.forceRender();
+          break;
+        case "subtab-map":
+          this.mapSubTab = (target.dataset.sub as MapSubTab) ?? "zones";
+          this.forceRender();
+          break;
         case "toggle-pause":
           if (this.snapshot) await this.callbacks.onTogglePause(!this.snapshot.paused);
           break;
@@ -550,12 +657,9 @@ export class PopupUI {
             }
             if (this.selectedBulkIds.has(id)) this.selectedBulkIds.delete(id);
             else this.selectedBulkIds.add(id);
-            this.selection = { kind: "inv", instanceId: id };
-            this.forceRender();
-          } else {
-            this.selection = { kind: "inv", instanceId: id };
-            this.forceRender();
           }
+          this.selection = { kind: "inv", instanceId: id };
+          this.forceRender();
           break;
         }
         case "toggle-multiselect":
@@ -609,6 +713,24 @@ export class PopupUI {
         case "toggle-skill-equip":
           if (target.dataset.id) await this.toggleSkillInLoadout(target.dataset.id);
           break;
+        case "upgrade-skill": {
+          const id = target.dataset.id;
+          const useGold = target.dataset.gold === "1";
+          if (id) {
+            await this.callbacks.onUpgradeSkill(id, useGold);
+            this.showToast("Đã nâng cấp kỹ năng!");
+          }
+          break;
+        }
+        case "upgrade-talent": {
+          const branch = target.dataset.branch as TalentBranch | undefined;
+          const useGold = target.dataset.gold === "1";
+          if (branch) {
+            await this.callbacks.onUpgradeTalent(branch, useGold);
+            this.showToast("Đã nâng cấp Thiên Phú!");
+          }
+          break;
+        }
         case "equip":
           if (target.dataset.id) {
             await this.callbacks.onEquip(target.dataset.id);
@@ -627,15 +749,29 @@ export class PopupUI {
         }
         case "enhance-inv":
           if (target.dataset.id) {
-            await this.callbacks.onEnhanceItem(target.dataset.id);
-            this.showToast("Cường hóa +1 thành công!");
+            const msg = await this.callbacks.onEnhanceItem(target.dataset.id);
+            this.showToast(msg);
           }
           break;
         case "enhance-eq": {
           const slot = target.dataset.slot as EquipSlot | undefined;
           if (slot) {
-            await this.callbacks.onEnhanceEquipped(slot);
-            this.showToast("Cường hóa trang bị đang mặc +1!");
+            const msg = await this.callbacks.onEnhanceEquipped(slot);
+            this.showToast(msg);
+          }
+          break;
+        }
+        case "reforge-inv":
+          if (target.dataset.id) {
+            await this.callbacks.onReforgeItem(target.dataset.id);
+            this.showToast("✨ Đã Tẩy dòng thuộc tính mới!");
+          }
+          break;
+        case "reforge-eq": {
+          const slot = target.dataset.slot as EquipSlot | undefined;
+          if (slot) {
+            await this.callbacks.onReforgeEquipped(slot);
+            this.showToast("✨ Đã Tẩy dòng trang bị đang mặc!");
           }
           break;
         }
@@ -668,13 +804,33 @@ export class PopupUI {
           this.selection = null;
           this.showToast("Đã nâng cấp Cửa Hàng!");
           break;
-        case "buy-potion":
-          await this.callbacks.onBuyPotion();
-          this.showToast("Đã uống Bình Máu (+65% HP)!");
+        case "buy-small-potion":
+          await this.callbacks.onBuySmallPotion();
+          this.showToast("🧪 +1 Bình Máu Nhỏ (tự uống khi HP < 35%)!");
+          break;
+        case "buy-large-potion":
+          await this.callbacks.onBuyLargePotion();
+          this.showToast("🧪 +1 Bình Máu Lớn (tự uống khi HP < 35%)!");
           break;
         case "buy-buff":
           await this.callbacks.onBuyBuff();
-          this.showToast("Kích hoạt Buff +25% ATK & +20% Vàng/EXP (3 phút)!");
+          this.showToast("⚔ Thuốc Cuồng Lực: +25% ATK trong 5 phút!");
+          break;
+        case "buy-luck-buff":
+          await this.callbacks.onBuyLuckBuff();
+          this.showToast("🍀 Thuốc May Mắn: +30% Magic Find trong 5 phút!");
+          break;
+        case "buy-mystery-box": {
+          const classFocused = target.dataset.cls === "1";
+          const msg = await this.callbacks.onBuyMysteryBox(classFocused);
+          this.showToast(msg);
+          break;
+        }
+        case "claim-bounty":
+          if (target.dataset.id) {
+            const msg = await this.callbacks.onClaimBounty(target.dataset.id);
+            this.showToast(msg);
+          }
           break;
         case "summon-boss":
           await this.callbacks.onSummonBoss();
@@ -736,6 +892,7 @@ export class PopupUI {
     };
 
     setText("gold", `🪙 ${p.gold}`);
+    setText("sp", `✨ ${p.skill_points} SP`);
     setText(
       "hp-text",
       p.respawn_remaining_ms > 0
@@ -758,10 +915,15 @@ export class PopupUI {
     setText("boss-cd", `👑 ${formatTimeMMSS(snap.boss_spawn_remaining_ms)}`);
     setText("shop-cd", `⏱ ${formatTimeMMSS(snap.shop.refresh_remaining_ms)}`);
 
+    const atkMs = Math.max(p.consumables?.atk_buff_remaining_ms ?? 0, p.buff_remaining_ms ?? 0);
+    const luckMs = p.consumables?.luck_buff_remaining_ms ?? 0;
     const buffEl = this.panelEl.querySelector<HTMLElement>('[data-live="buff-badge"]');
     if (buffEl) {
-      if (p.buff_remaining_ms > 0) {
-        buffEl.textContent = `⚡Buff ${formatTimeMMSS(p.buff_remaining_ms)}`;
+      const parts: string[] = [];
+      if (atkMs > 0) parts.push(`⚔${formatTimeMMSS(atkMs)}`);
+      if (luckMs > 0) parts.push(`🍀${formatTimeMMSS(luckMs)}`);
+      if (parts.length > 0) {
+        buffEl.textContent = parts.join(" ");
         buffEl.classList.remove("hidden");
       } else {
         buffEl.classList.add("hidden");
@@ -793,20 +955,22 @@ export class PopupUI {
   private renderStructure(): void {
     const snap = this.snapshot;
     if (!snap || !this.catalog) {
-      this.panelEl.innerHTML = `<div class="p-4 text-center text-slate-400">Đang tải Taskbar RPG v3.0...</div>`;
+      this.panelEl.innerHTML = `<div class="p-4 text-center text-slate-400">Đang tải Taskbar RPG v3.5...</div>`;
       return;
     }
 
     const p = snap.player;
     const pb = phaseBadge(snap.time_phase.id);
+    const claimableBounties = (p.bounties ?? []).filter((b) => b.progress >= b.target).length;
 
     this.panelEl.innerHTML = `
-      <!-- Header (32px): Level, Time Phase, Threat, Boss Timer, Gold, Exit Game -->
-      <div class="h-8 shrink-0 flex items-center justify-between px-2.5 bg-rpg-panel border-b border-rpg-border gap-2">
-        <div class="flex items-center gap-1.5 min-w-0">
+      <!-- Header (32px) -->
+      <div class="h-8 shrink-0 flex items-center justify-between px-2.5 bg-rpg-panel border-b border-rpg-border gap-1.5">
+        <div class="flex items-center gap-1 min-w-0">
           <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[10px]">LV.${p.level}</span>
+          <span data-live="sp" class="px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 text-cyan-300 font-bold text-[9.5px]">✨ ${p.skill_points} SP</span>
           <span title="${escapeHtml(snap.time_phase.bonus_desc)}" class="px-1.5 py-0.5 rounded border text-[9px] font-bold truncate ${pb.cls}">${pb.icon} ${escapeHtml(snap.time_phase.name)}</span>
-          <span title="Mỗi 5 phút +1 bậc: Quái +15% HP/+12% ATK • +15% EXP/+10% MF" class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-300 text-[9px] font-bold">🔥 Threat ${snap.threat_level}/10</span>
+          <span title="Threat Level: Quái mạnh dần & +EXP/+MF" class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-300 text-[9px] font-bold">🔥 T${snap.threat_level}/10</span>
           <span data-live="boss-cd" title="Đếm ngược Boss Thế Giới" class="px-1.5 py-0.5 rounded bg-purple-950/70 border border-purple-400/40 text-purple-200 text-[9px] font-bold">👑 ${formatTimeMMSS(snap.boss_spawn_remaining_ms)}</span>
           <span data-live="buff-badge" class="hidden px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-400/50 text-emerald-300 text-[9px] font-bold"></span>
         </div>
@@ -820,13 +984,13 @@ export class PopupUI {
         </div>
       </div>
 
-      <!-- Fixed 3-Column Horizontal Grid (overflow-hidden) -->
+      <!-- Fixed 3-Column Horizontal Grid (zero page scroll) -->
       <div class="flex-1 min-h-0 grid grid-cols-12 gap-2 p-2 overflow-hidden">
         <div class="col-span-3 flex flex-col justify-between bg-rpg-panel/80 border border-rpg-border rounded p-1.5 overflow-hidden">
           ${this.renderLeftColumn(snap)}
         </div>
         <div class="col-span-5 flex flex-col bg-rpg-panel/80 border border-rpg-border rounded overflow-hidden min-h-0">
-          ${this.renderMiddleColumn(snap)}
+          ${this.renderMiddleColumn(snap, claimableBounties)}
         </div>
         <div class="col-span-4 flex flex-col bg-rpg-panel/80 border border-rpg-border rounded p-2 overflow-hidden min-h-0">
           ${this.renderRightColumn(snap)}
@@ -855,12 +1019,16 @@ export class PopupUI {
       )
       .join("");
 
-    // 6 Equipment Slots in crisp 2x3 Grid
     const equipSlotsHtml = ALL_SLOTS.map((slot) => {
       const eq = p.equipment[slot];
       const def = eq ? this.itemMap.get(eq.item_id) : null;
       const selected = this.selection?.kind === "equipped" && this.selection.slot === slot;
-      const borderCls = def ? RARITY_STYLES[def.rarity].border : "border-dashed border-slate-600";
+      const isBadWeapon = slot === "weapon" && !st.weapon_compatible;
+      const borderCls = isBadWeapon
+        ? "border-rose-500 animate-pulse"
+        : def
+          ? RARITY_STYLES[def.rarity].border
+          : "border-dashed border-slate-600";
       const textCls = def ? RARITY_STYLES[def.rarity].text : "text-slate-500";
       const enhBadge =
         eq && eq.enhance_level > 0
@@ -882,28 +1050,45 @@ export class PopupUI {
       `;
     }).join("");
 
+    // Weapon compatibility alert OR Resonance + Potions strip
+    const compatBanner = !st.weapon_compatible
+      ? `<div class="px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-500 text-rose-300 text-[8.5px] font-bold truncate" title="${escapeHtml(st.weapon_warning ?? "")}">⚠️ Sai vũ khí (-65% DMG)</div>`
+      : st.weapon_resonance
+        ? `<div class="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 text-[8px] truncate" title="${escapeHtml(st.weapon_resonance)}">✦ ${escapeHtml(st.weapon_resonance)}</div>`
+        : "";
+
+    const setBadges = (st.active_sets ?? [])
+      .filter((s) => s.count >= 2)
+      .map(
+        (s) =>
+          `<span title="${escapeHtml(s.summary)}" class="px-1 rounded bg-amber-950/80 border border-amber-400/50 text-amber-300 text-[8px] font-bold">${escapeHtml(s.name)} ${s.count}/4</span>`
+      )
+      .join(" ");
+
+    const cons = p.consumables ?? { small_potions: 0, large_potions: 0 };
+
     return `
       <div class="flex items-center gap-1.5">
-        <div class="w-11 h-11 shrink-0 rounded bg-slate-900/90 border border-rpg-border flex items-center justify-center overflow-hidden">
-          <img src="${avatarUrl}" alt="${p.class_id}" class="w-10 h-10" style="image-rendering: pixelated;" />
+        <div class="w-10 h-10 shrink-0 rounded bg-slate-900/90 border border-rpg-border flex items-center justify-center overflow-hidden">
+          <img src="${avatarUrl}" alt="${p.class_id}" class="w-9 h-9" style="image-rendering: pixelated;" />
         </div>
         <div class="flex-1 min-w-0 space-y-0.5">
-          <select data-action="select-class" class="w-full bg-rpg-card border border-rpg-border rounded px-1 py-0.5 text-[10px] font-bold text-amber-300 focus:outline-none">
+          <select data-action="select-class" class="w-full bg-rpg-card border border-rpg-border rounded px-1 py-0.5 text-[9.5px] font-bold text-amber-300 focus:outline-none">
             ${classOptions}
           </select>
           <div class="space-y-0.5 text-[8px]">
             <div class="flex items-center gap-1">
-              <span class="w-5 text-rose-300 font-bold">HP</span>
+              <span class="w-4 text-rose-300 font-bold">HP</span>
               <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div data-live="hp-bar" class="h-full bg-rpg-hp" style="width:100%"></div></div>
               <span data-live="hp-text" class="w-11 text-right text-slate-300">${p.current_hp}/${st.max_hp}</span>
             </div>
             <div class="flex items-center gap-1">
-              <span class="w-5 text-sky-300 font-bold">EXP</span>
+              <span class="w-4 text-sky-300 font-bold">XP</span>
               <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div data-live="exp-bar" class="h-full bg-rpg-exp" style="width:0%"></div></div>
               <span data-live="exp-text" class="w-11 text-right text-slate-300">${p.exp}/${p.exp_to_next}</span>
             </div>
             <div class="flex items-center gap-1">
-              <span class="w-5 text-amber-300 font-bold">NỘ</span>
+              <span class="w-4 text-amber-300 font-bold">NỘ</span>
               <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div data-live="rage-bar" class="h-full bg-amber-400" style="width:0%"></div></div>
               <span data-live="rage-text" class="w-11 text-right text-amber-300">${Math.round(p.rage)}%</span>
             </div>
@@ -911,27 +1096,30 @@ export class PopupUI {
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-1 text-[9px]">
-        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">ATK</span><span data-live="atk" class="font-bold text-amber-300">${st.atk}</span></div>
+      ${compatBanner}
+
+      <div class="grid grid-cols-2 gap-1 text-[8.5px]">
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">ATK</span><span data-live="atk" class="font-bold ${st.weapon_compatible ? "text-amber-300" : "text-rose-400"}">${st.atk}</span></div>
         <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">DEF</span><span data-live="def" class="font-bold text-sky-300">${st.def}</span></div>
         <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">CRIT</span><span data-live="crit" class="font-bold text-rose-300">${(st.crit_rate * 100).toFixed(0)}%</span></div>
         <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">SPD</span><span data-live="spd" class="font-bold text-emerald-300">${st.speed.toFixed(2)}x</span></div>
       </div>
 
-      <!-- 6 Equipment Slots (2x3 Grid) -->
+      <div class="flex items-center justify-between gap-1 text-[8px] text-slate-300">
+        <span title="Tự động uống khi HP < 35% (hồi 10s)">🧪 ${cons.small_potions}N / ${cons.large_potions}L</span>
+        <div class="flex gap-0.5 truncate">${setBadges}</div>
+      </div>
+
       <div class="grid grid-cols-3 gap-1">${equipSlotsHtml}</div>
     `;
   }
 
-  private renderMiddleColumn(snap: GameSnapshot): string {
+  private renderMiddleColumn(snap: GameSnapshot, claimableBounties: number): string {
     const tabs: { id: PopupTab; label: string }[] = [
-      {
-        id: "inventory",
-        label: `Túi (${snap.player.inventory.length}/${snap.player.inventory_capacity})`,
-      },
-      { id: "shop", label: `Cửa Hàng Lv.${snap.shop.level}` },
-      { id: "skills", label: "Kỹ Năng" },
-      { id: "map_settings", label: "Bản Đồ" },
+      { id: "inventory", label: `Túi (${snap.player.inventory.length}/${snap.player.inventory_capacity})` },
+      { id: "shop", label: `Shop Lv.${snap.shop.level}` },
+      { id: "skills", label: snap.player.skill_points > 0 ? `Kỹ Năng (${snap.player.skill_points})` : "Kỹ Năng" },
+      { id: "map_settings", label: claimableBounties > 0 ? `Bản Đồ (${claimableBounties}!)` : "Bản Đồ" },
     ];
 
     const tabBar = tabs
@@ -977,19 +1165,19 @@ export class PopupUI {
     const expandCost = snap.inventory_expand_cost;
     const expandBtn =
       expandCost !== null
-        ? `<button data-action="expand-inventory" title="Mở rộng thêm +8 ô kho (tối đa 100)" class="px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold text-[9px]">+8 Kho (${expandCost}🪙)</button>`
-        : `<span class="text-[9px] text-emerald-400 font-bold">Kho MAX 100</span>`;
+        ? `<button data-action="expand-inventory" class="px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold text-[8.5px]">+8 Kho (${expandCost}🪙)</button>`
+        : `<span class="text-[8.5px] text-emerald-400 font-bold">MAX 100</span>`;
 
     const toolbar = `
-      <div class="shrink-0 flex flex-wrap items-center justify-between gap-1 mb-1.5 pb-1 border-b border-rpg-border/60">
+      <div class="shrink-0 flex flex-wrap items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60">
         <div class="flex items-center gap-1">
-          <button data-action="sell-rarity" data-rarity="common" ${rCommon.count === 0 ? "disabled" : ""} title="Bán hết đồ Trắng không khóa (+${rCommon.gold}🪙)" class="px-1.5 py-0.5 rounded border border-zinc-500/60 text-[8.5px] font-bold ${
+          <button data-action="sell-rarity" data-rarity="common" ${rCommon.count === 0 ? "disabled" : ""} title="Bán hết Trắng (+${rCommon.gold}🪙)" class="px-1.5 py-0.5 rounded border border-zinc-500/60 text-[8.5px] font-bold ${
             rCommon.count > 0 ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200" : "bg-slate-900 text-slate-600 cursor-not-allowed"
           }">Trắng(${rCommon.count})</button>
-          <button data-action="sell-rarity" data-rarity="uncommon" ${rUncommon.count === 0 ? "disabled" : ""} title="Bán hết đồ Xanh lá không khóa (+${rUncommon.gold}🪙)" class="px-1.5 py-0.5 rounded border border-emerald-500/60 text-[8.5px] font-bold ${
+          <button data-action="sell-rarity" data-rarity="uncommon" ${rUncommon.count === 0 ? "disabled" : ""} title="Bán hết Xanh lá (+${rUncommon.gold}🪙)" class="px-1.5 py-0.5 rounded border border-emerald-500/60 text-[8.5px] font-bold ${
             rUncommon.count > 0 ? "bg-emerald-950 hover:bg-emerald-900 text-emerald-300" : "bg-slate-900 text-slate-600 cursor-not-allowed"
           }">Lá(${rUncommon.count})</button>
-          <button data-action="sell-rarity" data-rarity="rare" ${rRare.count === 0 ? "disabled" : ""} title="Bán hết đồ Xanh dương không khóa (+${rRare.gold}🪙)" class="px-1.5 py-0.5 rounded border border-sky-500/60 text-[8.5px] font-bold ${
+          <button data-action="sell-rarity" data-rarity="rare" ${rRare.count === 0 ? "disabled" : ""} title="Bán hết Xanh dương (+${rRare.gold}🪙)" class="px-1.5 py-0.5 rounded border border-sky-500/60 text-[8.5px] font-bold ${
             rRare.count > 0 ? "bg-sky-950 hover:bg-sky-900 text-sky-300" : "bg-slate-900 text-slate-600 cursor-not-allowed"
           }">Dương(${rRare.count})</button>
         </div>
@@ -1006,7 +1194,7 @@ export class PopupUI {
 
     const body =
       inv.length === 0
-        ? `<div class="flex-1 flex items-center justify-center text-slate-400 text-[10px]">Túi đồ trống. Tiêu diệt quái hoặc mở Cửa Hàng!</div>`
+        ? `<div class="flex-1 flex items-center justify-center text-slate-400 text-[10px]">Túi đồ trống. Hãy tiêu diệt quái hoặc mở Rương Bí Ẩn!</div>`
         : `<div class="flex-1 min-h-0 overflow-y-auto rpg-scroll grid grid-cols-2 gap-1 content-start pr-0.5">
             ${inv
               .map((entry) => {
@@ -1017,6 +1205,9 @@ export class PopupUI {
                   this.selection?.kind === "inv" && this.selection.instanceId === entry.instance_id;
                 const isBulkChecked = this.selectedBulkIds.has(entry.instance_id);
                 const sellVal = this.calcItemSellPrice(entry);
+                const wrongCls =
+                  def.weapon_type && WEAPON_OWNER_CLASS[def.weapon_type] !== snap.player.class_id;
+                const tierTag = def.tier ? `T${TIER_ROMAN[def.tier] || def.tier}` : "TI";
                 return `
                   <button data-action="select-inv" data-id="${entry.instance_id}" class="text-left p-1.5 rounded border transition-colors ${st.border} ${
                     isBulkChecked
@@ -1026,16 +1217,18 @@ export class PopupUI {
                         : "bg-rpg-card hover:bg-slate-800"
                   }">
                     <div class="flex items-center justify-between gap-1">
-                      <span class="truncate font-bold text-[9.5px] ${st.text}">${
+                      <span class="truncate font-bold text-[9px] ${st.text}">${
                         this.multiSelectMode ? (isBulkChecked ? "☑ " : "☐ ") : ""
                       }${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
                         entry.enhance_level > 0 ? ` +${entry.enhance_level}` : ""
                       }</span>
-                      ${entry.locked ? `<span class="text-[9px] shrink-0">🔒</span>` : ""}
+                      <span class="text-[8px] shrink-0 text-slate-400">${entry.locked ? "🔒" : tierTag}</span>
                     </div>
-                    <div class="flex justify-between text-[8.5px] text-slate-400 mt-0.5">
-                      <span>${SLOT_LABELS[def.slot]}${entry.affixes.length > 0 ? ` • ${entry.affixes.length} dòng` : ""}</span>
-                      <span class="text-amber-300">🪙${sellVal}</span>
+                    <div class="flex justify-between text-[8px] text-slate-400 mt-0.5">
+                      <span class="truncate ${wrongCls ? "text-rose-400" : ""}">${
+                        def.weapon_type ? WEAPON_LABELS[def.weapon_type] : SLOT_LABELS[def.slot]
+                      }${wrongCls ? " ⚠️" : entry.weapon_passive ? " ✦" : ""}</span>
+                      <span class="text-amber-300 shrink-0">🪙${sellVal}</span>
                     </div>
                   </button>
                 `;
@@ -1050,9 +1243,9 @@ export class PopupUI {
         if (this.selectedBulkIds.has(it.instance_id)) totalGold += this.calcItemSellPrice(it);
       }
       bulkFooter = `
-        <div class="shrink-0 pt-1.5 mt-1 border-t border-rpg-border/60">
+        <div class="shrink-0 pt-1 mt-1 border-t border-rpg-border/60">
           <button data-action="sell-selected" class="w-full py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[10px]">
-            Bán các món đã chọn (${this.selectedBulkIds.size} món • +${totalGold} 🪙)
+            Bán ${this.selectedBulkIds.size} món đã chọn (+${totalGold} 🪙)
           </button>
         </div>
       `;
@@ -1063,32 +1256,67 @@ export class PopupUI {
 
   private renderShopTab(snap: GameSnapshot): string {
     const shop = snap.shop;
-    const upgradeBtn =
-      shop.upgrade_cost !== null
-        ? `<button data-action="upgrade-shop" class="px-1.5 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold text-[9px]">⬆ Lv.${shop.level + 1} (${shop.upgrade_cost}🪙)</button>`
-        : `<span class="text-[9px] text-amber-300 font-bold">SHOP MAX</span>`;
+    const cons = snap.player.consumables ?? {
+      small_potions: 0,
+      large_potions: 0,
+      atk_buff_remaining_ms: 0,
+      luck_buff_remaining_ms: 0,
+    };
 
-    const topBar = `
+    const subBar = `
       <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60">
-        <div class="flex items-center gap-1.5 text-[9px]">
-          <span class="text-amber-300 font-bold">Lv.${shop.level}/${shop.max_level}</span>
-          <span class="text-emerald-300" title="Tăng giá bán đồ từ túi">+${shop.sell_bonus_pct.toFixed(0)}% bán</span>
-          ${upgradeBtn}
-        </div>
         <div class="flex items-center gap-1">
-          <span data-live="shop-cd" class="text-[9px] text-slate-400">⏱ ${formatTimeMMSS(shop.refresh_remaining_ms)}</span>
-          <button data-action="refresh-shop" class="px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold text-[9px]">🔄 (${shop.refresh_cost}🪙)</button>
+          <button data-action="subtab-shop" data-sub="gear" class="px-2 py-0.5 rounded text-[9px] font-bold ${
+            this.shopSubTab === "gear" ? "bg-amber-500 text-slate-950" : "bg-rpg-card text-slate-300"
+          }">Trang bị & Rương</button>
+          <button data-action="subtab-shop" data-sub="consumables" class="px-2 py-0.5 rounded text-[9px] font-bold ${
+            this.shopSubTab === "consumables" ? "bg-emerald-500 text-slate-950" : "bg-rpg-card text-slate-300"
+          }">Tiêu hao (${cons.small_potions + cons.large_potions})</button>
+        </div>
+        <div class="flex items-center gap-1 text-[8.5px]">
+          ${
+            shop.upgrade_cost !== null
+              ? `<button data-action="upgrade-shop" class="px-1.5 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold">⬆Lv.${shop.level + 1} (${shop.upgrade_cost}🪙)</button>`
+              : `<span class="text-amber-300 font-bold">MAX</span>`
+          }
+          <button data-action="refresh-shop" title="Làm mới món hàng" class="px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold">🔄${shop.refresh_cost}🪙</button>
         </div>
       </div>
     `;
 
-    const consumables = `
-      <div class="shrink-0 grid grid-cols-2 gap-1 mb-1.5">
-        <button data-action="buy-potion" class="px-2 py-1 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-[9px] font-bold flex justify-between">
-          <span>🧪 Bình Máu (+65%)</span><span class="text-amber-300">🪙${shop.potion_cost}</span>
+    if (this.shopSubTab === "consumables") {
+      return `${subBar}
+        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
+          <div class="text-[8.5px] text-emerald-300 px-1">🧪 Bình Máu tự động uống khi HP &lt; 35% (hồi chiêu 10s).</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button data-action="buy-small-potion" class="p-1.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-left">
+              <div class="flex justify-between font-bold text-[9.5px] text-rose-200"><span>🧪 Bình Máu Nhỏ</span><span class="text-amber-300">🪙${shop.small_potion_cost}</span></div>
+              <div class="text-[8px] text-slate-300 mt-0.5">Hồi 40% HP • Đang có: <b class="text-white">${cons.small_potions}</b></div>
+            </button>
+            <button data-action="buy-large-potion" class="p-1.5 rounded bg-rose-950/90 hover:bg-rose-900 border border-rose-400/70 text-left">
+              <div class="flex justify-between font-bold text-[9.5px] text-rose-100"><span>🧪 Bình Máu Lớn</span><span class="text-amber-300">🪙${shop.large_potion_cost}</span></div>
+              <div class="text-[8px] text-slate-300 mt-0.5">Hồi 75% HP • Đang có: <b class="text-white">${cons.large_potions}</b></div>
+            </button>
+            <button data-action="buy-buff" class="p-1.5 rounded bg-amber-950/70 hover:bg-amber-900 border border-amber-500/50 text-left">
+              <div class="flex justify-between font-bold text-[9.5px] text-amber-200"><span>⚔ Thuốc Cuồng Lực</span><span class="text-amber-300">🪙${shop.buff_cost}</span></div>
+              <div class="text-[8px] text-slate-300 mt-0.5">+25% ATK trong 5 phút</div>
+            </button>
+            <button data-action="buy-luck-buff" class="p-1.5 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/50 text-left">
+              <div class="flex justify-between font-bold text-[9.5px] text-emerald-200"><span>🍀 Thuốc May Mắn</span><span class="text-amber-300">🪙${shop.luck_buff_cost}</span></div>
+              <div class="text-[8px] text-slate-300 mt-0.5">+30% Magic Find trong 5 phút</div>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    const mysteryRow = `
+      <div class="shrink-0 grid grid-cols-2 gap-1 mb-1">
+        <button data-action="buy-mystery-box" data-cls="1" class="px-2 py-1 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-400/60 text-indigo-200 text-[8.5px] font-bold flex justify-between">
+          <span>🎁 Rương Class (Lv.${shop.level})</span><span class="text-amber-300">🪙${shop.mystery_box_cost}</span>
         </button>
-        <button data-action="buy-buff" class="px-2 py-1 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-200 text-[9px] font-bold flex justify-between">
-          <span>⚡ Buff ATK 3p</span><span class="text-amber-300">🪙${shop.buff_cost}</span>
+        <button data-action="buy-mystery-box" data-cls="0" class="px-2 py-1 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-400/60 text-purple-200 text-[8.5px] font-bold flex justify-between">
+          <span>🎲 Rương Bí Ẩn</span><span class="text-amber-300">🪙${shop.mystery_box_cost}</span>
         </button>
       </div>
     `;
@@ -1110,9 +1338,9 @@ export class PopupUI {
                     ? "bg-slate-700/90 ring-1 ring-rpg-gold"
                     : "bg-rpg-card hover:bg-slate-800"
               }">
-                <div class="truncate font-bold text-[9.5px] ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}</div>
-                <div class="flex justify-between text-[8.5px] mt-0.5">
-                  <span class="text-slate-400">${o.sold ? "Đã mua" : `${SLOT_LABELS[def.slot]}${o.item.affixes.length ? ` • ${o.item.affixes.length} dòng` : ""}`}</span>
+                <div class="truncate font-bold text-[9px] ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}</div>
+                <div class="flex justify-between text-[8px] mt-0.5">
+                  <span class="text-slate-400 truncate">${o.sold ? "Đã mua" : def.weapon_type ? WEAPON_LABELS[def.weapon_type] : SLOT_LABELS[def.slot]}</span>
                   <span class="${canAfford ? "text-rpg-gold" : "text-rose-400"} font-bold">🪙${o.price}</span>
                 </div>
               </button>
@@ -1122,66 +1350,174 @@ export class PopupUI {
       </div>
     `;
 
-    return `${topBar}${consumables}${offersGrid}`;
+    return `${subBar}${mysteryRow}${offersGrid}`;
   }
 
   private renderSkillsTab(snap: GameSnapshot): string {
-    const classId = snap.player.class_id;
-    const classSkills = (this.catalog?.skills ?? []).filter((s) => s.class_id === classId);
-    const loadout = snap.player.class_loadouts[classId];
+    const p = snap.player;
+    const st = snap.derived_stats;
+
+    const subBar = `
+      <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60">
+        <div class="flex items-center gap-1">
+          <button data-action="subtab-skill" data-sub="skills" class="px-2 py-0.5 rounded text-[9px] font-bold ${
+            this.skillSubTab === "skills" ? "bg-sky-500 text-slate-950" : "bg-rpg-card text-slate-300"
+          }">Chiêu thức (8)</button>
+          <button data-action="subtab-skill" data-sub="talents" class="px-2 py-0.5 rounded text-[9px] font-bold ${
+            this.skillSubTab === "talents" ? "bg-amber-500 text-slate-950" : "bg-rpg-card text-slate-300"
+          }">Thiên Phú (4)</button>
+        </div>
+        <label class="flex items-center gap-1 cursor-pointer text-[8.5px] text-amber-300">
+          <input type="checkbox" data-action="toggle-auto-ult" ${p.auto_ultimate ? "checked" : ""} class="accent-amber-400" />
+          Auto Ulti
+        </label>
+      </div>
+    `;
+
+    if (this.skillSubTab === "talents") {
+      const tal = p.talents ?? { might: 0, vitality: 0, fortune: 0, agility: 0 };
+      const branches: { key: TalentBranch; title: string; desc: string; rank: number; cls: string }[] = [
+        { key: "might", title: "⚔ Sức Mạnh", desc: "+6% ATK • +1.5% Crit/cấp", rank: tal.might, cls: "border-rose-500/50 text-rose-300" },
+        { key: "vitality", title: "🛡 Sinh Tồn", desc: "+8% HP • +6% DEF/cấp", rank: tal.vitality, cls: "border-emerald-500/50 text-emerald-300" },
+        { key: "fortune", title: "💰 Tài Phú", desc: "+10% Gold • +8% MF/cấp", rank: tal.fortune, cls: "border-amber-500/50 text-amber-300" },
+        { key: "agility", title: "⚡ Thần Tốc", desc: "+4% Tốc đánh • +2% CDR/cấp", rank: tal.agility, cls: "border-sky-500/50 text-sky-300" },
+      ];
+      return `${subBar}
+        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll grid grid-cols-2 gap-1.5 content-start pr-0.5">
+          ${branches
+            .map((b) => {
+              const gCost = talentUpgradeGoldCost(b.rank);
+              const maxed = b.rank >= MAX_TALENT_LEVEL;
+              return `
+                <div class="p-1.5 rounded bg-rpg-card border ${b.cls} flex flex-col justify-between gap-1">
+                  <div>
+                    <div class="flex justify-between font-bold text-[9.5px]"><span>${b.title}</span><span>${b.rank}/${MAX_TALENT_LEVEL}</span></div>
+                    <div class="text-[8px] text-slate-400">${b.desc}</div>
+                  </div>
+                  <div class="flex gap-1">
+                    <button data-action="upgrade-talent" data-branch="${b.key}" data-gold="0" ${maxed || p.skill_points === 0 ? "disabled" : ""} class="flex-1 py-0.5 rounded text-[8.5px] font-bold ${
+                      !maxed && p.skill_points > 0 ? "bg-cyan-600 hover:bg-cyan-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                    }">+1 (1 SP)</button>
+                    <button data-action="upgrade-talent" data-branch="${b.key}" data-gold="1" ${maxed || p.gold < gCost ? "disabled" : ""} class="flex-1 py-0.5 rounded text-[8.5px] font-bold ${
+                      !maxed && p.gold >= gCost ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                    }">🪙${gCost}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+    }
+
+    const classSkills = (this.catalog?.skills ?? []).filter((s) => s.class_id === p.class_id);
+    const loadout = p.class_loadouts[p.class_id];
     const activeIds = new Set(loadout?.active_skills ?? []);
     const ultId = loadout?.ultimate_skill ?? "";
-
-    const normals = classSkills.filter((s) => !s.is_ultimate);
-    const ults = classSkills.filter((s) => s.is_ultimate);
 
     const renderCard = (sk: SkillDef) => {
       const equipped = sk.is_ultimate ? ultId === sk.id : activeIds.has(sk.id);
       const selected = this.selection?.kind === "skill" && this.selection.skillId === sk.id;
+      const skLv = p.skill_levels?.[sk.id] ?? 1;
+      const pref = sk.preferred_weapons ?? [];
+      const weaponMatch =
+        pref.length === 0 || (st.equipped_weapon_type !== null && pref.includes(st.equipped_weapon_type));
       return `
-        <button data-action="select-skill" data-id="${sk.id}" class="w-full text-left px-2 py-1 rounded border flex items-center justify-between gap-1 transition-colors ${
-          sk.is_ultimate
-            ? "border-amber-400/80 bg-amber-950/30"
-            : equipped
-              ? "border-emerald-500/80 bg-emerald-950/30"
-              : "border-rpg-border bg-rpg-card hover:bg-slate-800"
+        <button data-action="select-skill" data-id="${sk.id}" class="w-full text-left px-1.5 py-1 rounded border flex items-center justify-between gap-1 transition-colors ${
+          !weaponMatch
+            ? "border-yellow-500/70 bg-yellow-950/25"
+            : sk.is_ultimate
+              ? "border-amber-400/80 bg-amber-950/30"
+              : equipped
+                ? "border-emerald-500/80 bg-emerald-950/30"
+                : "border-rpg-border bg-rpg-card hover:bg-slate-800"
         } ${selected ? "ring-1 ring-rpg-gold" : ""}">
           <div class="min-w-0">
-            <div class="font-bold text-[9.5px] truncate ${sk.is_ultimate ? "text-amber-300" : "text-slate-100"}">${
+            <div class="font-bold text-[9px] truncate ${sk.is_ultimate ? "text-amber-300" : "text-slate-100"}">${
               sk.is_ultimate ? "★ " : ""
-            }${escapeHtml(sk.name)}</div>
-            <div class="text-[8.5px] text-slate-400">${
-              sk.is_ultimate ? "Chiêu Cuối (100% Nộ)" : `${(sk.cooldown_ms / 1000).toFixed(1)}s • ${(sk.damage_mult * 100).toFixed(0)}% ATK`
+            }${escapeHtml(sk.name)} <span class="text-cyan-300">Lv.${skLv}</span></div>
+            <div class="text-[8px] truncate ${weaponMatch ? "text-slate-400" : "text-yellow-300"}">${
+              !weaponMatch
+                ? `⚠ Cần: ${pref.map((w) => WEAPON_LABELS[w]).join("/")}`
+                : sk.is_ultimate
+                  ? "Chiêu Cuối (100% Nộ)"
+                  : `${(sk.cooldown_ms / 1000).toFixed(1)}s • ${(sk.damage_mult * 100).toFixed(0)}%`
             }</div>
           </div>
-          <span class="shrink-0 px-1 py-0.5 rounded text-[8.5px] font-bold ${
+          <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold ${
             equipped ? "bg-emerald-600/80 text-white" : "bg-slate-800 text-slate-400"
           }">${equipped ? "Lắp" : "Tắt"}</span>
         </button>
       `;
     };
 
-    return `
-      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5">
-        <div class="flex items-center justify-between text-[9px] text-slate-400">
-          <span>Chiêu thường: <b class="text-emerald-300">${activeIds.size}/3</b></span>
-          <label class="flex items-center gap-1 cursor-pointer text-amber-300">
-            <input type="checkbox" data-action="toggle-auto-ult" ${snap.player.auto_ultimate ? "checked" : ""} class="accent-amber-400" />
-            Tự tung Chiêu Cuối
-          </label>
-        </div>
+    const normals = classSkills.filter((s) => !s.is_ultimate);
+    const ults = classSkills.filter((s) => s.is_ultimate);
+
+    return `${subBar}
+      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1 pr-0.5">
         <div class="grid grid-cols-2 gap-1">${normals.map(renderCard).join("")}</div>
-        <div>${ults.map(renderCard).join("")}</div>
+        <div class="grid grid-cols-2 gap-1">${ults.map(renderCard).join("")}</div>
       </div>
     `;
   }
 
   private renderMapSettingsTab(snap: GameSnapshot): string {
+    const bounties = snap.player.bounties ?? [];
+    const readyCount = bounties.filter((b) => b.progress >= b.target).length;
+
+    const subBar = `
+      <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60">
+        <div class="flex items-center gap-1">
+          <button data-action="subtab-map" data-sub="zones" class="px-2 py-0.5 rounded text-[9px] font-bold ${
+            this.mapSubTab === "zones" ? "bg-sky-500 text-slate-950" : "bg-rpg-card text-slate-300"
+          }">Bản Đồ & Cài Đặt</button>
+          <button data-action="subtab-map" data-sub="bounties" class="px-2 py-0.5 rounded text-[9px] font-bold ${
+            this.mapSubTab === "bounties" ? "bg-amber-500 text-slate-950" : "bg-rpg-card text-slate-300"
+          }">🎯 Truy Nã${readyCount > 0 ? ` (${readyCount}✓)` : ""}</button>
+        </div>
+        <button data-action="summon-boss" ${snap.monsters.some((m) => m.is_boss) ? "disabled" : ""} class="px-1.5 py-0.5 rounded font-bold text-[8.5px] ${
+          snap.monsters.some((m) => m.is_boss)
+            ? "bg-slate-800 text-slate-500 cursor-not-allowed"
+            : "bg-rose-600 hover:bg-rose-500 text-white"
+        }">👑 Triệu hồi Boss</button>
+      </div>
+    `;
+
+    if (this.mapSubTab === "bounties") {
+      return `${subBar}
+        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
+          ${bounties
+            .map((b) => {
+              const done = b.progress >= b.target;
+              const pct = Math.min(100, Math.round((b.progress / Math.max(1, b.target)) * 100));
+              return `
+                <div class="p-1.5 rounded bg-rpg-card border ${done ? "border-emerald-400" : "border-rpg-border"} flex items-center justify-between gap-2">
+                  <div class="flex-1 min-w-0">
+                    <div class="font-bold text-[9.5px] text-slate-100 truncate">${escapeHtml(b.title)}</div>
+                    <div class="flex items-center gap-1.5 mt-0.5">
+                      <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div class="h-full ${done ? "bg-emerald-400" : "bg-amber-400"}" style="width:${pct}%"></div></div>
+                      <span class="text-[8.5px] font-bold text-slate-300">${b.progress}/${b.target}</span>
+                    </div>
+                    <div class="text-[8px] text-amber-300 mt-0.5">Thưởng: ${escapeHtml(b.reward_label)}</div>
+                  </div>
+                  <button data-action="claim-bounty" data-id="${b.id}" ${done ? "" : "disabled"} class="shrink-0 px-2 py-1 rounded text-[9px] font-bold ${
+                    done
+                      ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950 animate-pulse"
+                      : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                  }">${done ? "Nhận!" : "Đang làm"}</button>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+    }
+
     const zones = this.catalog?.zones ?? [];
     const envPct = Math.round(snap.environment.opacity * 100);
     const brightPct = Math.round((snap.environment.brightness ?? 1.0) * 100);
     const vfxPct = Math.round(snap.vfx_settings.vfx_opacity * 100);
-    const hasBoss = snap.monsters.some((m) => m.is_boss);
 
     const zoneCards = zones
       .map((z) => {
@@ -1193,16 +1529,14 @@ export class PopupUI {
           } flex items-center justify-between gap-2">
             <div class="min-w-0 flex items-center gap-1.5">
               <span class="w-2 h-2 rounded-full shrink-0" style="background:${z.accent_color}"></span>
-              <span class="font-bold text-[9.5px] truncate">${escapeHtml(z.name)}</span>
-              <span class="text-[8.5px] text-slate-400">Lv.${z.recommended_level}+ • 🪙x${z.gold_multiplier.toFixed(1)}</span>
+              <span class="font-bold text-[9px] truncate">${escapeHtml(z.name)}</span>
+              <span class="text-[8px] text-slate-400">Lv.${z.recommended_level}+</span>
             </div>
             ${
               current
-                ? `<span class="shrink-0 text-[8.5px] font-bold text-rpg-gold">ĐANG FARM</span>`
-                : `<button data-action="select-zone" data-id="${z.id}" ${unlocked ? "" : "disabled"} class="shrink-0 px-2 py-0.5 rounded text-[8.5px] font-bold ${
-                    unlocked
-                      ? "bg-sky-600 hover:bg-sky-500 text-white"
-                      : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                ? `<span class="shrink-0 text-[8px] font-bold text-rpg-gold">ĐANG FARM</span>`
+                : `<button data-action="select-zone" data-id="${z.id}" ${unlocked ? "" : "disabled"} class="shrink-0 px-2 py-0.5 rounded text-[8px] font-bold ${
+                    unlocked ? "bg-sky-600 hover:bg-sky-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
                   }">${unlocked ? "Đến" : `Lv.${z.min_level}`}</button>`
             }
           </div>
@@ -1210,37 +1544,30 @@ export class PopupUI {
       })
       .join("");
 
-    return `
+    return `${subBar}
       <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
-        <div class="space-y-1">${zoneCards}</div>
-        <button data-action="summon-boss" ${hasBoss ? "disabled" : ""} class="w-full py-1 rounded font-bold text-[10px] ${
-          hasBoss
-            ? "bg-slate-800 text-slate-500 cursor-not-allowed"
-            : "bg-rose-600 hover:bg-rose-500 text-white"
-        }">${hasBoss ? "👑 Boss Thế Giới đang chiến đấu!" : "👑 Triệu hồi Boss Thế Giới ngay"}</button>
-
+        <div class="grid grid-cols-2 gap-1">${zoneCards}</div>
         <div class="grid grid-cols-2 gap-1.5">
           <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1">
-            <div class="flex items-center justify-between text-[8.5px]">
+            <div class="flex items-center justify-between text-[8px]">
               <label class="flex items-center gap-1 cursor-pointer font-bold text-slate-200">
                 <input type="checkbox" data-action="toggle-env-visible" ${snap.environment.visible ? "checked" : ""} class="accent-emerald-400" />
-                Độ mờ nền
+                Mờ nền
               </label>
               <span class="text-sky-300 font-bold" data-live="env-opacity-pct">${envPct}%</span>
             </div>
             <input type="range" min="0" max="100" step="2" value="${envPct}" data-action="env-opacity" class="w-full h-1 accent-sky-400 cursor-pointer" />
-            <div class="flex items-center justify-between text-[8.5px] pt-0.5">
-              <span class="font-bold text-emerald-200">Độ sáng nền</span>
+            <div class="flex items-center justify-between text-[8px]">
+              <span class="font-bold text-emerald-200">Độ sáng</span>
               <span class="text-emerald-300 font-bold" data-live="env-brightness-pct">${brightPct}%</span>
             </div>
             <input type="range" min="50" max="150" step="2" value="${brightPct}" data-action="env-brightness" class="w-full h-1 accent-emerald-400 cursor-pointer" />
           </div>
-
           <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1 flex flex-col justify-center">
-            <div class="flex items-center justify-between text-[8.5px]">
+            <div class="flex items-center justify-between text-[8px]">
               <label class="flex items-center gap-1 cursor-pointer font-bold text-amber-200">
                 <input type="checkbox" data-action="toggle-vfx-fullscreen" ${snap.vfx_settings.fullscreen_enabled ? "checked" : ""} class="accent-amber-400" />
-                VFX Ulti Full màn
+                VFX Ulti Full
               </label>
               <span class="text-amber-300 font-bold" data-live="vfx-opacity-pct">${vfxPct}%</span>
             </div>
@@ -1260,20 +1587,42 @@ export class PopupUI {
       if (eq && eqDef) eqStats = this.effectiveItemStats(eq, eqDef);
     }
 
+    const tierStr = `Tier ${TIER_ROMAN[def.tier || 1] || def.tier} (Lv.${def.req_level || 1}+)`;
+    const wtypeStr = def.weapon_type ? ` • ${WEAPON_LABELS[def.weapon_type]}` : "";
+    const setStr = def.set_id ? ` • ${SET_LABELS[def.set_id] ?? def.set_id}` : "";
+
+    const wrongClass =
+      def.weapon_type &&
+      this.snapshot &&
+      WEAPON_OWNER_CLASS[def.weapon_type] !== this.snapshot.player.class_id;
+
+    const compatHtml = wrongClass
+      ? `<div class="mt-1 px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-500 text-rose-300 text-[8.5px] font-bold">⚠️ Vũ khí không phù hợp hệ phái (-65% Sát thương)</div>`
+      : def.weapon_type
+        ? `<div class="mt-1 text-[8.5px] text-emerald-300 font-bold">✦ Phù hợp Hệ phái (+15% Cộng hưởng)</div>`
+        : "";
+
+    const passiveHtml = item.weapon_passive
+      ? `<div class="mt-0.5 text-[8.5px] text-amber-300 font-bold">${PASSIVE_LABELS[item.weapon_passive]}</div>`
+      : "";
+
     const affixHtml =
       item.affixes.length > 0
-        ? `<div class="mt-1 space-y-0.5 text-[9.5px] text-cyan-300">${item.affixes
+        ? `<div class="mt-0.5 space-y-0.5 text-[8.5px] text-cyan-300">${item.affixes
             .map((a) => `<div>✦ ${formatAffix(a)}</div>`)
             .join("")}</div>`
         : "";
 
     return `
-      <div class="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9.5px] mt-1 p-1.5 rounded bg-slate-900/75 border border-rpg-border/60">
+      <div class="text-[8.5px] text-slate-400 mt-0.5">${tierStr}${wtypeStr}<span class="text-amber-300">${setStr}</span></div>
+      ${compatHtml}
+      <div class="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px] mt-1 p-1 rounded bg-slate-900/75 border border-rpg-border/60">
         <div>ATK: <b>+${cur.atk}</b>${compareEquipped ? formatDiff(cur.atk - eqStats.atk) : ""}</div>
         <div>DEF: <b>+${cur.def}</b>${compareEquipped ? formatDiff(cur.def - eqStats.def) : ""}</div>
         <div>HP: <b>+${cur.hp}</b>${compareEquipped ? formatDiff(cur.hp - eqStats.hp) : ""}</div>
         <div>CRIT: <b>+${(cur.crit * 100).toFixed(0)}%</b>${compareEquipped ? formatDiff((cur.crit - eqStats.crit) * 100, "%") : ""}</div>
       </div>
+      ${passiveHtml}
       ${affixHtml}
     `;
   }
@@ -1281,7 +1630,7 @@ export class PopupUI {
   private renderRightColumn(snap: GameSnapshot): string {
     const sel = this.selection;
 
-    // 1. Inventory Item Inspector -> [Mặc], [Cường hóa +1], [Khóa], [Bán]
+    // 1. Inventory Item Inspector
     if (sel?.kind === "inv") {
       const entry = snap.player.inventory.find((i) => i.instance_id === sel.instanceId);
       const def = entry ? this.itemMap.get(entry.item_id) : null;
@@ -1289,37 +1638,40 @@ export class PopupUI {
         const st = RARITY_STYLES[def.rarity];
         const sellVal = this.calcItemSellPrice(entry);
         const enhCost = this.calcEnhanceCost(entry);
+        const refCost = this.calcReforgeCost(entry);
+        const nextRate = enhanceRatePct(entry.enhance_level + 1);
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
               <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[11px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
+                <span class="font-bold text-[10.5px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
                   entry.enhance_level > 0 ? ` +${entry.enhance_level}` : ""
                 }</span>
-                <span class="shrink-0 px-1.5 py-0.5 rounded text-[8.5px] font-bold ${st.badge}">${st.label}</span>
+                <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold ${st.badge}">${st.label}</span>
               </div>
               ${this.renderItemStatsAndAffixes(entry, def, true)}
             </div>
-            <div class="space-y-1 pt-1.5 shrink-0">
+            <div class="space-y-1 pt-1 shrink-0">
               <div class="flex gap-1">
-                <button data-action="equip" data-id="${entry.instance_id}" class="flex-1 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px]">Mặc</button>
-                <button data-action="enhance-inv" data-id="${entry.instance_id}" ${enhCost === null ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[10px] ${
-                  enhCost !== null
-                    ? "bg-purple-600 hover:bg-purple-500 text-white"
-                    : "bg-slate-800 text-slate-500 cursor-not-allowed"
-                }">${enhCost !== null ? `Cường hóa +1 (${enhCost}🪙)` : "MAX +10"}</button>
+                <button data-action="equip" data-id="${entry.instance_id}" class="flex-1 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[9.5px]">Mặc</button>
+                <button data-action="enhance-inv" data-id="${entry.instance_id}" ${enhCost === null ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[9px] ${
+                  enhCost !== null ? "bg-purple-600 hover:bg-purple-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                }">${enhCost !== null ? `+1 (${enhCost}🪙${nextRate < 100 ? ` ${nextRate}%` : ""})` : "MAX +15"}</button>
               </div>
               <div class="flex gap-1">
-                <button data-action="toggle-lock" data-id="${entry.instance_id}" class="px-2.5 py-1 rounded border text-[10px] font-bold ${
+                ${
+                  refCost !== null
+                    ? `<button data-action="reforge-inv" data-id="${entry.instance_id}" title="Roll lại dòng phụ & nội tại" class="px-2 py-1 rounded bg-cyan-700 hover:bg-cyan-600 text-white font-bold text-[9px]">🎲Tẩy (${refCost}🪙)</button>`
+                    : ""
+                }
+                <button data-action="toggle-lock" data-id="${entry.instance_id}" class="px-2 py-1 rounded border text-[9px] font-bold ${
                   entry.locked
                     ? "bg-amber-950 border-amber-400 text-amber-300"
                     : "bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200"
-                }">${entry.locked ? "🔒 Đã khóa" : "🔓 Khóa"}</button>
-                <button data-action="sell" data-id="${entry.instance_id}" ${entry.locked ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[10px] ${
-                  entry.locked
-                    ? "bg-slate-800 text-slate-500 cursor-not-allowed"
-                    : "bg-amber-600 hover:bg-amber-500 text-white"
-                }">${entry.locked ? "Đang khóa" : `Bán (+${sellVal}🪙)`}</button>
+                }">${entry.locked ? "🔒" : "🔓"}</button>
+                <button data-action="sell" data-id="${entry.instance_id}" ${entry.locked ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[9px] ${
+                  entry.locked ? "bg-slate-800 text-slate-500 cursor-not-allowed" : "bg-amber-600 hover:bg-amber-500 text-white"
+                }">${entry.locked ? "Đã khóa" : `Bán (+${sellVal}🪙)`}</button>
               </div>
             </div>
           </div>
@@ -1327,38 +1679,45 @@ export class PopupUI {
       }
     }
 
-    // 2. Equipped Item Inspector -> [Cường hóa +1], [Tháo]
+    // 2. Equipped Item Inspector
     if (sel?.kind === "equipped") {
       const eq = snap.player.equipment[sel.slot];
       const def = eq ? this.itemMap.get(eq.item_id) : null;
       if (eq && def) {
         const st = RARITY_STYLES[def.rarity];
         const enhCost = this.calcEnhanceCost(eq);
+        const refCost = this.calcReforgeCost(eq);
+        const nextRate = enhanceRatePct(eq.enhance_level + 1);
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
               <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[11px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
+                <span class="font-bold text-[10.5px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
                   eq.enhance_level > 0 ? ` +${eq.enhance_level}` : ""
                 }</span>
-                <span class="shrink-0 px-1.5 py-0.5 rounded text-[8.5px] font-bold bg-emerald-900 text-emerald-300">Đang mặc</span>
+                <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold bg-emerald-900 text-emerald-300">Đang mặc</span>
               </div>
               ${this.renderItemStatsAndAffixes(eq, def, false)}
             </div>
-            <div class="flex gap-1.5 pt-1.5 shrink-0">
-              <button data-action="enhance-eq" data-slot="${sel.slot}" ${enhCost === null ? "disabled" : ""} class="flex-1 py-1.5 rounded font-bold text-[10px] ${
-                enhCost !== null
-                  ? "bg-purple-600 hover:bg-purple-500 text-white"
-                  : "bg-slate-800 text-slate-500 cursor-not-allowed"
-              }">${enhCost !== null ? `Cường hóa +1 (${enhCost}🪙)` : "MAX +10"}</button>
-              <button data-action="unequip" data-slot="${sel.slot}" class="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10px]">Tháo</button>
+            <div class="space-y-1 pt-1 shrink-0">
+              <div class="flex gap-1">
+                <button data-action="enhance-eq" data-slot="${sel.slot}" ${enhCost === null ? "disabled" : ""} class="flex-1 py-1 rounded font-bold text-[9px] ${
+                  enhCost !== null ? "bg-purple-600 hover:bg-purple-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                }">${enhCost !== null ? `Cường hóa +1 (${enhCost}🪙${nextRate < 100 ? ` ${nextRate}%` : ""})` : "MAX +15"}</button>
+                <button data-action="unequip" data-slot="${sel.slot}" class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-[9.5px]">Tháo</button>
+              </div>
+              ${
+                refCost !== null
+                  ? `<button data-action="reforge-eq" data-slot="${sel.slot}" class="w-full py-1 rounded bg-cyan-700 hover:bg-cyan-600 text-white font-bold text-[9px]">🎲 Tẩy dòng thuộc tính (${refCost} 🪙)</button>`
+                  : ""
+              }
             </div>
           </div>
         `;
       }
     }
 
-    // 3. Shop Offer Inspector -> Affixes + Stat Comparison + [Mua ngay]
+    // 3. Shop Offer Inspector
     if (sel?.kind === "shop") {
       const offer = snap.shop.offers.find((o) => o.offer_id === sel.offerId);
       const def = offer ? this.itemMap.get(offer.item.item_id) : null;
@@ -1369,16 +1728,14 @@ export class PopupUI {
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
               <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[11px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}</span>
-                <span class="shrink-0 px-1.5 py-0.5 rounded text-[8.5px] font-bold ${st.badge}">${st.label}</span>
+                <span class="font-bold text-[10.5px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}</span>
+                <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold ${st.badge}">${st.label}</span>
               </div>
               ${this.renderItemStatsAndAffixes(offer.item, def, true)}
             </div>
             <div class="pt-1.5 shrink-0">
-              <button data-action="buy-offer" data-id="${offer.offer_id}" ${canAfford ? "" : "disabled"} class="w-full py-1.5 rounded font-bold text-[10.5px] ${
-                canAfford
-                  ? "bg-amber-500 hover:bg-amber-400 text-slate-950"
-                  : "bg-slate-800 text-slate-500 cursor-not-allowed"
+              <button data-action="buy-offer" data-id="${offer.offer_id}" ${canAfford ? "" : "disabled"} class="w-full py-1.5 rounded font-bold text-[10px] ${
+                canAfford ? "bg-amber-500 hover:bg-amber-400 text-slate-950" : "bg-slate-800 text-slate-500 cursor-not-allowed"
               }">${offer.sold ? "Đã bán hết" : canAfford ? `Mua ngay (${offer.price} 🪙)` : `Thiếu ${offer.price - snap.player.gold} 🪙`}</button>
             </div>
           </div>
@@ -1386,70 +1743,93 @@ export class PopupUI {
       }
     }
 
-    // 4. Skill Inspector
+    // 4. Skill Inspector (Lv.1-5 Upgrade + Weapon Synergy Check + Equip/Ult)
     if (sel?.kind === "skill") {
       const sk = this.skillMap.get(sel.skillId);
       if (sk) {
-        const loadout = snap.player.class_loadouts[snap.player.class_id];
+        const p = snap.player;
+        const st = snap.derived_stats;
+        const loadout = p.class_loadouts[p.class_id];
         const isEquipped = sk.is_ultimate
           ? loadout?.ultimate_skill === sk.id
           : (loadout?.active_skills ?? []).includes(sk.id);
+        const curLv = p.skill_levels?.[sk.id] ?? 1;
+        const maxed = curLv >= MAX_SKILL_LEVEL;
+        const gCost = skillUpgradeGoldCost(curLv);
+        const pref = sk.preferred_weapons ?? [];
+        const matched =
+          pref.length === 0 || (st.equipped_weapon_type !== null && pref.includes(st.equipped_weapon_type));
+        const effDmgPct = Math.round(sk.damage_mult * (1 + 0.15 * (curLv - 1)) * (matched ? 100 : 60));
+
         return `
           <div class="flex flex-col h-full justify-between">
-            <div class="min-h-0">
+            <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
               <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[11px] truncate ${sk.is_ultimate ? "text-amber-300" : "text-sky-300"}">${escapeHtml(sk.name)}</span>
-                <span class="shrink-0 px-1.5 py-0.5 rounded text-[8.5px] font-bold ${
-                  sk.is_ultimate ? "bg-amber-950 text-amber-300" : "bg-sky-950 text-sky-300"
-                }">${sk.is_ultimate ? "Chiêu Cuối" : "Thường"}</span>
+                <span class="font-bold text-[10.5px] truncate ${sk.is_ultimate ? "text-amber-300" : "text-sky-300"}">${escapeHtml(sk.name)}</span>
+                <span class="shrink-0 px-1.5 py-0.5 rounded text-[8px] font-bold bg-cyan-950 text-cyan-300">Lv.${curLv}/${MAX_SKILL_LEVEL}</span>
               </div>
-              <p class="text-[9.5px] text-slate-300 mt-1 leading-snug">${escapeHtml(sk.description)}</p>
-              <div class="grid grid-cols-2 gap-1 text-[9.5px] mt-1.5 p-1.5 rounded bg-slate-900/70 border border-rpg-border/60">
-                <div>Sát thương: <b class="text-amber-300">${(sk.damage_mult * 100).toFixed(0)}% ATK</b></div>
-                <div>Hồi chiêu: <b class="text-sky-300">${sk.is_ultimate ? "100% Nộ • 60s" : `${(sk.cooldown_ms / 1000).toFixed(1)}s`}</b></div>
+              <p class="text-[8.5px] text-slate-300 mt-1 leading-snug">${escapeHtml(sk.description)}</p>
+              ${
+                pref.length > 0
+                  ? `<div class="mt-1 px-1.5 py-0.5 rounded text-[8.5px] font-bold ${
+                      matched
+                        ? "bg-emerald-950/70 text-emerald-300 border border-emerald-500/40"
+                        : "bg-yellow-950/80 text-yellow-300 border border-yellow-500/60"
+                    }">${
+                      matched
+                        ? `✦ Tương thích vũ khí (${pref.map((w) => WEAPON_LABELS[w]).join("/")})`
+                        : `⚠ Lệch vũ khí (-40% hiệu lực) • Cần: ${pref.map((w) => WEAPON_LABELS[w]).join("/")}`
+                    }</div>`
+                  : ""
+              }
+              <div class="grid grid-cols-2 gap-1 text-[8.5px] mt-1 p-1 rounded bg-slate-900/70 border border-rpg-border/60">
+                <div>Sát thương: <b class="text-amber-300">${effDmgPct}% ATK</b></div>
+                <div>Hồi chiêu: <b class="text-sky-300">${sk.is_ultimate ? "100% Nộ • 60s" : `${((sk.cooldown_ms * (1 - 0.05 * (curLv - 1))) / 1000).toFixed(1)}s`}</b></div>
               </div>
             </div>
-            <div class="pt-1.5 shrink-0">
-              ${
+            <div class="space-y-1 pt-1 shrink-0">
+              <div class="flex gap-1">
+                <button data-action="upgrade-skill" data-id="${sk.id}" data-gold="0" ${maxed || p.skill_points === 0 ? "disabled" : ""} class="flex-1 py-1 rounded text-[8.5px] font-bold ${
+                  !maxed && p.skill_points > 0 ? "bg-cyan-600 hover:bg-cyan-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                }">${maxed ? "MAX Lv.5" : "⬆ +1 (1 SP)"}</button>
+                <button data-action="upgrade-skill" data-id="${sk.id}" data-gold="1" ${maxed || p.gold < gCost ? "disabled" : ""} class="flex-1 py-1 rounded text-[8.5px] font-bold ${
+                  !maxed && p.gold >= gCost ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                }">${maxed ? "MAX" : `⬆ (${gCost}🪙)`}</button>
+              </div>
+              <button data-action="toggle-skill-equip" data-id="${sk.id}" class="w-full py-1 rounded font-bold text-[9.5px] ${
+                isEquipped
+                  ? sk.is_ultimate
+                    ? "bg-amber-900/80 text-amber-200 cursor-default"
+                    : "bg-rose-600/90 hover:bg-rose-500 text-white"
+                  : "bg-emerald-600 hover:bg-emerald-500 text-white"
+              }">${
                 sk.is_ultimate
-                  ? (() => {
-                      const cdSec = Math.ceil((snap.player.ultimate_cooldown_ms ?? 0) / 1000);
-                      const ready = snap.player.rage >= 100 && cdSec === 0;
-                      const label =
-                        cdSec > 0
-                          ? `Đang hồi Chiêu Cuối (${cdSec}s)`
-                          : ready
-                            ? "⚡ Tung Chiêu Cuối!"
-                            : `Đang tích Nộ (${Math.round(snap.player.rage)}%)`;
-                      return `<button data-action="cast-ult" ${ready ? "" : "disabled"} class="w-full py-1.5 rounded font-bold text-[10.5px] ${
-                        ready
-                          ? "bg-amber-400 hover:bg-amber-300 text-slate-950"
-                          : "bg-slate-800 text-slate-400 cursor-not-allowed"
-                      }">${label}</button>`;
-                    })()
-                  : `<button data-action="toggle-skill-equip" data-id="${sk.id}" class="w-full py-1.5 rounded font-bold text-[10.5px] ${
-                      isEquipped
-                        ? "bg-rose-600/90 hover:bg-rose-500 text-white"
-                        : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                    }">${isEquipped ? "Gỡ khỏi bộ kỹ năng" : "Lắp vào bộ kỹ năng"}</button>`
-              }
+                  ? isEquipped
+                    ? "★ Đang chọn làm Chiêu Cuối"
+                    : "★ Chọn làm Chiêu Cuối"
+                  : isEquipped
+                    ? "Gỡ khỏi bộ kỹ năng"
+                    : "Lắp vào bộ kỹ năng"
+              }</button>
             </div>
           </div>
         `;
       }
     }
 
-    // Default summary showing active Time Phase & Magic Find / Lifesteal
+    // Default summary
     const st = snap.derived_stats;
     return `
-      <div class="flex flex-col h-full justify-center space-y-1.5 text-[10px]">
+      <div class="flex flex-col h-full justify-center space-y-1.5 text-[9.5px]">
         <div class="font-bold text-amber-300">Khung giờ: ${escapeHtml(snap.time_phase.name)} (${snap.time_phase.hour}:00)</div>
         <div class="text-slate-300">${escapeHtml(snap.time_phase.bonus_desc)}</div>
-        <div class="grid grid-cols-2 gap-1 pt-1 text-[9.5px] text-cyan-300">
+        <div class="grid grid-cols-2 gap-1 pt-1 text-[9px] text-cyan-300">
           <div>Hút máu: <b>${(st.lifesteal * 100).toFixed(1)}%</b></div>
           <div>Vàng rơi: <b>+${(st.gold_find * 100).toFixed(0)}%</b></div>
           <div>Magic Find: <b>+${(st.magic_find * 100).toFixed(0)}%</b></div>
           <div>Giảm CD: <b>${(st.cdr * 100).toFixed(0)}%</b></div>
+          <div>Xuyên giáp: <b>${(st.armor_pen * 100).toFixed(0)}%</b></div>
+          <div>Lực Ulti: <b>${(st.ult_damage_mult * 100).toFixed(0)}%</b></div>
         </div>
       </div>
     `;

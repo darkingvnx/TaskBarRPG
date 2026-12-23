@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ActionOutcome,
   ClassId,
   DockMetrics,
   EquipSlot,
@@ -8,6 +9,7 @@ import type {
   GameSnapshot,
   HitRect,
   ItemRarity,
+  TalentBranch,
   VisibilityPayload,
 } from "./types";
 
@@ -30,7 +32,9 @@ export const tauriBridge = {
         fetch("/data/items.json").then((r) => r.json()),
         fetch("/data/classes.json").then((r) => r.json()),
         fetch("/data/skills.json").then((r) => r.json()),
-        fetch("/data/monster_skills.json").then((r) => r.json()).catch(() => []),
+        fetch("/data/monster_skills.json")
+          .then((r) => r.json())
+          .catch(() => []),
       ]);
       return { zones, monsters, items, classes, skills, monster_skills };
     }
@@ -132,12 +136,28 @@ export const tauriBridge = {
     return invoke<GameSnapshot>("unequip_slot", { slot });
   },
 
-  async enhanceItem(instanceId: string): Promise<GameSnapshot> {
-    return invoke<GameSnapshot>("enhance_item", { instanceId });
+  async enhanceItem(instanceId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("enhance_item", { instanceId });
   },
 
-  async enhanceEquipped(slot: EquipSlot): Promise<GameSnapshot> {
-    return invoke<GameSnapshot>("enhance_equipped", { slot });
+  async enhanceEquipped(slot: EquipSlot): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("enhance_equipped", { slot });
+  },
+
+  async reforgeItem(instanceId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("reforge_item", { instanceId });
+  },
+
+  async reforgeEquipped(slot: EquipSlot): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("reforge_equipped", { slot });
+  },
+
+  async upgradeSkill(skillId: string, useGold: boolean): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("upgrade_skill", { skillId, useGold });
+  },
+
+  async upgradeTalent(branch: TalentBranch, useGold: boolean): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("upgrade_talent", { branch, useGold });
   },
 
   async toggleLockItem(instanceId: string): Promise<GameSnapshot> {
@@ -176,8 +196,28 @@ export const tauriBridge = {
     return invoke<GameSnapshot>("buy_potion");
   },
 
+  async buySmallPotion(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_small_potion");
+  },
+
+  async buyLargePotion(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_large_potion");
+  },
+
   async buyBuff(): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("buy_buff");
+  },
+
+  async buyLuckBuff(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_luck_buff");
+  },
+
+  async buyMysteryBox(classFocused: boolean): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("buy_mystery_box", { classFocused });
+  },
+
+  async claimBounty(bountyId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("claim_bounty", { bountyId });
   },
 
   async summonWorldBoss(): Promise<GameSnapshot> {

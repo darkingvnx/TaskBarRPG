@@ -1,5 +1,31 @@
 export type EquipSlot = "weapon" | "armor" | "helmet" | "boots" | "ring" | "amulet";
 export type ItemRarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
+
+export type WeaponType =
+  | "sword"
+  | "greatsword"
+  | "spear"
+  | "longbow"
+  | "crossbow"
+  | "twin_bow"
+  | "staff"
+  | "wand"
+  | "grimoire"
+  | "dagger"
+  | "twin_blades"
+  | "katana"
+  | "scepter"
+  | "spirit_bell"
+  | "ancient_tome";
+
+export type WeaponPassive =
+  | "frost_strike"
+  | "venom_edge"
+  | "chain_lightning"
+  | "blood_crit"
+  | "armor_break"
+  | "bleed_slash";
+
 export type AffixKind =
   | "lifesteal"
   | "attack_speed"
@@ -25,6 +51,14 @@ export type MonsterBehavior = "melee" | "ranged" | "flying" | "splitter" | "trea
 export type EliteTrait = "armored" | "enraged" | "vampiric" | "swift";
 export type ClassId = "knight" | "archer" | "mage" | "assassin" | "summoner";
 export type EnvironmentTheme = "forest" | "cave" | "river" | "sakura" | "desert" | "frost";
+export type TalentBranch = "might" | "vitality" | "fortune" | "agility";
+export type BountyKind =
+  | "kill_monsters"
+  | "kill_elites"
+  | "kill_boss"
+  | "enhance_gear"
+  | "deal_crits";
+export type BountyRewardKind = "gold" | "potions" | "mystery_box";
 
 export interface MonsterSkillDef {
   id: string;
@@ -74,6 +108,11 @@ export interface ItemDef {
   tint: string;
   slot: EquipSlot;
   rarity: ItemRarity;
+  tier: number;
+  req_level: number;
+  weapon_type: WeaponType | null;
+  class_req: ClassId | null;
+  set_id: "warlord" | "shadow" | "fortune" | string | null;
   atk_bonus: number;
   def_bonus: number;
   hp_bonus: number;
@@ -131,6 +170,7 @@ export interface SkillDef {
   rage_gain: number;
   vfx_type: string;
   summon_kind: string | null;
+  preferred_weapons: WeaponType[];
 }
 
 export interface SkillLoadout {
@@ -152,6 +192,7 @@ export interface InventoryItem {
   item_id: string;
   enhance_level: number;
   affixes: ItemAffix[];
+  weapon_passive: WeaponPassive | null;
   locked: boolean;
 }
 
@@ -162,6 +203,42 @@ export interface EquipmentSlots {
   boots: InventoryItem | null;
   ring: InventoryItem | null;
   amulet: InventoryItem | null;
+}
+
+export interface SetBonusStatus {
+  set_id: string;
+  name: string;
+  count: number;
+  bonus_2_active: boolean;
+  bonus_4_active: boolean;
+  summary: string;
+}
+
+export interface TalentLevels {
+  might: number;
+  vitality: number;
+  fortune: number;
+  agility: number;
+}
+
+export interface ConsumableBag {
+  small_potions: number;
+  large_potions: number;
+  potion_cooldown_ms: number;
+  atk_buff_remaining_ms: number;
+  luck_buff_remaining_ms: number;
+}
+
+export interface BountyQuest {
+  id: string;
+  kind: BountyKind;
+  title: string;
+  progress: number;
+  target: number;
+  reward_kind: BountyRewardKind;
+  reward_amount: number;
+  reward_label: string;
+  claimed: boolean;
 }
 
 export interface DerivedStats {
@@ -176,6 +253,18 @@ export interface DerivedStats {
   gold_find: number;
   magic_find: number;
   cdr: number;
+  weapon_compatible: boolean;
+  weapon_warning: string | null;
+  weapon_resonance: string | null;
+  equipped_weapon_type: WeaponType | null;
+  equipped_weapon_passive: WeaponPassive | null;
+  equipped_weapon_enhance: number;
+  active_sets: SetBonusStatus[];
+  ult_damage_mult: number;
+  summon_hp_mult: number;
+  summon_speed_mult: number;
+  summon_atk_mult: number;
+  armor_pen: number;
 }
 
 export interface PlayerState {
@@ -201,6 +290,11 @@ export interface PlayerState {
   inventory: InventoryItem[];
   inventory_capacity: number;
   class_loadouts: Record<string, SkillLoadout>;
+  skill_points: number;
+  skill_levels: Record<string, number>;
+  talents: TalentLevels;
+  consumables: ConsumableBag;
+  bounties: BountyQuest[];
   buff_remaining_ms: number;
   respawn_remaining_ms: number;
   total_kills: number;
@@ -251,6 +345,8 @@ export interface MonsterInstance {
   hit_flash_ms: number;
   state: MonsterState;
   is_boss: boolean;
+  boss_phase: number;
+  boss_enraged: boolean;
   is_elite: boolean;
   elite_trait: EliteTrait | null;
   escape_remaining_ms: number | null;
@@ -264,6 +360,15 @@ export interface MonsterInstance {
   casting_remaining_ms: number;
   casting_total_ms: number;
   casting_target_x: number;
+  slow_ms: number;
+  poison_ms: number;
+  poison_dps: number;
+  poison_accum_ms: number;
+  bleed_ms: number;
+  bleed_stacks: number;
+  bleed_dps: number;
+  bleed_accum_ms: number;
+  armor_break_ms: number;
 }
 
 export interface GroundTrap {
@@ -311,7 +416,11 @@ export interface ShopState {
   upgrade_cost: number | null;
   sell_bonus_pct: number;
   potion_cost: number;
+  small_potion_cost: number;
+  large_potion_cost: number;
   buff_cost: number;
+  luck_buff_cost: number;
+  mystery_box_cost: number;
 }
 
 export interface TimePhase {
@@ -338,6 +447,13 @@ export type CombatEvent =
       caster_x: number;
       target_x: number;
       is_ultimate: boolean;
+      label: string;
+    }
+  | {
+      type: "weapon_passive_proc";
+      passive: WeaponPassive;
+      from_x: number;
+      target_x: number;
       label: string;
     }
   | {
@@ -392,6 +508,19 @@ export type CombatEvent =
       x: number;
     }
   | {
+      type: "boss_phase";
+      name: string;
+      phase: number;
+      x: number;
+      label: string;
+    }
+  | {
+      type: "auto_potion";
+      heal: number;
+      x: number;
+      label: string;
+    }
+  | {
       type: "goblin_escaped";
       x: number;
     };
@@ -428,6 +557,12 @@ export interface GameSnapshot {
   paused: boolean;
   playfield_width: number;
   hero_hit_flash_ms: number;
+}
+
+export interface ActionOutcome {
+  snapshot: GameSnapshot;
+  message: string;
+  success: boolean;
 }
 
 export interface HitRect {

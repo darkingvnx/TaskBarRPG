@@ -22,6 +22,7 @@ import type {
   MonsterInstance,
   SummonInstance,
 } from "../types";
+import { ArticulatedHeroRig } from "./articulatedHero";
 import { EnvironmentLayer } from "./environmentLayer";
 import { ObjectPool } from "./objectPool";
 import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
@@ -34,6 +35,7 @@ interface FloatingTextNode {
   life: number;
   maxLife: number;
   popScale: number;
+  isCrit: boolean;
 }
 
 interface SlashVfxNode {
@@ -73,9 +75,12 @@ interface SummonVisual {
 
 interface LootVisual {
   container: Container;
+  beam: Graphics;
   aura: Graphics;
   sprite: Sprite;
+  rarity: ItemRarity;
   baseY: number;
+  seed: number;
 }
 
 export interface RendererCallbacks {
@@ -123,6 +128,7 @@ export class TaskbarRenderer {
   private textLayer = new Container();
 
   private heroContainer = new Container();
+  private heroRig = new ArticulatedHeroRig();
   private heroWeaponAura = new Graphics();
   private heroRageAura = new Graphics();
   private heroSprite!: AnimatedSprite;
@@ -132,6 +138,10 @@ export class TaskbarRenderer {
   private heroClassId: ClassId = "knight";
   private heroAnim: HeroAnimState = "idle";
   private heroSquash = 0;
+  private prevHeroX = 180;
+  private heroVelocityX = 0;
+  private heroCastFlashSec = 0;
+  private hitStopSec = 0;
 
   // Dedicated World Boss HP Bar Banner floating cleanly above Taskbar
   private bossBarContainer = new Container();
@@ -233,8 +243,15 @@ export class TaskbarRenderer {
     this.setupPools();
 
     this.app.ticker.add((ticker) => {
-      const dt = Math.min(ticker.deltaMS / 1000, 0.1);
+      const rawDt = Math.min(ticker.deltaMS / 1000, 0.1);
+      // Micro Hit-Stop (~45ms freeze-frame) on heavy CRIT impacts for punchy combat feel
+      let dt = rawDt;
+      if (this.hitStopSec > 0) {
+        this.hitStopSec = Math.max(0, this.hitStopSec - rawDt);
+        dt = rawDt * 0.15;
+      }
       this.elapsedSec += dt;
+      this.heroCastFlashSec = Math.max(0, this.heroCastFlashSec - rawDt);
       const hx = this.lastSnapshot?.player.x ?? this.heroContainer.x;
       this.environmentLayer.update(dt, hx);
       this.vfxSystem.update(dt);
@@ -261,7 +278,8 @@ export class TaskbarRenderer {
     this.heroSprite.anchor.set(0.5, 1);
     this.heroSprite.scale.set(this.heroBaseScale);
     this.heroSprite.animationSpeed = 0.18;
-    this.heroSprite.play();
+    // v3.5: Use Articulated 6-layer Hero Rig by default (keep heroSprite ready for custom sprite overrides)
+    this.heroSprite.visible = false;
 
     this.heroStatusText = new Text({
       text: "",
@@ -274,7 +292,7 @@ export class TaskbarRenderer {
       }),
     });
     this.heroStatusText.anchor.set(0.5, 1);
-    this.heroStatusText.y = -40;
+    this.heroStatusText.y = -44;
     this.heroStatusText.visible = false;
 
     this.heroContainer.eventMode = "static";
@@ -284,10 +302,11 @@ export class TaskbarRenderer {
       this.callbacks.onHeroClick(hx);
     });
 
-    this.heroHpBg.rect(-15, -38, 30, 4).fill({ color: 0x090b12, alpha: 0.9 });
+    this.heroHpBg.rect(-15, -42, 30, 4).fill({ color: 0x090b12, alpha: 0.9 });
     this.heroContainer.addChild(
       this.heroWeaponAura,
       this.heroRageAura,
+      this.heroRig.container,
       this.heroSprite,
       this.heroHpBg,
       this.heroHpFill,
@@ -330,13 +349,14 @@ export class TaskbarRenderer {
         text.anchor.set(0.5, 1);
         text.visible = false;
         this.textLayer.addChild(text);
-        return { text, vx: 0, vy: 0, life: 0, maxLife: 0.85, popScale: 1 };
+        return { text, vx: 0, vy: 0, life: 0, maxLife: 0.85, popScale: 1, isCrit: false };
       },
       (node) => {
         node.text.visible = false;
         node.text.alpha = 1;
         node.text.scale.set(1);
         node.life = 0;
+        node.isCrit = false;
       }
     );
 
@@ -456,12 +476,17 @@ export class TaskbarRenderer {
       snapshot.vfx_settings.vfx_opacity
     );
 
-    // 1. Update Hero (including 5s death/respawn feedback)
+    // 1. Update Hero (Articulated 6-layer Hero Rig + 5s death/respawn feedback)
     const hero = snapshot.player;
+    this.heroVelocityX = (hero.x - this.prevHeroX) * 30;
+    this.prevHeroX = hero.x;
     this.heroContainer.x = Math.round(hero.x);
     this.heroContainer.y = this.groundY;
 
     const isDead = hero.respawn_remaining_ms > 0;
+    if (snapshot.hero_hit_flash_ms > 60) {
+      this.heroRig.triggerHurt();
+    }
     this.heroSprite.alpha = isDead ? 0.35 : 1.0;
     this.heroSprite.tint = isDead
       ? 0x94a3b8
@@ -478,6 +503,7 @@ export class TaskbarRenderer {
     if (this.heroClassId !== hero.class_id || this.heroAnim !== hero.anim_state) {
       if (hero.anim_state === "attack") {
         this.heroSquash = 1;
+        this.heroRig.triggerAttack(false);
       }
       this.heroClassId = hero.class_id;
       this.heroAnim = hero.anim_state;
@@ -495,18 +521,19 @@ export class TaskbarRenderer {
     );
     this.heroHpFill.clear();
     this.heroHpFill
-      .rect(-14, -37, Math.round(28 * hpRatio), 2)
+      .rect(-14, -41, Math.round(28 * hpRatio), 2)
       .fill({ color: hpRatio > 0.35 ? 0x22c55e : 0xef4444 });
 
     this.heroRageAura.clear();
     if (!isDead && hero.rage >= 99.5 && hero.ultimate_cooldown_ms === 0) {
-      const pulse = 0.24 + 0.16 * Math.sin(this.elapsedSec * 9);
+      const pulse = 0.2 + 0.14 * Math.sin(this.elapsedSec * 9);
       this.heroRageAura.blendMode = "add";
-      this.heroRageAura.ellipse(0, -16, 15, 17).fill({ color: 0xfacc15, alpha: pulse });
+      this.heroRageAura.ellipse(0, -18, 16, 19).fill({ color: 0xfacc15, alpha: pulse });
     }
 
-    // Weapon Rarity Glow on Hero (Rare: blue, Epic: purple, Legendary: radiant orange-gold)
-    this.drawHeroWeaponRarityAura(snapshot, isDead);
+    // ArticulatedHeroRig renders Layer 6 (rarity, +7/+12/+15 enhance & passive VFX) directly;
+    // keep heroWeaponAura cleared so there is no double-halo clutter.
+    this.heroWeaponAura.clear();
 
     // 2. Sync Summons, Monsters, World Boss Bar, Loots, Ground Traps & Telegraphs
     this.syncSummons(snapshot.summons);
@@ -519,53 +546,6 @@ export class TaskbarRenderer {
     // 3. Process Combat & VFX Events
     for (const ev of snapshot.events) {
       this.handleCombatEvent(ev);
-    }
-  }
-
-  private drawHeroWeaponRarityAura(snapshot: GameSnapshot, isDead: boolean): void {
-    this.heroWeaponAura.clear();
-    if (isDead) return;
-    const weapon = snapshot.player.equipment.weapon;
-    if (!weapon) return;
-    const rarity = this.itemRarityMap.get(weapon.item_id);
-    if (!rarity || rarity === "common" || rarity === "uncommon") return;
-
-    const dir = snapshot.player.facing === "right" ? 1 : -1;
-    const wx = dir * 12;
-    const wy = -16;
-    const pulse = 0.55 + 0.35 * Math.sin(this.elapsedSec * 7);
-
-    if (rarity === "rare") {
-      this.heroWeaponAura
-        .ellipse(wx, wy, 7, 11)
-        .stroke({ color: 0x38bdf8, width: 2, alpha: 0.48 * pulse });
-      this.heroWeaponAura
-        .ellipse(0, -2, 13, 3.5)
-        .stroke({ color: 0x38bdf8, width: 1.5, alpha: 0.38 * pulse });
-    } else if (rarity === "epic") {
-      this.heroWeaponAura
-        .ellipse(wx, wy, 8, 12)
-        .fill({ color: 0xc084fc, alpha: 0.22 * pulse });
-      this.heroWeaponAura
-        .ellipse(wx, wy, 9, 13)
-        .stroke({ color: 0xd8b4fe, width: 2, alpha: 0.62 * pulse });
-      this.heroWeaponAura
-        .ellipse(0, -2, 15, 4)
-        .stroke({ color: 0xc084fc, width: 1.8, alpha: 0.48 * pulse });
-    } else if (rarity === "legendary") {
-      this.heroWeaponAura
-        .ellipse(wx, wy, 9, 14)
-        .fill({ color: 0xf59e0b, alpha: 0.3 * pulse });
-      this.heroWeaponAura
-        .ellipse(wx, wy, 10, 15)
-        .stroke({ color: 0xfef08a, width: 2.2, alpha: 0.78 * pulse });
-      this.heroWeaponAura
-        .ellipse(0, -2, 16, 4.5)
-        .stroke({ color: 0xf59e0b, width: 2, alpha: 0.65 * pulse });
-      // Orbiting golden legendary sparks
-      const ox = Math.cos(this.elapsedSec * 5) * 14;
-      const oy = -15 + Math.sin(this.elapsedSec * 5) * 8;
-      this.heroWeaponAura.rect(ox - 1, oy - 1, 2.5, 2.5).fill({ color: 0xfef08a, alpha: 0.9 });
     }
   }
 
@@ -639,8 +619,14 @@ export class TaskbarRenderer {
     const cx = Math.round(this.stageWidth / 2);
     const barY = Math.round(this.groundY - Math.max(40, this.taskbarHeight) - 16);
 
-    const rageTag = boss.hp * 2 <= boss.max_hp ? " 🔥CUỒNG NỘ" : "";
-    this.bossBarTitle.text = `👑 BOSS: ${boss.name}${rageTag} (${boss.hp}/${boss.max_hp})`;
+    const rageTag = boss.boss_enraged
+      ? " 🔥CUỒNG NỘ"
+      : boss.boss_phase >= 1
+        ? " 🛡PHASE 2"
+        : "";
+    const shieldStr = boss.shield_hp > 0 ? ` [+${boss.shield_hp}🛡]` : "";
+    this.bossBarTitle.text = `👑 BOSS: ${boss.name}${rageTag} (${boss.hp}/${boss.max_hp})${shieldStr}`;
+    this.bossBarTitle.style.fill = boss.boss_enraged ? 0xf87171 : 0xfde047;
     this.bossBarTitle.x = cx;
     this.bossBarTitle.y = barY - 4;
 
@@ -649,12 +635,12 @@ export class TaskbarRenderer {
     this.bossBarBg
       .roundRect(cx - barW / 2 - 2, barY, barW + 4, 10, 3)
       .fill({ color: 0x090b12, alpha: 0.85 })
-      .stroke({ color: 0xfacc15, width: 1.5, alpha: 0.9 });
+      .stroke({ color: boss.boss_enraged ? 0xf43f5e : 0xfacc15, width: 1.5, alpha: 0.92 });
 
     this.bossBarFill.clear();
     this.bossBarFill
       .roundRect(cx - barW / 2, barY + 2, Math.max(2, Math.round(barW * ratio)), 6, 2)
-      .fill({ color: 0xe11d48 });
+      .fill({ color: boss.boss_enraged ? 0xdc2626 : 0xe11d48 });
   }
 
   private syncSummons(summons: SummonInstance[]): void {
@@ -924,6 +910,50 @@ export class TaskbarRenderer {
         g.rect(px, py, 3, 2).fill({ color: 0xfbcfe8, alpha: 0.78 });
       }
     }
+
+    // 7. World Boss Enraged (<25% HP): fiery crimson pulsing outline & rising flames!
+    if (m.is_boss && m.boss_enraged) {
+      const ragePulse = 0.55 + 0.4 * Math.sin(t * 14);
+      g.ellipse(0, -18 * relScale, 20 * relScale, 22 * relScale).stroke({
+        color: 0xef4444,
+        width: 3,
+        alpha: ragePulse,
+      });
+      for (let i = 0; i < 5; i++) {
+        const phase = (t * 2.4 + i * 0.21) % 1;
+        const fx = Math.sin(t * 7 + i * 1.7) * 15 * relScale;
+        const fy = -4 - phase * 36 * relScale;
+        g.circle(fx, fy, (1 - phase) * 3.5 + 1).fill({
+          color: i % 2 === 0 ? 0xef4444 : 0xf97316,
+          alpha: (1 - phase) * 0.9,
+        });
+      }
+    }
+
+    // 8. Active Weapon Passive Debuffs on Monster (Frost, Poison, Bleed, Armor Break)
+    if (m.slow_ms > 0) {
+      g.ellipse(0, -2, 13 * relScale, 3.5).stroke({ color: 0x38bdf8, width: 1.8, alpha: 0.85 });
+    }
+    if (m.poison_ms > 0) {
+      const pPhase = (t * 2.2 + m.uid * 0.3) % 1;
+      g.circle(Math.sin(t * 5 + m.uid) * 7, -6 - pPhase * 20, 2.2).fill({
+        color: 0x4ade80,
+        alpha: (1 - pPhase) * 0.9,
+      });
+    }
+    if (m.bleed_ms > 0) {
+      const bPhase = (t * 2.6 + m.uid * 0.5) % 1;
+      g.rect(Math.cos(t * 6 + m.uid) * 6, -18 + bPhase * 16, 2, 3.5).fill({
+        color: 0xe11d48,
+        alpha: (1 - bPhase) * 0.95,
+      });
+    }
+    if (m.armor_break_ms > 0) {
+      g.moveTo(-6, -24 * relScale)
+        .lineTo(0, -18 * relScale)
+        .lineTo(6, -24 * relScale)
+        .stroke({ color: 0xfb923c, width: 1.8, alpha: 0.85 });
+    }
   }
 
   private createMonsterVisual(m: MonsterInstance): MonsterVisual {
@@ -1042,10 +1072,12 @@ export class TaskbarRenderer {
 
   private createLootVisual(loot: DroppedLoot): LootVisual {
     const container = new Container();
+    const beam = new Graphics();
+    beam.blendMode = "add";
     const aura = new Graphics();
     aura.blendMode = "add";
     const rarityColor = RARITY_HEX[loot.rarity] ?? 0xfacc15;
-    aura.circle(0, -8, 8).fill({ color: rarityColor, alpha: 0.32 });
+    aura.circle(0, -8, 8).fill({ color: rarityColor, alpha: 0.34 });
 
     const tex = this.sprites.items[loot.sprite_key] ?? this.sprites.items.coin;
     const sprite = new Sprite(tex);
@@ -1059,39 +1091,122 @@ export class TaskbarRenderer {
       this.callbacks.onLootClick(loot.uid);
     });
 
-    container.addChild(aura, sprite);
+    container.addChild(beam, aura, sprite);
     const baseY = this.groundY - 2;
     container.y = baseY;
-    return { container, aura, sprite, baseY };
+    return {
+      container,
+      beam,
+      aura,
+      sprite,
+      rarity: loot.rarity,
+      baseY,
+      seed: Math.random() * 100,
+    };
+  }
+
+  private drawLootBeam(lv: LootVisual): void {
+    lv.beam.clear();
+    if (lv.rarity !== "rare" && lv.rarity !== "epic" && lv.rarity !== "legendary") return;
+
+    const col = RARITY_HEX[lv.rarity];
+    const isLeg = lv.rarity === "legendary";
+    const isEpic = lv.rarity === "epic";
+    const beamH = isLeg ? 155 : isEpic ? 115 : 82;
+    const halfW = isLeg ? 9 : isEpic ? 7 : 5;
+    const pulse = 0.65 + 0.3 * Math.sin(this.elapsedSec * 5 + lv.seed);
+
+    // Outer translucent Diablo-style vertical light beam (100% click-through!)
+    lv.beam
+      .poly([-halfW, -2, -halfW * 0.25, -beamH, halfW * 0.25, -beamH, halfW, -2])
+      .fill({ color: col, alpha: (isLeg ? 0.28 : isEpic ? 0.22 : 0.18) * pulse });
+    // Crisp bright center filament
+    lv.beam
+      .rect(-1.4, -beamH * 0.9, 2.8, beamH * 0.88)
+      .fill({ color: 0xffffff, alpha: (isLeg ? 0.42 : 0.28) * pulse });
+    // Ground halo ring
+    lv.beam
+      .ellipse(0, -1, halfW + 5, 3.2)
+      .stroke({ color: col, width: 1.5, alpha: 0.65 * pulse });
+
+    // Rising sparkling glints along the beam
+    const glints = isLeg ? 4 : isEpic ? 3 : 2;
+    for (let i = 0; i < glints; i++) {
+      const p = (this.elapsedSec * 1.15 + i / glints + lv.seed) % 1;
+      const gx = Math.sin(this.elapsedSec * 4 + i * 2.3 + lv.seed) * (halfW * 0.8);
+      const gy = -6 - p * (beamH * 0.88);
+      lv.beam.rect(gx - 1, gy - 1, 2.2, 2.2).fill({ color: 0xffffff, alpha: (1 - p) * 0.9 });
+    }
   }
 
   private handleCombatEvent(ev: CombatEvent): void {
-    const yBase = this.groundY - 36;
+    const yBase = this.groundY - 38;
 
     if (ev.type === "damage") {
       if (!ev.is_player_hit) {
-        this.spawnSlashVfx(ev.x, this.groundY - 17, ev.is_crit || ev.from_click);
-        this.vfxSystem.spawnHitSparks(ev.x, this.groundY - 17, ev.is_crit || ev.from_click);
+        const heavyCrit = ev.is_crit || ev.from_click;
+        this.spawnSlashVfx(ev.x, this.groundY - 17, heavyCrit);
+        this.vfxSystem.spawnHitSparks(ev.x, this.groundY - 17, heavyCrit);
+        // Micro Hit-Stop (45ms) on heavy CRIT impacts for crisp combat feel
+        if (heavyCrit) {
+          this.hitStopSec = Math.max(this.hitStopSec, 0.045);
+        }
       }
-      const label = ev.is_crit ? `${ev.amount}!` : `${ev.amount}`;
+      const label = ev.is_player_hit
+        ? `-${ev.amount}`
+        : ev.is_crit
+          ? `⚡${ev.amount}!`
+          : `${ev.amount}`;
       const color = ev.is_player_hit
         ? 0xf87171
         : ev.from_click || ev.is_crit
-          ? 0xf59e0b
+          ? 0xfacc15
           : 0xffffff;
-      this.spawnFloatingText(ev.x, yBase, label, color, ev.is_crit ? 15 : 11, ev.is_crit ? 1.28 : 1.0);
+      this.spawnFloatingText(
+        ev.x,
+        yBase,
+        label,
+        color,
+        ev.is_crit ? 15.5 : 11,
+        ev.is_crit ? 1.48 : 1.0,
+        ev.is_crit && !ev.is_player_hit
+      );
     } else if (ev.type === "skill_cast") {
+      this.heroRig.triggerAttack(true);
+      this.heroCastFlashSec = 0.28;
       this.vfxSystem.spawnSkill(ev.vfx_type, ev.caster_x, ev.target_x, ev.is_ultimate);
       if (ev.label) {
         this.spawnFloatingText(
           ev.caster_x,
-          yBase - (ev.is_ultimate ? 20 : 10),
+          yBase - (ev.is_ultimate ? 22 : 10),
           ev.is_ultimate ? `★ ${ev.label.toUpperCase()} ★` : ev.label,
           ev.is_ultimate ? 0xfde047 : 0x7dd3fc,
-          ev.is_ultimate ? 13 : 9.5,
-          ev.is_ultimate ? 1.2 : 1.0
+          ev.is_ultimate ? 13.5 : 9.5,
+          ev.is_ultimate ? 1.32 : 1.0,
+          ev.is_ultimate
         );
       }
+    } else if (ev.type === "weapon_passive_proc") {
+      const pColor: Record<string, number> = {
+        frost_strike: 0x38bdf8,
+        venom_edge: 0x4ade80,
+        chain_lightning: 0xfde047,
+        blood_crit: 0xf43f5e,
+        armor_break: 0xfb923c,
+        bleed_slash: 0xe11d48,
+      };
+      if (ev.passive === "chain_lightning") {
+        this.vfxSystem.spawnSkill("lightning", ev.from_x, ev.target_x, false);
+      }
+      this.spawnFloatingText(
+        ev.target_x,
+        yBase - 8,
+        ev.label,
+        pColor[ev.passive] ?? 0x38bdf8,
+        9.5,
+        1.1,
+        false
+      );
     } else if (ev.type === "monster_attack_vfx") {
       this.vfxSystem.spawnSkill("arcane_bolt", ev.from_x, ev.to_x, false);
     } else if (ev.type === "monster_skill_cast") {
@@ -1110,14 +1225,24 @@ export class TaskbarRenderer {
           `🔥 ${ev.skill_name} 🔥`,
           0xf43f5e,
           13.5,
-          1.25
+          1.25,
+          true
         );
       }
     } else if (ev.type === "loot_picked_up") {
       const color = RARITY_HEX[ev.rarity] ?? 0xfacc15;
-      this.spawnFloatingText(ev.x, yBase - 4, ev.label, color, 10.5, 1.0);
+      this.spawnFloatingText(ev.x, yBase - 4, ev.label, color, 10.5, 1.05, false);
     } else if (ev.type === "level_up") {
-      this.spawnFloatingText(ev.x, yBase - 16, `LEVEL UP! LV.${ev.new_level}`, 0x38bdf8, 14, 1.25);
+      this.vfxSystem.spawnLevelUpPillar(ev.x);
+      this.spawnFloatingText(
+        ev.x,
+        yBase - 22,
+        `★ LEVEL UP! LV.${ev.new_level} ★`,
+        0xfde047,
+        15,
+        1.45,
+        true
+      );
     } else if (ev.type === "hero_died") {
       this.spawnFloatingText(
         ev.x,
@@ -1125,14 +1250,36 @@ export class TaskbarRenderer {
         `☠ TỬ VONG (-${ev.gold_lost}🪙, -2 Threat)`,
         0xf43f5e,
         12,
-        1.2
+        1.2,
+        false
       );
     } else if (ev.type === "hero_respawned") {
-      this.spawnFloatingText(ev.x, yBase - 10, "HỒI SINH AN TOÀN!", 0x4ade80, 12, 1.15);
+      this.spawnFloatingText(ev.x, yBase - 10, "HỒI SINH AN TOÀN!", 0x4ade80, 12, 1.15, false);
     } else if (ev.type === "boss_spawned") {
-      this.spawnFloatingText(ev.x, yBase - 26, `👑 ${ev.name.toUpperCase()} XUẤT HIỆN!`, 0xfacc15, 14, 1.25);
+      this.spawnFloatingText(
+        ev.x,
+        yBase - 26,
+        `👑 ${ev.name.toUpperCase()} XUẤT HIỆN!`,
+        0xfacc15,
+        14,
+        1.3,
+        true
+      );
+    } else if (ev.type === "boss_phase") {
+      this.vfxSystem.spawnHitSparks(ev.x, this.groundY - 22, true, ev.phase >= 2 ? 0xef4444 : 0x38bdf8, 18);
+      this.spawnFloatingText(
+        ev.x,
+        yBase - 28,
+        ev.label,
+        ev.phase >= 2 ? 0xf87171 : 0x38bdf8,
+        13,
+        1.35,
+        true
+      );
+    } else if (ev.type === "auto_potion") {
+      this.spawnFloatingText(ev.x, yBase - 12, ev.label, 0x4ade80, 11, 1.18, false);
     } else if (ev.type === "goblin_escaped") {
-      this.spawnFloatingText(ev.x, yBase - 8, "Goblin Kho Báu đã trốn thoát!", 0xfbbf24, 10.5, 1.0);
+      this.spawnFloatingText(ev.x, yBase - 8, "Goblin Kho Báu đã trốn thoát!", 0xfbbf24, 10.5, 1.0, false);
     }
   }
 
@@ -1142,7 +1289,8 @@ export class TaskbarRenderer {
     message: string,
     color: number,
     fontSize: number,
-    popScale: number
+    popScale: number,
+    isCrit = false
   ): void {
     const node = this.textPool.acquire();
     node.text.text = message;
@@ -1151,51 +1299,82 @@ export class TaskbarRenderer {
     node.text.x = Math.round(x + (Math.random() - 0.5) * 18);
     node.text.y = Math.round(y);
     node.text.alpha = 1;
-    node.text.scale.set(popScale);
+    node.text.scale.set(isCrit ? 0.5 : popScale);
     node.text.visible = true;
-    node.vx = (Math.random() - 0.5) * 20;
-    node.vy = -46 - Math.random() * 14;
+    node.vx = (Math.random() - 0.5) * (isCrit ? 26 : 16);
+    node.vy = isCrit ? -64 - Math.random() * 14 : -44 - Math.random() * 12;
     node.life = 0;
-    node.maxLife = 0.85;
+    node.maxLife = isCrit ? 0.96 : 0.82;
     node.popScale = popScale;
+    node.isCrit = isCrit;
   }
 
   private spawnSlashVfx(x: number, y: number, isCrit: boolean): void {
     const node = this.slashPool.acquire();
     node.gfx.clear();
-    const glow = isCrit ? 0xf59e0b : 0x7dd3fc;
-    const radius = isCrit ? 15 : 10;
+    const enh = this.lastSnapshot?.derived_stats.equipped_weapon_enhance ?? 0;
+    const glow = enh >= 15 ? 0xfde047 : isCrit ? 0xf59e0b : 0x7dd3fc;
+    const radius = (isCrit ? 17 : 11) + (enh >= 15 ? 5 : 0);
+    // Crescent energy slash with luminous outer glow + white blazing core
     node.gfx
-      .arc(0, 0, radius, -Math.PI * 0.72, Math.PI * 0.35)
-      .stroke({ color: glow, width: isCrit ? 4 : 3, alpha: 0.85 });
+      .arc(0, 0, radius, -Math.PI * 0.78, Math.PI * 0.42)
+      .stroke({ color: glow, width: isCrit ? 5.5 : 3.5, alpha: 0.85 });
     node.gfx
-      .arc(0, 0, radius, -Math.PI * 0.72, Math.PI * 0.35)
-      .stroke({ color: 0xffffff, width: 1.5 });
+      .arc(0, 0, radius - 1, -Math.PI * 0.74, Math.PI * 0.38)
+      .stroke({ color: 0xffffff, width: 1.8 });
     if (isCrit) {
       node.gfx
-        .moveTo(-10, -10)
-        .lineTo(10, 10)
-        .moveTo(10, -10)
-        .lineTo(-10, 10)
-        .stroke({ color: 0xfef08a, width: 2 });
+        .moveTo(-12, -12)
+        .lineTo(12, 12)
+        .moveTo(12, -12)
+        .lineTo(-12, 12)
+        .stroke({ color: 0xfef08a, width: 2.2 });
     }
     node.gfx.x = Math.round(x);
     node.gfx.y = Math.round(y);
-    node.gfx.rotation = (Math.random() - 0.5) * 0.5;
+    node.gfx.rotation = (Math.random() - 0.5) * 0.55;
     node.gfx.visible = true;
     node.isCrit = isCrit;
     node.life = 0;
-    node.maxLife = isCrit ? 0.22 : 0.15;
+    node.maxLife = isCrit ? 0.24 : 0.16;
   }
 
   private updateVisualAnimations(dt: number): void {
     if (this.lastSnapshot) {
+      const hero = this.lastSnapshot.player;
+      const stats = this.lastSnapshot.derived_stats;
+      const weapon = hero.equipment.weapon;
+      const weaponRarity = weapon ? (this.itemRarityMap.get(weapon.item_id) ?? null) : null;
+      const hasBuff =
+        (hero.consumables?.atk_buff_remaining_ms ?? 0) > 0 ||
+        (hero.consumables?.luck_buff_remaining_ms ?? 0) > 0 ||
+        hero.buff_remaining_ms > 0;
+
+      // Update Articulated 6-Layer Hero Rig!
+      this.heroRig.update(dt, {
+        classId: hero.class_id,
+        facing: hero.facing,
+        anim: hero.anim_state,
+        isCasting: this.heroCastFlashSec > 0,
+        isHurt: this.lastSnapshot.hero_hit_flash_ms > 0,
+        isDead: hero.respawn_remaining_ms > 0,
+        level: hero.level,
+        hasBuff,
+        rageReady: hero.rage >= 99.5 && hero.ultimate_cooldown_ms === 0,
+        weaponType: stats.equipped_weapon_type,
+        weaponRarity,
+        weaponEnhance: stats.equipped_weapon_enhance,
+        weaponPassive: stats.equipped_weapon_passive,
+        weaponCompatible: stats.weapon_compatible,
+        velocityX: this.heroVelocityX,
+      });
+
       this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
       const breath = this.heroAnim === "idle" ? Math.sin(this.elapsedSec * 4.2) * 0.028 : 0;
       const base = this.heroBaseScale;
       const sx = base * (1 + this.heroSquash * 0.14);
       const sy = base * (1 - this.heroSquash * 0.11 + breath);
-      const facing = this.lastSnapshot.player.facing === "right" ? 1 : -1;
+      const facing = hero.facing === "right" ? 1 : -1;
       this.heroSprite.scale.set(facing * sx, sy);
     }
 
@@ -1222,6 +1401,7 @@ export class TaskbarRenderer {
     let idx = 0;
     for (const lv of this.lootVisuals.values()) {
       lv.container.y = Math.round(lv.baseY + Math.sin(this.elapsedSec * 5 + idx) * 2.0);
+      this.drawLootBeam(lv);
       idx += 1;
     }
 
@@ -1231,8 +1411,15 @@ export class TaskbarRenderer {
       const t = node.life / node.maxLife;
       node.text.x += node.vx * dt;
       node.text.y += node.vy * dt;
-      node.vy += 48 * dt;
-      const s = 1 + (node.popScale - 1) * Math.max(0, 1 - t * 3.5);
+      node.vy += (node.isCrit ? 62 : 44) * dt;
+      // Elastic spring pop-in for CRIT damage numbers!
+      let s: number;
+      if (node.isCrit && t < 0.22) {
+        const k = t / 0.22;
+        s = 0.65 + (node.popScale - 0.65) * Math.sin(k * Math.PI * 0.72);
+      } else {
+        s = 1 + (node.popScale - 1) * Math.max(0, 1 - t * 3.0);
+      }
       node.text.scale.set(s);
       node.text.alpha = t > 0.58 ? Math.max(0, 1 - (t - 0.58) / 0.42) : 1;
       return true;
@@ -1242,7 +1429,7 @@ export class TaskbarRenderer {
       node.life += dt;
       if (node.life >= node.maxLife) return false;
       const t = node.life / node.maxLife;
-      const s = 0.8 + t * (node.isCrit ? 0.55 : 0.3);
+      const s = 0.8 + t * (node.isCrit ? 0.6 : 0.32);
       node.gfx.scale.set(s);
       node.gfx.alpha = 1 - t;
       return true;

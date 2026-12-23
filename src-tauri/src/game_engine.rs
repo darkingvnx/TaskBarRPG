@@ -5,11 +5,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::models::{
-    AffixKind, ClassDef, CombatEvent, DerivedStats, DroppedLoot, EliteTrait, EnvironmentSettings,
-    EquipSlot, Facing, GameCatalog, GameSnapshot, GroundTrap, HeroAnimState, HitRect,
-    InventoryItem, ItemAffix, ItemDef, ItemRarity, LootKind, MonsterBehavior, MonsterDef,
-    MonsterInstance, MonsterSkillDef, MonsterSkillKind, MonsterState, PlayerState, SaveData,
-    ShopOffer, ShopState, SkillDef, SkillLoadout, SummonInstance, TimePhase, VfxSettings, ZoneDef,
+    AffixKind, BountyKind, BountyQuest, BountyRewardKind, ClassDef, CombatEvent, DerivedStats,
+    DroppedLoot, EliteTrait, EnvironmentSettings, EquipSlot, Facing, GameCatalog, GameSnapshot,
+    GroundTrap, HeroAnimState, HitRect, InventoryItem, ItemAffix, ItemDef, ItemRarity, LootKind,
+    MonsterBehavior, MonsterDef, MonsterInstance, MonsterSkillDef, MonsterSkillKind, MonsterState,
+    PlayerState, SaveData, SetBonusStatus, ShopOffer, ShopState, SkillDef, SkillLoadout,
+    SummonInstance, TalentBranch, TimePhase, VfxSettings, WeaponPassive, WeaponType, ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../assets/data/zones.json");
@@ -19,7 +20,7 @@ const EMBEDDED_CLASSES_JSON: &str = include_str!("../../assets/data/classes.json
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../assets/data/skills.json");
 const EMBEDDED_MONSTER_SKILLS_JSON: &str = include_str!("../../assets/data/monster_skills.json");
 
-const SAVE_VERSION: u32 = 4;
+const SAVE_VERSION: u32 = 5;
 const BASE_HERO_MOVE_SPEED: f32 = 76.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
@@ -30,7 +31,9 @@ const DEFAULT_INV_CAPACITY: usize = 20;
 const MAX_INV_CAPACITY: usize = 100;
 const INV_EXPAND_STEP: usize = 8;
 
-const MAX_ENHANCE_LEVEL: u8 = 10;
+const MAX_ENHANCE_LEVEL: u8 = 15;
+const MAX_SKILL_LEVEL: u8 = 5;
+const MAX_TALENT_LEVEL: u8 = 20;
 const MAX_SHOP_LEVEL: u32 = 10;
 const SHOP_REFRESH_INTERVAL_MS: u32 = 600_000; // 10 minutes
 const THREAT_STEP_INTERVAL_MS: u32 = 300_000; // 5 minutes
@@ -40,6 +43,8 @@ const HERO_RESPAWN_DURATION_MS: u32 = 5_000; // 5 seconds
 const TREASURE_GOBLIN_ESCAPE_MS: u32 = 15_000; // 15 seconds
 const ULTIMATE_HARD_COOLDOWN_MS: u32 = 60_000; // 60-second hard cooldown after Ultimate
 const RAGE_GAIN_MULT: f32 = 1.0 / 3.0; // Slowed to 1/3 rage generation rate
+const AUTO_POTION_COOLDOWN_MS: u32 = 10_000; // 10s auto-potion cooldown
+const ELIXIR_DURATION_MS: u32 = 300_000; // 5 minutes for ATK/Luck elixirs
 
 pub struct GameEngine {
     pub catalog: GameCatalog,
@@ -82,6 +87,7 @@ pub struct GameEngine {
     next_entity_uid: u64,
     next_item_seq: u64,
     next_offer_seq: u64,
+    next_bounty_seq: u64,
 }
 
 impl GameEngine {
@@ -168,6 +174,7 @@ impl GameEngine {
             next_entity_uid: 1,
             next_item_seq: 1,
             next_offer_seq: 1,
+            next_bounty_seq: 1,
         };
 
         if !engine.load_from_disk() {
@@ -180,10 +187,12 @@ impl GameEngine {
                 engine.player.inventory.push(tunic);
             }
             engine.ensure_all_class_loadouts();
+            engine.ensure_bounties();
             let stats = engine.derived_stats();
             engine.player.current_hp = stats.max_hp;
         } else {
             engine.ensure_all_class_loadouts();
+            engine.ensure_bounties();
         }
 
         engine.roll_shop_offers();
@@ -356,6 +365,7 @@ impl GameEngine {
             active_zone_id: self.active_zone_id.clone(),
             player: self.player.clone(),
             next_item_seq: self.next_item_seq,
+            next_bounty_seq: self.next_bounty_seq,
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
             shop_level: self.shop_level,
@@ -385,12 +395,39 @@ impl GameEngine {
             .inventory_capacity
             .clamp(DEFAULT_INV_CAPACITY, MAX_INV_CAPACITY);
         self.next_item_seq = save.next_item_seq.max(1);
+        self.next_bounty_seq = save.next_bounty_seq.max(1);
         self.environment = save.environment;
         self.environment.opacity = self.environment.opacity.clamp(0.0, 1.0);
         self.environment.brightness = self.environment.brightness.clamp(0.50, 1.50);
         self.vfx_settings = save.vfx_settings;
         self.vfx_settings.vfx_opacity = self.vfx_settings.vfx_opacity.clamp(0.10, 0.80);
         self.shop_level = save.shop_level.clamp(1, MAX_SHOP_LEVEL);
+
+        // Migrate legacy buff_remaining_ms into consumables.atk_buff_remaining_ms
+        if self.player.buff_remaining_ms > self.player.consumables.atk_buff_remaining_ms {
+            self.player.consumables.atk_buff_remaining_ms = self.player.buff_remaining_ms;
+        }
+        // Grant retroactive SP for legacy saves that leveled up before v3.4
+        let spent_skills: u32 = self
+            .player
+            .skill_levels
+            .values()
+            .map(|lv| lv.saturating_sub(1) as u32)
+            .sum();
+        let spent_talents: u32 = self.player.talents.might as u32
+            + self.player.talents.vitality as u32
+            + self.player.talents.fortune as u32
+            + self.player.talents.agility as u32;
+        if self.player.level > 1
+            && self.player.skill_points == 0
+            && spent_skills == 0
+            && spent_talents == 0
+        {
+            self.player.skill_points = self.player.level.saturating_sub(1);
+        }
+        // Keep exponential curve synchronized with current level
+        self.player.exp_to_next = Self::exp_curve(self.player.level);
+
         self.ensure_all_class_loadouts();
         let stats = self.derived_stats();
         self.player.current_hp = self.player.current_hp.clamp(1, stats.max_hp);
@@ -422,6 +459,15 @@ impl GameEngine {
         }
     }
 
+    fn enhance_stat_multiplier(enhance_level: u8) -> f32 {
+        let lv = enhance_level.min(MAX_ENHANCE_LEVEL);
+        if lv <= 10 {
+            1.0 + 0.10 * (lv as f32)
+        } else {
+            2.0 + 0.12 * ((lv - 10) as f32)
+        }
+    }
+
     pub fn derived_stats(&self) -> DerivedStats {
         let class_def = self.active_class();
 
@@ -429,19 +475,31 @@ impl GameEngine {
         let mut raw_atk = self.player.base_atk;
         let mut raw_def = self.player.base_def;
         let mut crit_rate = self.player.base_crit_rate + class_def.crit_rate_bonus;
+        let mut crit_damage = self.player.base_crit_damage;
         let mut lifesteal = 0.0_f32;
         let mut atk_speed_bonus = 0.0_f32;
         let mut gold_find = 0.0_f32;
         let mut magic_find = (self.threat_level as f32) * 0.10;
         let mut cdr = 0.0_f32;
+        let mut range_bonus = 0.0_f32;
+        let mut armor_pen = 0.0_f32;
+        let mut ult_damage_mult = 1.0_f32;
+        let mut summon_hp_mult = 1.0_f32;
+        let mut summon_speed_mult = 1.0_f32;
+        let mut summon_atk_mult = 1.0_f32;
+
+        let mut set_counts: HashMap<String, u8> = HashMap::new();
 
         for inv in self.player.equipment.iter() {
             if let Some(item_def) = self.items_map.get(&inv.item_id) {
-                let enh_mult = 1.0 + 0.10 * (inv.enhance_level.min(MAX_ENHANCE_LEVEL) as f32);
+                let enh_mult = Self::enhance_stat_multiplier(inv.enhance_level);
                 raw_max_hp += ((item_def.hp_bonus as f32) * enh_mult).round() as i32;
                 raw_atk += ((item_def.atk_bonus as f32) * enh_mult).round() as i32;
                 raw_def += ((item_def.def_bonus as f32) * enh_mult).round() as i32;
                 crit_rate += item_def.crit_rate_bonus * enh_mult;
+                if let Some(ref sid) = item_def.set_id {
+                    *set_counts.entry(sid.clone()).or_insert(0) += 1;
+                }
             }
             for af in &inv.affixes {
                 match af.kind {
@@ -455,50 +513,321 @@ impl GameEngine {
             }
         }
 
-        let buff_atk_mult = if self.player.buff_remaining_ms > 0 {
-            1.25
-        } else {
-            1.0
-        };
-        if self.player.buff_remaining_ms > 0 {
-            gold_find += 0.20;
+        // Weapon-Class compatibility, WeaponType specialization & Class Resonance (+15% vs -65% DMG penalty)
+        let mut weapon_compatible = true;
+        let mut weapon_warning: Option<String> = None;
+        let mut weapon_resonance: Option<String> = None;
+        let mut equipped_weapon_type: Option<WeaponType> = None;
+        let mut equipped_weapon_passive: Option<WeaponPassive> = None;
+        let mut equipped_weapon_enhance: u8 = 0;
+
+        let mut weapon_atk_mult = 1.0_f32;
+        let mut weapon_def_mult = 1.0_f32;
+        let mut weapon_hp_mult = 1.0_f32;
+
+        if let Some(ref w_inv) = self.player.equipment.weapon {
+            equipped_weapon_passive = w_inv.weapon_passive;
+            equipped_weapon_enhance = w_inv.enhance_level;
+            if let Some(w_def) = self.items_map.get(&w_inv.item_id) {
+                equipped_weapon_type = w_def.weapon_type;
+                if let Some(wtype) = w_def.weapon_type {
+                    if wtype.owner_class() == self.player.class_id {
+                        weapon_compatible = true;
+                        // Specialized weapon_type identity
+                        match wtype {
+                            WeaponType::Sword => {
+                                weapon_atk_mult *= 1.05;
+                                weapon_def_mult *= 1.08;
+                            }
+                            WeaponType::Greatsword => {
+                                weapon_atk_mult *= 1.22;
+                                atk_speed_bonus -= 0.14;
+                            }
+                            WeaponType::Spear => {
+                                range_bonus += 24.0;
+                                armor_pen += 0.22;
+                            }
+                            WeaponType::Longbow => {
+                                range_bonus += 28.0;
+                                crit_rate += 0.10;
+                            }
+                            WeaponType::Crossbow => {
+                                weapon_atk_mult *= 1.16;
+                                armor_pen += 0.20;
+                            }
+                            WeaponType::TwinBow => {
+                                atk_speed_bonus += 0.24;
+                                weapon_atk_mult *= 0.95;
+                            }
+                            WeaponType::Staff => {
+                                weapon_atk_mult *= 1.14;
+                            }
+                            WeaponType::Wand => {
+                                atk_speed_bonus += 0.16;
+                                cdr += 0.10;
+                            }
+                            WeaponType::Grimoire => {
+                                ult_damage_mult += 0.35;
+                            }
+                            WeaponType::Dagger => {
+                                crit_rate += 0.10;
+                                atk_speed_bonus += 0.15;
+                            }
+                            WeaponType::TwinBlades => {
+                                atk_speed_bonus += 0.22;
+                                lifesteal += 0.04;
+                            }
+                            WeaponType::Katana => {
+                                weapon_atk_mult *= 1.12;
+                                crit_damage += 0.15;
+                            }
+                            WeaponType::Scepter => {
+                                summon_hp_mult += 0.35;
+                                weapon_hp_mult *= 1.10;
+                            }
+                            WeaponType::SpiritBell => {
+                                summon_speed_mult += 0.30;
+                                atk_speed_bonus += 0.08;
+                            }
+                            WeaponType::AncientTome => {
+                                summon_atk_mult += 0.22;
+                                weapon_atk_mult *= 1.10;
+                            }
+                        }
+
+                        // +15% Class Resonance reward for matching class weapon
+                        let res_text = match self.player.class_id.as_str() {
+                            "knight" => {
+                                weapon_atk_mult *= 1.15;
+                                weapon_def_mult *= 1.15;
+                                "Cộng hưởng Hiệp Sĩ (+15% ATK & DEF)"
+                            }
+                            "archer" => {
+                                crit_rate += 0.08;
+                                atk_speed_bonus += 0.15;
+                                "Cộng hưởng Cung Thủ (+15% Tốc bắn & +8% Crit)"
+                            }
+                            "mage" => {
+                                weapon_atk_mult *= 1.15;
+                                cdr += 0.06;
+                                "Cộng hưởng Pháp Sư (+15% Sát thương phép)"
+                            }
+                            "assassin" => {
+                                weapon_atk_mult *= 1.15;
+                                crit_damage += 0.15;
+                                "Cộng hưởng Sát Thủ (+15% ATK & +15% Crit DMG)"
+                            }
+                            "summoner" => {
+                                summon_atk_mult += 0.15;
+                                summon_hp_mult += 0.15;
+                                weapon_atk_mult *= 1.15;
+                                "Cộng hưởng Triệu Hồi (+15% Sức mạnh Đệ tử)"
+                            }
+                            _ => "Cộng hưởng Hệ phái (+15%)",
+                        };
+                        weapon_resonance = Some(format!("{} • {}", wtype.label(), res_text));
+                    } else {
+                        // Wrong class weapon penalty: -65% actual damage & disables resonance!
+                        weapon_compatible = false;
+                        weapon_atk_mult *= 0.35;
+                        weapon_warning = Some(
+                            "⚠️ Vũ khí không phù hợp hệ phái (-65% Sát thương)".to_string(),
+                        );
+                    }
+                }
+            }
         }
 
-        let max_hp = ((raw_max_hp as f32) * class_def.hp_mult).round() as i32;
-        let atk = ((raw_atk as f32) * class_def.atk_mult * buff_atk_mult).round() as i32;
-        let def = ((raw_def as f32) * class_def.def_mult).round() as i32;
+        // 3 Equipment Sets (2-piece & 4-piece bonuses)
+        let mut active_sets: Vec<SetBonusStatus> = Vec::new();
+        let mut set_atk_mult = 1.0_f32;
+        let mut set_hp_mult = 1.0_f32;
+        let mut set_def_mult = 1.0_f32;
+
+        let set_specs = [
+            ("warlord", "Chiến Thần"),
+            ("shadow", "Sát Ảnh"),
+            ("fortune", "Hoàng Kim"),
+        ];
+        for (sid, sname) in set_specs {
+            let cnt = *set_counts.get(sid).unwrap_or(&0);
+            if cnt == 0 {
+                continue;
+            }
+            let b2 = cnt >= 2;
+            let b4 = cnt >= 4;
+            let summary = match sid {
+                "warlord" => {
+                    if b4 {
+                        set_atk_mult *= 1.25;
+                        set_hp_mult *= 1.15;
+                        set_def_mult *= 1.20;
+                        crit_damage += 0.15;
+                        "2m: +15% ATK/HP • 4m: +25% ATK, +20% DEF, +15% CritDMG"
+                    } else if b2 {
+                        set_atk_mult *= 1.15;
+                        set_hp_mult *= 1.15;
+                        "2m: +15% ATK & +15% HP (4m: +25% ATK/+20% DEF)"
+                    } else {
+                        "2m: +15% ATK/HP • 4m: +25% ATK/+20% DEF"
+                    }
+                }
+                "shadow" => {
+                    if b4 {
+                        crit_rate += 0.20;
+                        atk_speed_bonus += 0.25;
+                        lifesteal += 0.08;
+                        "2m: +12% Crit/+15% Tốc • 4m: +20% Crit, +25% Tốc, +8% Hút máu"
+                    } else if b2 {
+                        crit_rate += 0.12;
+                        atk_speed_bonus += 0.15;
+                        "2m: +12% Crit & +15% Tốc đánh (4m: +20% Crit/+8% Hút máu)"
+                    } else {
+                        "2m: +12% Crit/+15% Tốc • 4m: +20% Crit/+8% Hút máu"
+                    }
+                }
+                _ => {
+                    if b4 {
+                        gold_find += 0.75;
+                        magic_find += 0.55;
+                        cdr += 0.15;
+                        "2m: +35% Vàng/+25% MF • 4m: +75% Vàng, +55% MF, +15% CDR"
+                    } else if b2 {
+                        gold_find += 0.35;
+                        magic_find += 0.25;
+                        "2m: +35% Vàng & +25% Magic Find (4m: +75% Vàng/+15% CDR)"
+                    } else {
+                        "2m: +35% Vàng/+25% MF • 4m: +75% Vàng/+55% MF"
+                    }
+                }
+            };
+            active_sets.push(SetBonusStatus {
+                set_id: sid.to_string(),
+                name: sname.to_string(),
+                count: cnt,
+                bonus_2_active: b2,
+                bonus_4_active: b4,
+                summary: summary.to_string(),
+            });
+        }
+
+        // 4 Passive Talent Branches
+        let t = &self.player.talents;
+        let talent_atk_mult = 1.0 + 0.06 * (t.might as f32);
+        crit_rate += 0.015 * (t.might as f32);
+        let talent_hp_mult = 1.0 + 0.08 * (t.vitality as f32);
+        let talent_def_mult = 1.0 + 0.06 * (t.vitality as f32);
+        gold_find += 0.10 * (t.fortune as f32);
+        magic_find += 0.08 * (t.fortune as f32);
+        atk_speed_bonus += 0.04 * (t.agility as f32);
+        cdr += 0.02 * (t.agility as f32);
+
+        // Elixir Buffs (5 min ATK +25% & Luck +30% Magic Find)
+        let atk_elixir_active =
+            self.player.consumables.atk_buff_remaining_ms > 0 || self.player.buff_remaining_ms > 0;
+        let buff_atk_mult = if atk_elixir_active { 1.25 } else { 1.0 };
+        if self.player.consumables.luck_buff_remaining_ms > 0 {
+            magic_find += 0.30;
+        }
+
+        let max_hp = ((raw_max_hp as f32)
+            * class_def.hp_mult
+            * weapon_hp_mult
+            * set_hp_mult
+            * talent_hp_mult)
+            .round() as i32;
+        let atk = ((raw_atk as f32)
+            * class_def.atk_mult
+            * weapon_atk_mult
+            * set_atk_mult
+            * talent_atk_mult
+            * buff_atk_mult)
+            .round() as i32;
+        let def = ((raw_def as f32)
+            * class_def.def_mult
+            * weapon_def_mult
+            * set_def_mult
+            * talent_def_mult)
+            .round() as i32;
 
         DerivedStats {
             max_hp: max_hp.max(20),
             atk: atk.max(1),
             def: def.max(0),
-            crit_rate: crit_rate.clamp(0.05, 0.92),
-            crit_damage: self.player.base_crit_damage,
-            speed: (class_def.speed_mult * (1.0 + atk_speed_bonus)).clamp(0.7, 2.6),
-            attack_range: class_def.attack_range,
-            lifesteal: lifesteal.clamp(0.0, 0.25),
-            gold_find: gold_find.clamp(0.0, 2.0),
-            magic_find: magic_find.clamp(0.0, 2.5),
-            cdr: cdr.clamp(0.0, 0.45),
+            crit_rate: crit_rate.clamp(0.05, 0.95),
+            crit_damage: crit_damage.clamp(1.5, 3.5),
+            speed: (class_def.speed_mult * (1.0 + atk_speed_bonus)).clamp(0.65, 2.8),
+            attack_range: (class_def.attack_range + range_bonus).clamp(36.0, 220.0),
+            lifesteal: lifesteal.clamp(0.0, 0.30),
+            gold_find: gold_find.clamp(0.0, 3.5),
+            magic_find: magic_find.clamp(0.0, 3.5),
+            cdr: cdr.clamp(0.0, 0.50),
+            weapon_compatible,
+            weapon_warning,
+            weapon_resonance,
+            equipped_weapon_type,
+            equipped_weapon_passive,
+            equipped_weapon_enhance,
+            active_sets,
+            ult_damage_mult,
+            summon_hp_mult,
+            summon_speed_mult,
+            summon_atk_mult,
+            armor_pen: armor_pen.clamp(0.0, 0.50),
         }
     }
 
     fn create_inventory_item(&mut self, item_id: &str) -> InventoryItem {
         let seq = self.next_item_seq;
         self.next_item_seq += 1;
-        let rarity = self
+        let (rarity, is_weapon, weapon_type) = self
             .items_map
             .get(item_id)
-            .map(|d| d.rarity)
-            .unwrap_or(ItemRarity::Common);
+            .map(|d| (d.rarity, d.slot == EquipSlot::Weapon, d.weapon_type))
+            .unwrap_or((ItemRarity::Common, false, None));
         let affixes = Self::roll_affixes(rarity);
+        let weapon_passive = if is_weapon
+            && matches!(
+                rarity,
+                ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary
+            ) {
+            Some(Self::roll_weapon_passive(weapon_type))
+        } else {
+            None
+        };
         InventoryItem {
             instance_id: format!("itm_{seq}"),
             item_id: item_id.to_string(),
             enhance_level: 0,
             affixes,
+            weapon_passive,
             locked: false,
         }
+    }
+
+    fn roll_weapon_passive(weapon_type: Option<WeaponType>) -> WeaponPassive {
+        let mut rng = rand::thread_rng();
+        // Signature bias on iconic weapons while still offering variety
+        if rng.gen::<f32>() < 0.38 {
+            match weapon_type {
+                Some(WeaponType::Katana) => return WeaponPassive::BleedSlash,
+                Some(WeaponType::Spear | WeaponType::Crossbow) => return WeaponPassive::ArmorBreak,
+                Some(WeaponType::Staff | WeaponType::Wand) => return WeaponPassive::ChainLightning,
+                Some(WeaponType::Dagger) => return WeaponPassive::VenomEdge,
+                Some(WeaponType::Longbow) => return WeaponPassive::FrostStrike,
+                Some(WeaponType::TwinBlades) => return WeaponPassive::BloodCrit,
+                _ => {}
+            }
+        }
+        let all = [
+            WeaponPassive::FrostStrike,
+            WeaponPassive::VenomEdge,
+            WeaponPassive::ChainLightning,
+            WeaponPassive::BloodCrit,
+            WeaponPassive::ArmorBreak,
+            WeaponPassive::BleedSlash,
+        ];
+        all[rng.gen_range(0..all.len())]
     }
 
     /// Rare -> 1 random affix, Epic -> 2 random affixes, Legendary -> 3 random affixes.
@@ -560,16 +889,32 @@ impl GameEngine {
         1.0 + 0.05 * ((self.shop_level.saturating_sub(1)) as f32)
     }
 
+    /// v3.4 Economy Rebalance: Common & Uncommon sell value reduced by 30% so Gold stays meaningful.
     pub fn item_sell_price(&self, item: &InventoryItem) -> u64 {
-        let base = self
+        let (base, rarity) = self
             .items_map
             .get(&item.item_id)
-            .map(|d| d.sell_value)
-            .unwrap_or(10);
+            .map(|d| (d.sell_value, d.rarity))
+            .unwrap_or((10, ItemRarity::Common));
+        let rarity_mult = match rarity {
+            ItemRarity::Common | ItemRarity::Uncommon => 0.70,
+            _ => 1.0,
+        };
         let enh_bonus = 1.0 + 0.15 * (item.enhance_level as f32);
-        ((base as f32) * enh_bonus * self.sell_bonus_multiplier())
+        ((base as f32) * rarity_mult * enh_bonus * self.sell_bonus_multiplier())
             .round()
             .max(1.0) as u64
+    }
+
+    pub fn enhance_success_rate(next_level: u8) -> f32 {
+        match next_level {
+            0..=10 => 1.0,
+            11 => 0.80,
+            12 => 0.65,
+            13 => 0.50,
+            14 => 0.38,
+            _ => 0.28,
+        }
     }
 
     pub fn enhance_cost(&self, item: &InventoryItem) -> Option<u64> {
@@ -582,14 +927,30 @@ impl GameEngine {
             .map(|d| d.rarity)
             .unwrap_or(ItemRarity::Common)
         {
-            ItemRarity::Common => 30.0,
-            ItemRarity::Uncommon => 60.0,
-            ItemRarity::Rare => 120.0,
-            ItemRarity::Epic => 240.0,
-            ItemRarity::Legendary => 450.0,
+            ItemRarity::Common => 32.0,
+            ItemRarity::Uncommon => 65.0,
+            ItemRarity::Rare => 130.0,
+            ItemRarity::Epic => 260.0,
+            ItemRarity::Legendary => 480.0,
         };
         let next = (item.enhance_level as f64) + 1.0;
-        Some((rarity_base * next.powf(1.55)).round() as u64)
+        let high_tier_mult = if next > 10.0 {
+            1.0 + (next - 10.0) * 0.35
+        } else {
+            1.0
+        };
+        Some((rarity_base * next.powf(1.55) * high_tier_mult).round() as u64)
+    }
+
+    pub fn reforge_cost(&self, item: &InventoryItem) -> Option<u64> {
+        let def = self.items_map.get(&item.item_id)?;
+        let base = match def.rarity {
+            ItemRarity::Common | ItemRarity::Uncommon => return None,
+            ItemRarity::Rare => 90,
+            ItemRarity::Epic => 220,
+            ItemRarity::Legendary => 460,
+        };
+        Some(base + (def.tier as u64) * 35)
     }
 
     pub fn inventory_expand_cost(&self) -> Option<u64> {
@@ -612,12 +973,28 @@ impl GameEngine {
         35 + (self.shop_level as u64) * 20
     }
 
+    pub fn shop_small_potion_cost(&self) -> u64 {
+        28 + (self.player.level as u64) * 7
+    }
+
+    pub fn shop_large_potion_cost(&self) -> u64 {
+        65 + (self.player.level as u64) * 14
+    }
+
     pub fn shop_potion_cost(&self) -> u64 {
-        25 + (self.player.level as u64) * 8
+        self.shop_small_potion_cost()
     }
 
     pub fn shop_buff_cost(&self) -> u64 {
-        95 + (self.player.level as u64) * 22
+        115 + (self.player.level as u64) * 24
+    }
+
+    pub fn shop_luck_buff_cost(&self) -> u64 {
+        130 + (self.player.level as u64) * 26
+    }
+
+    pub fn shop_mystery_box_cost(&self) -> u64 {
+        160 + (self.shop_level as u64) * 65 + (self.player.level as u64) * 18
     }
 
     fn shop_slot_count(&self) -> usize {
@@ -630,9 +1007,9 @@ impl GameEngine {
 
     fn roll_shop_rarity(&self) -> ItemRarity {
         let lv = (self.shop_level.saturating_sub(1)) as f32; // 0..=9
-        let leg = (0.3 + lv * 0.95).min(9.0);
-        let epic = (2.0 + lv * 2.4).min(24.0);
-        let rare = (10.0 + lv * 3.2).min(38.0);
+        let leg = (0.4 + lv * 1.05).min(10.0);
+        let epic = (2.5 + lv * 2.5).min(25.0);
+        let rare = (11.0 + lv * 3.2).min(38.0);
         let uncommon = (32.0 - lv * 0.8).max(20.0);
         let common = (100.0 - leg - epic - rare - uncommon).max(5.0);
 
@@ -656,18 +1033,45 @@ impl GameEngine {
         ItemRarity::Common
     }
 
-    fn pick_item_id_for_rarity(&self, rarity: ItemRarity) -> Option<String> {
-        let matching: Vec<&ItemDef> = self
+    fn pick_item_id_for_rarity_filtered(
+        &self,
+        rarity: ItemRarity,
+        prefer_class: Option<&str>,
+    ) -> Option<String> {
+        let mut rng = rand::thread_rng();
+        let all_rarity: Vec<&ItemDef> = self
             .catalog
             .items
             .iter()
             .filter(|i| i.rarity == rarity)
             .collect();
-        if matching.is_empty() {
+        if all_rarity.is_empty() {
             return self.catalog.items.first().map(|i| i.id.clone());
         }
+
+        if let Some(cls) = prefer_class {
+            let cls_matching: Vec<&ItemDef> = all_rarity
+                .iter()
+                .copied()
+                .filter(|i| i.class_req.as_deref() == Some(cls) || i.class_req.is_none())
+                .collect();
+            if !cls_matching.is_empty() {
+                return Some(cls_matching[rng.gen_range(0..cls_matching.len())].id.clone());
+            }
+        }
+
+        Some(all_rarity[rng.gen_range(0..all_rarity.len())].id.clone())
+    }
+
+    fn pick_item_id_for_rarity(&self, rarity: ItemRarity) -> Option<String> {
         let mut rng = rand::thread_rng();
-        Some(matching[rng.gen_range(0..matching.len())].id.clone())
+        // 55% chance to bias loot drops toward player's current class (still drops other classes too!)
+        let prefer = if rng.gen::<f32>() < 0.55 {
+            Some(self.player.class_id.as_str())
+        } else {
+            None
+        };
+        self.pick_item_id_for_rarity_filtered(rarity, prefer)
     }
 
     pub fn roll_shop_offers(&mut self) {
@@ -707,7 +1111,11 @@ impl GameEngine {
             upgrade_cost: self.shop_upgrade_cost(),
             sell_bonus_pct: ((self.shop_level.saturating_sub(1)) as f32) * 5.0,
             potion_cost: self.shop_potion_cost(),
+            small_potion_cost: self.shop_small_potion_cost(),
+            large_potion_cost: self.shop_large_potion_cost(),
             buff_cost: self.shop_buff_cost(),
+            luck_buff_cost: self.shop_luck_buff_cost(),
+            mystery_box_cost: self.shop_mystery_box_cost(),
         }
     }
 
@@ -727,6 +1135,21 @@ impl GameEngine {
         self.in_combat_ms = self.in_combat_ms.saturating_sub(dt_ms);
         self.skill_gcd_ms = self.skill_gcd_ms.saturating_sub(dt_ms);
         self.player.buff_remaining_ms = self.player.buff_remaining_ms.saturating_sub(dt_ms);
+        self.player.consumables.potion_cooldown_ms = self
+            .player
+            .consumables
+            .potion_cooldown_ms
+            .saturating_sub(dt_ms);
+        self.player.consumables.atk_buff_remaining_ms = self
+            .player
+            .consumables
+            .atk_buff_remaining_ms
+            .saturating_sub(dt_ms);
+        self.player.consumables.luck_buff_remaining_ms = self
+            .player
+            .consumables
+            .luck_buff_remaining_ms
+            .saturating_sub(dt_ms);
         self.player.ultimate_cooldown_ms =
             self.player.ultimate_cooldown_ms.saturating_sub(dt_ms);
 
@@ -787,6 +1210,9 @@ impl GameEngine {
             return;
         }
 
+        // 0. Auto-drink HP Potion when Hero drops below 35% HP (10s cooldown)
+        self.try_auto_drink_potion();
+
         // 1. Spawn monsters
         self.tick_spawner(dt_ms);
 
@@ -818,6 +1244,43 @@ impl GameEngine {
                 };
                 self.player.current_hp = (self.player.current_hp + regen).min(max_hp);
             }
+        }
+    }
+
+    fn try_auto_drink_potion(&mut self) {
+        if self.player.respawn_remaining_ms > 0 || self.player.consumables.potion_cooldown_ms > 0 {
+            return;
+        }
+        let max_hp = self.derived_stats().max_hp;
+        if max_hp <= 0 || self.player.current_hp * 100 >= max_hp * 35 {
+            return;
+        }
+        let use_large = if self.player.current_hp * 100 <= max_hp * 20 {
+            self.player.consumables.large_potions > 0
+        } else {
+            self.player.consumables.small_potions == 0 && self.player.consumables.large_potions > 0
+        };
+
+        if use_large && self.player.consumables.large_potions > 0 {
+            self.player.consumables.large_potions -= 1;
+            self.player.consumables.potion_cooldown_ms = AUTO_POTION_COOLDOWN_MS;
+            let heal = ((max_hp as f32) * 0.75).round().max(45.0) as i32;
+            self.player.current_hp = (self.player.current_hp + heal).min(max_hp);
+            self.pending_events.push(CombatEvent::AutoPotion {
+                heal,
+                x: self.player.x,
+                label: format!("🧪 Tự uống Bình Lớn (+{heal} HP)"),
+            });
+        } else if self.player.consumables.small_potions > 0 {
+            self.player.consumables.small_potions -= 1;
+            self.player.consumables.potion_cooldown_ms = AUTO_POTION_COOLDOWN_MS;
+            let heal = ((max_hp as f32) * 0.40).round().max(25.0) as i32;
+            self.player.current_hp = (self.player.current_hp + heal).min(max_hp);
+            self.pending_events.push(CombatEvent::AutoPotion {
+                heal,
+                x: self.player.x,
+                label: format!("🧪 Tự uống Bình Nhỏ (+{heal} HP)"),
+            });
         }
     }
 
@@ -959,6 +1422,13 @@ impl GameEngine {
         let mut name = def.name.clone();
         let mut trait_opt = None;
 
+        // v3.4 World Boss Power Buff: 3.5x Base HP, 2.0x Base ATK, fortified DEF!
+        if def.is_boss {
+            hp = ((hp as f32) * 3.5).round() as i32;
+            atk = ((atk as f32) * 2.0).round() as i32;
+            mdef = ((mdef as f32) * 1.65).round() as i32 + 12;
+        }
+
         // Scale Treasure Goblin HP modestly with current zone level so it takes real hits to kill
         if def.behavior == MonsterBehavior::Treasure {
             let zone_lvl = self
@@ -1064,6 +1534,8 @@ impl GameEngine {
                 MonsterState::Chase
             },
             is_boss: def.is_boss,
+            boss_phase: 0,
+            boss_enraged: false,
             is_elite,
             elite_trait: trait_opt,
             escape_remaining_ms,
@@ -1077,6 +1549,15 @@ impl GameEngine {
             casting_remaining_ms: 0,
             casting_total_ms: 0,
             casting_target_x: spawn_x,
+            slow_ms: 0,
+            poison_ms: 0,
+            poison_dps: 0,
+            poison_accum_ms: 0,
+            bleed_ms: 0,
+            bleed_stacks: 0,
+            bleed_dps: 0,
+            bleed_accum_ms: 0,
+            armor_break_ms: 0,
         });
 
         spawn_x
@@ -1416,21 +1897,55 @@ impl GameEngine {
                 (target_x + dash_offset).clamp(48.0, (self.playfield_width - 48.0).max(160.0));
         }
 
-        // Apply cooldown scaled by SPD and Cooldown Reduction affix
+        // v3.4 Skill Level (Lv.1..=5: +15% DMG, -5% CD per level) & Weapon-Skill Synergy (-40% if mismatched)
+        let skill_lv = self
+            .player
+            .skill_levels
+            .get(&skill.id)
+            .copied()
+            .unwrap_or(1)
+            .clamp(1, MAX_SKILL_LEVEL);
+        let lv_dmg_mult = 1.0 + 0.15 * ((skill_lv - 1) as f32);
+        let lv_cd_mult = (1.0 - 0.05 * ((skill_lv - 1) as f32)).max(0.70);
+
+        let skill_weapon_matched = if skill.preferred_weapons.is_empty() {
+            true
+        } else {
+            stats
+                .equipped_weapon_type
+                .map(|wt| skill.preferred_weapons.contains(&wt))
+                .unwrap_or(false)
+        };
+        let weapon_synergy_mult = if !stats.weapon_compatible {
+            0.75 // Wrong class already took -65% ATK; also disables skill resonance
+        } else if skill_weapon_matched {
+            1.0
+        } else {
+            0.60 // -40% skill effectiveness when weapon doesn't match skill's preferred_weapons
+        };
+        let ult_mult = if is_ultimate_cast || skill.is_ultimate {
+            stats.ult_damage_mult
+        } else {
+            1.0
+        };
+        let eff_damage_mult = skill.damage_mult * lv_dmg_mult * weapon_synergy_mult * ult_mult;
+        let eff_heal_pct = skill.heal_percent * if skill_weapon_matched { 1.0 } else { 0.60 };
+
+        // Apply cooldown scaled by SPD, Cooldown Reduction affix, and Skill Level
         if !is_ultimate_cast && skill.cooldown_ms > 0 {
             let cdr_mult = 1.0 - stats.cdr;
-            let scaled_cd = ((skill.cooldown_ms as f32) * cdr_mult / stats.speed)
+            let scaled_cd = ((skill.cooldown_ms as f32) * cdr_mult * lv_cd_mult / stats.speed)
                 .round()
-                .max(850.0) as u32;
+                .max(750.0) as u32;
             self.skill_cooldowns.insert(skill.id.clone(), scaled_cd);
             self.player.rage = (self.player.rage + skill.rage_gain * RAGE_GAIN_MULT).min(100.0);
         }
 
-        if skill.heal_percent > 0.0 {
-            let heal = ((stats.max_hp as f32) * skill.heal_percent).round().max(5.0) as i32;
+        if eff_heal_pct > 0.0 {
+            let heal = ((stats.max_hp as f32) * eff_heal_pct).round().max(5.0) as i32;
             self.player.current_hp = (self.player.current_hp + heal).min(stats.max_hp);
             for s in &mut self.summons {
-                let s_heal = ((s.max_hp as f32) * skill.heal_percent).round().max(4.0) as i32;
+                let s_heal = ((s.max_hp as f32) * eff_heal_pct).round().max(4.0) as i32;
                 s.hp = (s.hp + s_heal).min(s.max_hp);
             }
         }
@@ -1454,7 +1969,7 @@ impl GameEngine {
             label: skill.name.clone(),
         });
 
-        if skill.damage_mult > 0.0 && !self.monsters.is_empty() {
+        if eff_damage_mult > 0.0 && !self.monsters.is_empty() {
             let center_x = if skill.vfx_type == "whirlwind" || skill.vfx_type == "holy_aura" {
                 self.player.x
             } else {
@@ -1484,7 +1999,7 @@ impl GameEngine {
                 for uid in &target_uids {
                     self.deal_damage_to_monster(
                         *uid,
-                        stats.atk as f32 * skill.damage_mult,
+                        stats.atk as f32 * eff_damage_mult,
                         stats.crit_rate,
                         stats.crit_damage,
                         stats.lifesteal,
@@ -1517,8 +2032,16 @@ impl GameEngine {
         let spawn_x =
             (self.player.x + offset).clamp(48.0, (self.playfield_width - 48.0).max(160.0));
         let uid = self.alloc_uid();
-        let max_hp = ((stats.max_hp as f32) * hp_mult * mult).round().max(35.0) as i32;
-        let atk = ((stats.atk as f32) * atk_mult * mult).round().max(5.0) as i32;
+        let max_hp = ((stats.max_hp as f32) * hp_mult * mult * stats.summon_hp_mult)
+            .round()
+            .max(35.0) as i32;
+        let atk = ((stats.atk as f32) * atk_mult * mult * stats.summon_atk_mult)
+            .round()
+            .max(5.0) as i32;
+        let eff_cd = ((cd_ms as f32) / stats.summon_speed_mult)
+            .round()
+            .max(380.0) as u32;
+        let eff_speed = speed * (1.0 + (stats.summon_speed_mult - 1.0) * 0.5);
 
         self.summons.push(SummonInstance {
             uid,
@@ -1529,9 +2052,9 @@ impl GameEngine {
             hp: max_hp,
             max_hp,
             atk,
-            move_speed: speed,
+            move_speed: eff_speed,
             attack_range: range,
-            attack_cooldown_ms: cd_ms,
+            attack_cooldown_ms: eff_cd,
             cooldown_remaining_ms: 280,
             remaining_life_ms: life_ms,
             max_life_ms: life_ms,
@@ -1742,20 +2265,28 @@ impl GameEngine {
             return;
         };
 
+        let stats = self.derived_stats();
         let mut rng = rand::thread_rng();
         let is_crit = force_crit || rng.gen::<f32>() < crit_rate;
-        let monster_def = self.monsters[pos].def;
-        let base_dmg = (raw_atk - monster_def as f32 * 0.45).max(raw_atk * 0.25);
+        let mut eff_def = self.monsters[pos].def as f32;
+        if self.monsters[pos].armor_break_ms > 0 {
+            eff_def *= 0.75; // -25% DEF from Armor Break passive
+        }
+        eff_def *= 1.0 - stats.armor_pen;
+        let base_dmg = (raw_atk - eff_def * 0.45).max(raw_atk * 0.25);
         let variance = rng.gen_range(0.92..=1.08);
         let crit_mult = if is_crit { crit_damage } else { 1.0 };
         let damage = (base_dmg * variance * crit_mult).round().max(1.0) as i32;
+
+        if is_crit {
+            self.record_bounty_progress(BountyKind::DealCrits, 1);
+        }
 
         // Apply Lifesteal affix healing
         if lifesteal > 0.0 && self.player.respawn_remaining_ms == 0 {
             let heal = ((damage as f32) * lifesteal).round() as i32;
             if heal > 0 {
-                let max_hp = self.derived_stats().max_hp;
-                self.player.current_hp = (self.player.current_hp + heal).min(max_hp);
+                self.player.current_hp = (self.player.current_hp + heal).min(stats.max_hp);
             }
         }
 
@@ -1771,6 +2302,93 @@ impl GameEngine {
         }
         self.monsters[pos].hp -= remaining_dmg;
         self.monsters[pos].hit_flash_ms = 80;
+
+        // Trigger Weapon Passive (Rare+ weapons when compatible with Class!)
+        let mut chain_lightning_arc: Option<(u64, f32, i32)> = None;
+        if stats.weapon_compatible {
+            if let Some(passive) = stats.equipped_weapon_passive {
+                match passive {
+                    WeaponPassive::BloodCrit => {
+                        if is_crit && self.player.respawn_remaining_ms == 0 {
+                            let heal = ((stats.max_hp as f32) * 0.04).round().max(4.0) as i32;
+                            self.player.current_hp =
+                                (self.player.current_hp + heal).min(stats.max_hp);
+                            self.pending_events.push(CombatEvent::WeaponPassiveProc {
+                                passive,
+                                from_x: mx,
+                                target_x: self.player.x,
+                                label: format!("+{heal} HP"),
+                            });
+                        }
+                    }
+                    WeaponPassive::FrostStrike => {
+                        if rng.gen::<f32>() < 0.36 {
+                            self.monsters[pos].slow_ms = 3200;
+                            self.pending_events.push(CombatEvent::WeaponPassiveProc {
+                                passive,
+                                from_x: self.player.x,
+                                target_x: mx,
+                                label: "❄ Làm chậm".to_string(),
+                            });
+                        }
+                    }
+                    WeaponPassive::VenomEdge => {
+                        if rng.gen::<f32>() < 0.36 {
+                            self.monsters[pos].poison_ms = 3500;
+                            self.monsters[pos].poison_dps =
+                                ((stats.atk as f32) * 0.28).round().max(3.0) as i32;
+                            self.pending_events.push(CombatEvent::WeaponPassiveProc {
+                                passive,
+                                from_x: self.player.x,
+                                target_x: mx,
+                                label: "☠ Trúng độc".to_string(),
+                            });
+                        }
+                    }
+                    WeaponPassive::ArmorBreak => {
+                        if rng.gen::<f32>() < 0.36 {
+                            self.monsters[pos].armor_break_ms = 4000;
+                            self.pending_events.push(CombatEvent::WeaponPassiveProc {
+                                passive,
+                                from_x: self.player.x,
+                                target_x: mx,
+                                label: "🛡 Phá giáp".to_string(),
+                            });
+                        }
+                    }
+                    WeaponPassive::BleedSlash => {
+                        if rng.gen::<f32>() < 0.40 {
+                            let next_stacks = (self.monsters[pos].bleed_stacks + 1).min(5);
+                            self.monsters[pos].bleed_stacks = next_stacks;
+                            self.monsters[pos].bleed_ms = 4000;
+                            self.monsters[pos].bleed_dps =
+                                ((stats.atk as f32) * 0.16 * (next_stacks as f32))
+                                    .round()
+                                    .max(3.0) as i32;
+                            self.pending_events.push(CombatEvent::WeaponPassiveProc {
+                                passive,
+                                from_x: self.player.x,
+                                target_x: mx,
+                                label: format!("🩸 Chảy máu x{next_stacks}"),
+                            });
+                        }
+                    }
+                    WeaponPassive::ChainLightning => {
+                        if rng.gen::<f32>() < 0.34 {
+                            if let Some(other) = self
+                                .monsters
+                                .iter()
+                                .filter(|m| m.uid != target_uid && (m.x - mx).abs() <= 170.0)
+                                .min_by(|a, b| (a.x - mx).abs().total_cmp(&(b.x - mx).abs()))
+                            {
+                                let arc_dmg = ((damage as f32) * 0.45).round().max(2.0) as i32;
+                                chain_lightning_arc = Some((other.uid, other.x, arc_dmg));
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // World bosses resist knockback
         if !self.monsters[pos].is_boss {
@@ -1799,9 +2417,101 @@ impl GameEngine {
             from_click,
         });
 
+        // Check World Boss 2-Phase Combat Transitions if Boss is still alive!
+        let mut boss_phase1_summon: Option<f32> = None;
+        if self.monsters[pos].hp > 0 && self.monsters[pos].is_boss {
+            let max_hp = self.monsters[pos].max_hp.max(1);
+            let cur_hp = self.monsters[pos].hp;
+            let bname = self.monsters[pos].name.clone();
+            let bx = self.monsters[pos].x;
+
+            // Phase 1 (<50% HP): Energy Shield (15% Max HP) + Summon 2 support monsters
+            if self.monsters[pos].boss_phase < 1 && cur_hp * 100 <= max_hp * 50 {
+                let shield_amt = ((max_hp as f32) * 0.15).round().max(40.0) as i32;
+                self.monsters[pos].boss_phase = 1;
+                self.monsters[pos].shield_hp = self.monsters[pos].shield_hp.max(shield_amt);
+                self.monsters[pos].max_shield_hp = self.monsters[pos].max_shield_hp.max(shield_amt);
+                boss_phase1_summon = Some(bx);
+                self.pending_events.push(CombatEvent::BossPhase {
+                    name: bname.clone(),
+                    phase: 1,
+                    x: bx,
+                    label: "🛡 PHASE 2 (<50%): KHIÊN 15% HP & TRIỆU HỒI!".to_string(),
+                });
+            }
+
+            // Phase 2 (<25% HP): Enraged (+40% attack speed, +25% ATK, fiery red aura)
+            if self.monsters[pos].boss_phase < 2 && cur_hp * 100 <= max_hp * 25 {
+                self.monsters[pos].boss_phase = 2;
+                self.monsters[pos].boss_enraged = true;
+                self.monsters[pos].atk =
+                    ((self.monsters[pos].atk as f32) * 1.25).round().max(5.0) as i32;
+                self.monsters[pos].attack_cooldown_ms =
+                    ((self.monsters[pos].attack_cooldown_ms as f32) / 1.40)
+                        .round()
+                        .max(460.0) as u32;
+                self.pending_events.push(CombatEvent::BossPhase {
+                    name: bname,
+                    phase: 2,
+                    x: bx,
+                    label: "🔥 CUỒNG NỘ (<25%): +40% TỐC ĐÁNH +25% ATK!".to_string(),
+                });
+            }
+        }
+
         if self.monsters[pos].hp <= 0 {
             let dead = self.monsters.remove(pos);
             self.handle_monster_killed(dead);
+        }
+
+        // Summon 2 support minions on Boss Phase 1 transition
+        if let Some(bx) = boss_phase1_summon {
+            let zone_mon_id = self
+                .zones_map
+                .get(&self.active_zone_id)
+                .and_then(|z| z.monster_ids.first().cloned());
+            if let Some(mid) = zone_mon_id {
+                if let Some(mdef) = self.monsters_map.get(&mid).cloned() {
+                    let min_x = 48.0_f32;
+                    let max_x = (self.playfield_width - 48.0).max(160.0);
+                    for offset in [-34.0_f32, 34.0_f32] {
+                        if self.monsters.len() < 10 {
+                            self.spawn_monster_from_def(
+                                mdef.clone(),
+                                false,
+                                true,
+                                Some((bx + offset).clamp(min_x, max_x)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Resolve Chain Lightning secondary arc hit safely
+        if let Some((arc_uid, arc_x, arc_dmg)) = chain_lightning_arc {
+            self.pending_events.push(CombatEvent::WeaponPassiveProc {
+                passive: WeaponPassive::ChainLightning,
+                from_x: mx,
+                target_x: arc_x,
+                label: "⚡ Sét lan".to_string(),
+            });
+            if let Some(apos) = self.monsters.iter().position(|m| m.uid == arc_uid) {
+                self.monsters[apos].hp -= arc_dmg;
+                self.monsters[apos].hit_flash_ms = 80;
+                self.pending_events.push(CombatEvent::Damage {
+                    target_uid: Some(arc_uid),
+                    x: arc_x,
+                    amount: arc_dmg,
+                    is_crit: false,
+                    is_player_hit: false,
+                    from_click: false,
+                });
+                if self.monsters[apos].hp <= 0 {
+                    let dead = self.monsters.remove(apos);
+                    self.handle_monster_killed(dead);
+                }
+            }
         }
     }
 
@@ -1864,6 +2574,14 @@ impl GameEngine {
 
     fn handle_monster_killed(&mut self, monster: MonsterInstance) {
         self.player.total_kills += 1;
+        self.record_bounty_progress(BountyKind::KillMonsters, 1);
+        if monster.is_elite {
+            self.record_bounty_progress(BountyKind::KillElites, 1);
+        }
+        if monster.is_boss {
+            self.record_bounty_progress(BountyKind::KillBoss, 1);
+        }
+
         let kill_rage = if monster.is_boss { 40.0 } else { 12.0 } * RAGE_GAIN_MULT;
         self.player.rage = (self.player.rage + kill_rage).min(100.0);
 
@@ -1887,8 +2605,10 @@ impl GameEngine {
 
         let threat_exp = 1.0 + 0.15 * (self.threat_level as f32);
         let dawn_exp = if phase.id == "dawn" { 1.20 } else { 1.0 };
-        let buff_exp = if self.player.buff_remaining_ms > 0 {
-            1.20
+        let buff_exp = if self.player.consumables.atk_buff_remaining_ms > 0
+            || self.player.buff_remaining_ms > 0
+        {
+            1.15
         } else {
             1.0
         };
@@ -1902,6 +2622,14 @@ impl GameEngine {
             1.0
         };
 
+        // v3.4 Economy & Progression Tightening: -55% EXP & -50% Gold from Normal and Elite monsters
+        let v34_exp_scale = if monster.is_boss { 1.0 } else { 0.45 };
+        let v34_gold_scale = if monster.is_boss || monster.behavior == MonsterBehavior::Treasure {
+            1.0
+        } else {
+            0.50
+        };
+
         let def = self.monsters_map.get(&monster.def_id).cloned();
         let mut rng = rand::thread_rng();
 
@@ -1913,15 +2641,25 @@ impl GameEngine {
                     d.gold_min
                 };
                 (
-                    ((d.exp_reward as f32) * exp_mult * threat_exp * dawn_exp * buff_exp * tier_mult)
+                    ((d.exp_reward as f32)
+                        * exp_mult
+                        * threat_exp
+                        * dawn_exp
+                        * buff_exp
+                        * tier_mult
+                        * v34_exp_scale)
                         .round()
                         .max(1.0) as u64,
-                    ((raw_gold as f32) * gold_mult * (1.0 + stats.gold_find) * tier_mult)
+                    ((raw_gold as f32)
+                        * gold_mult
+                        * (1.0 + stats.gold_find)
+                        * tier_mult
+                        * v34_gold_scale)
                         .round()
                         .max(1.0) as u64,
                 )
             }
-            None => (15, 8),
+            None => (7, 4),
         };
 
         self.pending_events.push(CombatEvent::MonsterDied {
@@ -2052,6 +2790,7 @@ impl GameEngine {
         while self.player.exp >= self.player.exp_to_next {
             self.player.exp -= self.player.exp_to_next;
             self.player.level += 1;
+            self.player.skill_points += 1;
             self.player.exp_to_next = Self::exp_curve(self.player.level);
             self.player.base_max_hp += 24;
             self.player.base_atk += 4;
@@ -2068,9 +2807,10 @@ impl GameEngine {
         }
     }
 
-    fn exp_curve(level: u32) -> u64 {
-        let lv = level as f64;
-        (100.0 * lv.powf(1.42)).round() as u64
+    /// v3.4 Exponential EXP curve: required_exp = (150.0 * 1.28_f64.powi(level - 1)) as u64
+    pub fn exp_curve(level: u32) -> u64 {
+        let exp = level.saturating_sub(1).min(80) as i32;
+        (150.0 * 1.28_f64.powi(exp)) as u64
     }
 
     fn tick_monsters(&mut self, dt_ms: u32, dt_sec: f32) {
@@ -2102,12 +2842,54 @@ impl GameEngine {
         let mut incoming_hits: Vec<IncomingHit> = Vec::new();
         let mut completed_casts: Vec<CompletedCast> = Vec::new();
         let mut escaped_uids: Vec<(u64, f32)> = Vec::new();
+        let mut dot_killed_uids: Vec<u64> = Vec::new();
+        let mut dot_damage_events: Vec<(u64, f32, i32)> = Vec::new();
         let mut rng = rand::thread_rng();
 
         for m in &mut self.monsters {
             m.hit_flash_ms = m.hit_flash_ms.saturating_sub(dt_ms);
-            m.cooldown_remaining_ms = m.cooldown_remaining_ms.saturating_sub(dt_ms);
-            m.skill_cooldown_ms = m.skill_cooldown_ms.saturating_sub(dt_ms);
+            m.slow_ms = m.slow_ms.saturating_sub(dt_ms);
+            m.armor_break_ms = m.armor_break_ms.saturating_sub(dt_ms);
+
+            // Frost Strike slows monster attack & movement by 30%
+            let slow_mult = if m.slow_ms > 0 { 0.70_f32 } else { 1.0_f32 };
+            let eff_cd_tick = ((dt_ms as f32) * slow_mult).round().max(1.0) as u32;
+            m.cooldown_remaining_ms = m.cooldown_remaining_ms.saturating_sub(eff_cd_tick);
+            m.skill_cooldown_ms = m.skill_cooldown_ms.saturating_sub(eff_cd_tick);
+
+            // Venom Edge Poison DoT
+            if m.poison_ms > 0 {
+                m.poison_ms = m.poison_ms.saturating_sub(dt_ms);
+                m.poison_accum_ms = m.poison_accum_ms.saturating_add(dt_ms);
+                if m.poison_accum_ms >= 900 {
+                    m.poison_accum_ms = 0;
+                    let dmg = m.poison_dps.max(2);
+                    m.hp -= dmg;
+                    dot_damage_events.push((m.uid, m.x, dmg));
+                }
+            } else {
+                m.poison_accum_ms = 0;
+            }
+
+            // Bleed Slash Stacking Bleed DoT
+            if m.bleed_ms > 0 {
+                m.bleed_ms = m.bleed_ms.saturating_sub(dt_ms);
+                m.bleed_accum_ms = m.bleed_accum_ms.saturating_add(dt_ms);
+                if m.bleed_accum_ms >= 850 {
+                    m.bleed_accum_ms = 0;
+                    let dmg = m.bleed_dps.max(2);
+                    m.hp -= dmg;
+                    dot_damage_events.push((m.uid, m.x, dmg));
+                }
+            } else {
+                m.bleed_stacks = 0;
+                m.bleed_accum_ms = 0;
+            }
+
+            if m.hp <= 0 {
+                dot_killed_uids.push(m.uid);
+                continue;
+            }
 
             // Treasure Goblin flees from hero and escapes after 15s!
             if m.behavior == MonsterBehavior::Treasure {
@@ -2119,7 +2901,7 @@ impl GameEngine {
                     }
                 }
                 let away_dir = if m.x >= hero_x { 1.0 } else { -1.0 };
-                let mut next_x = m.x + away_dir * m.move_speed * dt_sec;
+                let mut next_x = m.x + away_dir * m.move_speed * slow_mult * dt_sec;
                 if next_x <= min_x + 4.0 {
                     next_x = min_x + 4.0;
                     m.facing = Facing::Right;
@@ -2167,7 +2949,9 @@ impl GameEngine {
                     m.casting_total_ms = 0;
                     m.state = MonsterState::Chase;
                     m.skill_cooldown_ms = if m.is_boss {
-                        if m.hp * 2 <= m.max_hp {
+                        if m.boss_enraged {
+                            rng.gen_range(1600..=2600)
+                        } else if m.hp * 2 <= m.max_hp {
                             rng.gen_range(2100..=3400)
                         } else {
                             rng.gen_range(3000..=5000)
@@ -2183,13 +2967,13 @@ impl GameEngine {
 
             // 2. Check if ready to start telegraphing a tiered Monster Skill
             if m.skill_cooldown_ms == 0 && !m.skills.is_empty() {
-                let boss_enraged = m.is_boss && m.hp * 2 <= m.max_hp;
+                let boss_phase_ult_ready = m.is_boss && m.hp * 2 <= m.max_hp;
                 let mut eligible: Vec<&MonsterSkillDef> = Vec::new();
                 for sid in &m.skills {
                     let Some(sk) = self.monster_skills_map.get(sid) else {
                         continue;
                     };
-                    if sk.kind == MonsterSkillKind::BossUltimate && !boss_enraged {
+                    if sk.kind == MonsterSkillKind::BossUltimate && !boss_phase_ult_ready {
                         continue;
                     }
                     if sk.kind == MonsterSkillKind::Shield && m.shield_hp > 0 {
@@ -2201,7 +2985,7 @@ impl GameEngine {
                     let req_range = sk.range.max(m.attack_range + 40.0);
                     if dx.abs() <= req_range {
                         eligible.push(sk);
-                        // Boost Boss Ultimate weight when enraged below 50% HP
+                        // Boost Boss Ultimate weight when below 50% HP
                         if sk.kind == MonsterSkillKind::BossUltimate {
                             eligible.push(sk);
                             eligible.push(sk);
@@ -2231,7 +3015,7 @@ impl GameEngine {
             // 3. Standard Chase & Basic Attack
             if dx.abs() > m.attack_range {
                 m.state = MonsterState::Chase;
-                m.x = (m.x + dx.signum() * m.move_speed * dt_sec).clamp(min_x, max_x);
+                m.x = (m.x + dx.signum() * m.move_speed * slow_mult * dt_sec).clamp(min_x, max_x);
             } else {
                 m.state = MonsterState::Attack;
                 if m.cooldown_remaining_ms == 0 {
@@ -2253,6 +3037,23 @@ impl GameEngine {
                         color: m.tint.clone(),
                     });
                 }
+            }
+        }
+
+        for (uid, mx, dmg) in dot_damage_events {
+            self.pending_events.push(CombatEvent::Damage {
+                target_uid: Some(uid),
+                x: mx,
+                amount: dmg,
+                is_crit: false,
+                is_player_hit: false,
+                from_click: false,
+            });
+        }
+        for uid in dot_killed_uids {
+            if let Some(pos) = self.monsters.iter().position(|m| m.uid == uid) {
+                let dead = self.monsters.remove(pos);
+                self.handle_monster_killed(dead);
             }
         }
 
@@ -2705,7 +3506,7 @@ impl GameEngine {
         }
     }
 
-    pub fn enhance_item(&mut self, instance_id: &str) -> Result<u8, String> {
+    pub fn enhance_item(&mut self, instance_id: &str) -> Result<(u8, bool), String> {
         let Some(idx) = self
             .player
             .inventory
@@ -2715,32 +3516,179 @@ impl GameEngine {
             return Err("Không tìm thấy vật phẩm".to_string());
         };
         let Some(cost) = self.enhance_cost(&self.player.inventory[idx]) else {
-            return Err("Trang bị đã đạt cường hóa tối đa (+10)".to_string());
+            return Err(format!("Trang bị đã đạt cường hóa tối đa (+{MAX_ENHANCE_LEVEL})"));
         };
         if self.player.gold < cost {
             return Err(format!("Thiếu {} Vàng để cường hóa", cost - self.player.gold));
         }
+        let next_lv = self.player.inventory[idx].enhance_level + 1;
+        let rate = Self::enhance_success_rate(next_lv);
         self.player.gold -= cost;
-        self.player.inventory[idx].enhance_level += 1;
-        Ok(self.player.inventory[idx].enhance_level)
+        self.record_bounty_progress(BountyKind::EnhanceGear, 1);
+
+        let success = rate >= 0.999 || rand::thread_rng().gen::<f32>() < rate;
+        if success {
+            self.player.inventory[idx].enhance_level = next_lv;
+        }
+        Ok((self.player.inventory[idx].enhance_level, success))
     }
 
-    pub fn enhance_equipped(&mut self, slot: EquipSlot) -> Result<u8, String> {
+    pub fn enhance_equipped(&mut self, slot: EquipSlot) -> Result<(u8, bool), String> {
         let Some(item_clone) = self.player.equipment.get(slot).clone() else {
             return Err("Ô trang bị đang trống".to_string());
         };
         let Some(cost) = self.enhance_cost(&item_clone) else {
-            return Err("Trang bị đã đạt cường hóa tối đa (+10)".to_string());
+            return Err(format!("Trang bị đã đạt cường hóa tối đa (+{MAX_ENHANCE_LEVEL})"));
         };
         if self.player.gold < cost {
             return Err(format!("Thiếu {} Vàng để cường hóa", cost - self.player.gold));
         }
+        let next_lv = item_clone.enhance_level + 1;
+        let rate = Self::enhance_success_rate(next_lv);
         self.player.gold -= cost;
+        self.record_bounty_progress(BountyKind::EnhanceGear, 1);
+
+        let success = rate >= 0.999 || rand::thread_rng().gen::<f32>() < rate;
         if let Some(eq) = self.player.equipment.get_mut(slot) {
-            eq.enhance_level += 1;
-            return Ok(eq.enhance_level);
+            if success {
+                eq.enhance_level = next_lv;
+            }
+            return Ok((eq.enhance_level, success));
         }
         Err("Không thể cường hóa".to_string())
+    }
+
+    pub fn reforge_item(&mut self, instance_id: &str) -> Result<(), String> {
+        let Some(idx) = self
+            .player
+            .inventory
+            .iter()
+            .position(|i| i.instance_id == instance_id)
+        else {
+            return Err("Không tìm thấy vật phẩm".to_string());
+        };
+        let Some(cost) = self.reforge_cost(&self.player.inventory[idx]) else {
+            return Err("Chỉ có thể Tẩy dòng trang bị bậc Xanh dương (Rare) trở lên".to_string());
+        };
+        if self.player.gold < cost {
+            return Err(format!("Thiếu {} Vàng để Tẩy dòng", cost - self.player.gold));
+        }
+        let item_id = self.player.inventory[idx].item_id.clone();
+        let (rarity, is_weapon, wtype) = self
+            .items_map
+            .get(&item_id)
+            .map(|d| (d.rarity, d.slot == EquipSlot::Weapon, d.weapon_type))
+            .ok_or_else(|| "Dữ liệu vật phẩm không hợp lệ".to_string())?;
+        self.player.gold -= cost;
+        self.player.inventory[idx].affixes = Self::roll_affixes(rarity);
+        if is_weapon {
+            self.player.inventory[idx].weapon_passive = Some(Self::roll_weapon_passive(wtype));
+        }
+        Ok(())
+    }
+
+    pub fn reforge_equipped(&mut self, slot: EquipSlot) -> Result<(), String> {
+        let Some(item_clone) = self.player.equipment.get(slot).clone() else {
+            return Err("Ô trang bị đang trống".to_string());
+        };
+        let Some(cost) = self.reforge_cost(&item_clone) else {
+            return Err("Chỉ có thể Tẩy dòng trang bị bậc Xanh dương (Rare) trở lên".to_string());
+        };
+        if self.player.gold < cost {
+            return Err(format!("Thiếu {} Vàng để Tẩy dòng", cost - self.player.gold));
+        }
+        let (rarity, is_weapon, wtype) = self
+            .items_map
+            .get(&item_clone.item_id)
+            .map(|d| (d.rarity, d.slot == EquipSlot::Weapon, d.weapon_type))
+            .ok_or_else(|| "Dữ liệu vật phẩm không hợp lệ".to_string())?;
+        self.player.gold -= cost;
+        if let Some(eq) = self.player.equipment.get_mut(slot) {
+            eq.affixes = Self::roll_affixes(rarity);
+            if is_weapon {
+                eq.weapon_passive = Some(Self::roll_weapon_passive(wtype));
+            }
+            return Ok(());
+        }
+        Err("Không thể tẩy dòng".to_string())
+    }
+
+    pub fn skill_upgrade_gold_cost(current_level: u8) -> u64 {
+        let lv = current_level.max(1) as f64;
+        (160.0 * 1.9_f64.powf(lv - 1.0)).round() as u64
+    }
+
+    pub fn upgrade_skill(&mut self, skill_id: &str, use_gold: bool) -> Result<u8, String> {
+        if !self.skills_map.contains_key(skill_id) {
+            return Err("Kỹ năng không tồn tại".to_string());
+        }
+        let cur_lv = self
+            .player
+            .skill_levels
+            .get(skill_id)
+            .copied()
+            .unwrap_or(1)
+            .clamp(1, MAX_SKILL_LEVEL);
+        if cur_lv >= MAX_SKILL_LEVEL {
+            return Err(format!("Kỹ năng đã đạt cấp tối đa (Lv.{MAX_SKILL_LEVEL})"));
+        }
+
+        if use_gold {
+            let cost = Self::skill_upgrade_gold_cost(cur_lv);
+            if self.player.gold < cost {
+                return Err(format!("Cần {} Vàng để nâng cấp kỹ năng", cost));
+            }
+            self.player.gold -= cost;
+        } else {
+            if self.player.skill_points == 0 {
+                return Err("Không đủ Điểm Kỹ Năng (SP)! Hãy lên cấp hoặc dùng Vàng.".to_string());
+            }
+            self.player.skill_points -= 1;
+        }
+
+        let next_lv = cur_lv + 1;
+        self.player.skill_levels.insert(skill_id.to_string(), next_lv);
+        Ok(next_lv)
+    }
+
+    pub fn talent_upgrade_gold_cost(current_rank: u8) -> u64 {
+        (110.0 * 1.38_f64.powi(current_rank as i32)).round() as u64
+    }
+
+    pub fn upgrade_talent(&mut self, branch: TalentBranch, use_gold: bool) -> Result<u8, String> {
+        let cur = match branch {
+            TalentBranch::Might => self.player.talents.might,
+            TalentBranch::Vitality => self.player.talents.vitality,
+            TalentBranch::Fortune => self.player.talents.fortune,
+            TalentBranch::Agility => self.player.talents.agility,
+        };
+        if cur >= MAX_TALENT_LEVEL {
+            return Err(format!("Thiên phú đã đạt tối đa ({MAX_TALENT_LEVEL}/{MAX_TALENT_LEVEL})"));
+        }
+
+        if use_gold {
+            let cost = Self::talent_upgrade_gold_cost(cur);
+            if self.player.gold < cost {
+                return Err(format!("Cần {} Vàng để nâng Thiên phú", cost));
+            }
+            self.player.gold -= cost;
+        } else {
+            if self.player.skill_points == 0 {
+                return Err("Không đủ Điểm Kỹ Năng (SP)!".to_string());
+            }
+            self.player.skill_points -= 1;
+        }
+
+        let next = cur + 1;
+        match branch {
+            TalentBranch::Might => self.player.talents.might = next,
+            TalentBranch::Vitality => self.player.talents.vitality = next,
+            TalentBranch::Fortune => self.player.talents.fortune = next,
+            TalentBranch::Agility => self.player.talents.agility = next,
+        }
+        let max_hp = self.derived_stats().max_hp;
+        self.player.current_hp = self.player.current_hp.min(max_hp);
+        Ok(next)
     }
 
     pub fn toggle_lock_item(&mut self, instance_id: &str) -> Result<bool, String> {
@@ -2875,32 +3823,261 @@ impl GameEngine {
         Ok(self.shop_level)
     }
 
-    pub fn buy_potion(&mut self) -> Result<(), String> {
-        if self.player.respawn_remaining_ms > 0 {
-            return Err("Không thể uống máu khi đang chờ hồi sinh".to_string());
-        }
-        let cost = self.shop_potion_cost();
+    pub fn buy_small_potion(&mut self) -> Result<u32, String> {
+        let cost = self.shop_small_potion_cost();
         if self.player.gold < cost {
-            return Err(format!("Cần {} Vàng để mua Bình Máu", cost));
-        }
-        let max_hp = self.derived_stats().max_hp;
-        if self.player.current_hp >= max_hp {
-            return Err("HP đã đầy!".to_string());
+            return Err(format!("Cần {} Vàng để mua Bình Máu Nhỏ", cost));
         }
         self.player.gold -= cost;
-        let heal = ((max_hp as f32) * 0.65).round().max(30.0) as i32;
-        self.player.current_hp = (self.player.current_hp + heal).min(max_hp);
+        self.player.consumables.small_potions =
+            self.player.consumables.small_potions.saturating_add(1);
+        Ok(self.player.consumables.small_potions)
+    }
+
+    pub fn buy_large_potion(&mut self) -> Result<u32, String> {
+        let cost = self.shop_large_potion_cost();
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để mua Bình Máu Lớn", cost));
+        }
+        self.player.gold -= cost;
+        self.player.consumables.large_potions =
+            self.player.consumables.large_potions.saturating_add(1);
+        Ok(self.player.consumables.large_potions)
+    }
+
+    pub fn buy_potion(&mut self) -> Result<(), String> {
+        self.buy_small_potion()?;
         Ok(())
     }
 
     pub fn buy_buff(&mut self) -> Result<(), String> {
         let cost = self.shop_buff_cost();
         if self.player.gold < cost {
-            return Err(format!("Cần {} Vàng để mua Thuốc Cường Lực", cost));
+            return Err(format!("Cần {} Vàng để mua Thuốc Cuồng Lực", cost));
         }
         self.player.gold -= cost;
-        self.player.buff_remaining_ms = 180_000; // 3 minutes
+        self.player.consumables.atk_buff_remaining_ms = ELIXIR_DURATION_MS; // 5 minutes (+25% ATK)
+        self.player.buff_remaining_ms = ELIXIR_DURATION_MS;
         Ok(())
+    }
+
+    pub fn buy_luck_buff(&mut self) -> Result<(), String> {
+        let cost = self.shop_luck_buff_cost();
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để mua Thuốc May Mắn", cost));
+        }
+        self.player.gold -= cost;
+        self.player.consumables.luck_buff_remaining_ms = ELIXIR_DURATION_MS; // 5 minutes (+30% MF)
+        Ok(())
+    }
+
+    pub fn buy_mystery_box(&mut self, class_focused: bool) -> Result<String, String> {
+        if self.player.inventory.len() >= self.player.inventory_capacity {
+            return Err("Kho đồ đã đầy! Hãy mở rộng kho hoặc bán bớt đồ.".to_string());
+        }
+        let cost = self.shop_mystery_box_cost();
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để mở Rương Bí Ẩn", cost));
+        }
+        self.player.gold -= cost;
+        self.grant_mystery_box_item(class_focused)
+    }
+
+    fn grant_mystery_box_item(&mut self, class_focused: bool) -> Result<String, String> {
+        // Mystery Box guarantees at least Uncommon and scales Rare/Epic/Legendary odds with Shop Level!
+        let lv = (self.shop_level.saturating_sub(1)) as f32;
+        let w_leg = (1.5 + lv * 1.45).min(15.0);
+        let w_epi = (8.0 + lv * 3.0).min(34.0);
+        let w_rar = (32.0 + lv * 2.5).min(52.0);
+        let w_unc = (100.0 - w_leg - w_epi - w_rar).max(12.0);
+        let total = w_leg + w_epi + w_rar + w_unc;
+        let mut roll = rand::thread_rng().gen_range(0.0..total);
+        let rarity = if roll < w_leg {
+            ItemRarity::Legendary
+        } else {
+            roll -= w_leg;
+            if roll < w_epi {
+                ItemRarity::Epic
+            } else {
+                roll -= w_epi;
+                if roll < w_rar {
+                    ItemRarity::Rare
+                } else {
+                    ItemRarity::Uncommon
+                }
+            }
+        };
+
+        let prefer = if class_focused {
+            Some(self.player.class_id.as_str())
+        } else {
+            None
+        };
+        let item_id = self
+            .pick_item_id_for_rarity_filtered(rarity, prefer)
+            .ok_or_else(|| "Không tìm thấy trang bị phù hợp".to_string())?;
+        let item_name = self
+            .items_map
+            .get(&item_id)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| item_id.clone());
+        let rolled = self.create_inventory_item(&item_id);
+        let mut label = item_name.clone();
+        self.add_item_or_salvage(rolled, &mut label);
+        Ok(label)
+    }
+
+    // ========================================================================
+    // Bounty Board (Always maintains 3 active random bounties)
+    // ========================================================================
+
+    pub fn ensure_bounties(&mut self) {
+        self.player.bounties.retain(|b| !b.claimed);
+        while self.player.bounties.len() < 3 {
+            let b = self.generate_random_bounty();
+            self.player.bounties.push(b);
+        }
+    }
+
+    fn generate_random_bounty(&mut self) -> BountyQuest {
+        let mut rng = rand::thread_rng();
+        let existing_kinds: HashSet<u8> = self
+            .player
+            .bounties
+            .iter()
+            .map(|b| match b.kind {
+                BountyKind::KillMonsters => 0,
+                BountyKind::KillElites => 1,
+                BountyKind::KillBoss => 2,
+                BountyKind::EnhanceGear => 3,
+                BountyKind::DealCrits => 4,
+            })
+            .collect();
+
+        let candidates = [
+            (0u8, BountyKind::KillMonsters),
+            (1u8, BountyKind::KillElites),
+            (2u8, BountyKind::KillBoss),
+            (3u8, BountyKind::EnhanceGear),
+            (4u8, BountyKind::DealCrits),
+        ];
+        let available: Vec<BountyKind> = candidates
+            .iter()
+            .filter(|(code, _)| !existing_kinds.contains(code))
+            .map(|(_, k)| *k)
+            .collect();
+        let kind = if available.is_empty() {
+            BountyKind::KillMonsters
+        } else {
+            available[rng.gen_range(0..available.len())]
+        };
+
+        let lv = self.player.level.max(1) as u64;
+        let seq = self.next_bounty_seq;
+        self.next_bounty_seq += 1;
+
+        match kind {
+            BountyKind::KillMonsters => {
+                let gold = 140 + lv * 35;
+                BountyQuest {
+                    id: format!("bty_{seq}"),
+                    kind,
+                    title: "Hạ gục 25 quái vật".to_string(),
+                    progress: 0,
+                    target: 25,
+                    reward_kind: BountyRewardKind::Gold,
+                    reward_amount: gold,
+                    reward_label: format!("+{gold} Vàng"),
+                    claimed: false,
+                }
+            }
+            BountyKind::KillElites => BountyQuest {
+                id: format!("bty_{seq}"),
+                kind,
+                title: "Hạ 3 Quái Tinh Anh".to_string(),
+                progress: 0,
+                target: 3,
+                reward_kind: BountyRewardKind::Potions,
+                reward_amount: 3,
+                reward_label: "+3 Bình Máu Lớn".to_string(),
+                claimed: false,
+            },
+            BountyKind::KillBoss => BountyQuest {
+                id: format!("bty_{seq}"),
+                kind,
+                title: "Đánh bại 1 Boss Thế Giới".to_string(),
+                progress: 0,
+                target: 1,
+                reward_kind: BountyRewardKind::MysteryBox,
+                reward_amount: 1,
+                reward_label: "1 Rương Bí Ẩn (Theo Class)".to_string(),
+                claimed: false,
+            },
+            BountyKind::EnhanceGear => {
+                let gold = 180 + lv * 40;
+                BountyQuest {
+                    id: format!("bty_{seq}"),
+                    kind,
+                    title: "Cường hóa trang bị 2 lần".to_string(),
+                    progress: 0,
+                    target: 2,
+                    reward_kind: BountyRewardKind::Gold,
+                    reward_amount: gold,
+                    reward_label: format!("+{gold} Vàng"),
+                    claimed: false,
+                }
+            }
+            BountyKind::DealCrits => BountyQuest {
+                id: format!("bty_{seq}"),
+                kind,
+                title: "Gây 30 đòn Chí mạng".to_string(),
+                progress: 0,
+                target: 30,
+                reward_kind: BountyRewardKind::Potions,
+                reward_amount: 4,
+                reward_label: "+4 Bình Máu Nhỏ".to_string(),
+                claimed: false,
+            },
+        }
+    }
+
+    fn record_bounty_progress(&mut self, kind: BountyKind, delta: u32) {
+        for b in &mut self.player.bounties {
+            if !b.claimed && b.kind == kind && b.progress < b.target {
+                b.progress = (b.progress + delta).min(b.target);
+            }
+        }
+    }
+
+    pub fn claim_bounty(&mut self, bounty_id: &str) -> Result<String, String> {
+        let Some(idx) = self.player.bounties.iter().position(|b| b.id == bounty_id) else {
+            return Err("Nhiệm vụ không tồn tại".to_string());
+        };
+        if self.player.bounties[idx].progress < self.player.bounties[idx].target {
+            return Err("Nhiệm vụ chưa hoàn thành!".to_string());
+        }
+        let b = self.player.bounties.remove(idx);
+        let msg = match b.reward_kind {
+            BountyRewardKind::Gold => {
+                self.player.gold += b.reward_amount;
+                format!("Nhận thưởng +{} Vàng!", b.reward_amount)
+            }
+            BountyRewardKind::Potions => {
+                if b.kind == BountyKind::KillElites {
+                    self.player.consumables.large_potions += b.reward_amount as u32;
+                    format!("Nhận +{} Bình Máu Lớn!", b.reward_amount)
+                } else {
+                    self.player.consumables.small_potions += b.reward_amount as u32;
+                    format!("Nhận +{} Bình Máu Nhỏ!", b.reward_amount)
+                }
+            }
+            BountyRewardKind::MysteryBox => {
+                let item_label = self.grant_mystery_box_item(true)?;
+                format!("Mở Rương Truy Nã: {item_label}!")
+            }
+        };
+        self.ensure_bounties();
+        Ok(msg)
     }
 
     pub fn select_zone(&mut self, zone_id: &str) -> Result<(), String> {
@@ -3025,14 +4202,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_v3_catalog_with_6_biomes_and_31_monsters() {
+    fn loads_v34_catalog_with_40_skills_and_multi_tier_weapons() {
         let engine = GameEngine::new();
         assert_eq!(engine.catalog.zones.len(), 6);
         assert_eq!(engine.catalog.classes.len(), 5);
-        assert_eq!(engine.catalog.skills.len(), 25);
+        assert_eq!(engine.catalog.skills.len(), 40);
         assert!(engine.catalog.monsters.len() >= 31);
-        assert!(engine.catalog.items.len() >= 30);
+        assert!(engine.catalog.items.len() >= 100);
         assert!(engine.catalog.monster_skills.len() >= 30);
+        assert_eq!(engine.player.bounties.len(), 3);
+    }
+
+    #[test]
+    fn wrong_class_weapon_applies_65_percent_damage_penalty() {
+        let mut engine = GameEngine::new();
+        engine.select_class("mage").expect("switch to mage");
+        // Mage holding Knight's wooden_sword -> incompatible!
+        let bad_stats = engine.derived_stats();
+        assert!(!bad_stats.weapon_compatible);
+        assert!(bad_stats.weapon_warning.is_some());
+
+        let staff = engine.create_inventory_item("mage_t1_staff");
+        let staff_id = staff.instance_id.clone();
+        engine.player.inventory.push(staff);
+        engine.equip_item(&staff_id).expect("equip staff");
+        let good_stats = engine.derived_stats();
+        assert!(good_stats.weapon_compatible);
+        assert!(good_stats.atk > bad_stats.atk * 2);
+    }
+
+    #[test]
+    fn exponential_exp_curve_and_boss_2_phase_combat() {
+        assert_eq!(GameEngine::exp_curve(1), 150);
+        assert_eq!(GameEngine::exp_curve(2), (150.0 * 1.28_f64) as u64);
+
+        let mut engine = GameEngine::new();
+        engine.summon_world_boss().expect("summon world boss");
+        let boss_uid = engine.monsters.iter().find(|m| m.is_boss).unwrap().uid;
+        let max_hp = engine.monsters.iter().find(|m| m.uid == boss_uid).unwrap().max_hp;
+        // Deal >50% HP -> triggers Phase 1 shield
+        engine.deal_damage_to_monster(boss_uid, (max_hp as f32) * 0.60, 0.0, 1.5, 0.0, false, false, false);
+        let boss = engine.monsters.iter().find(|m| m.uid == boss_uid).unwrap();
+        assert_eq!(boss.boss_phase, 1);
+        assert!(boss.shield_hp > 0);
     }
 
     #[test]
@@ -3051,22 +4263,27 @@ mod tests {
     }
 
     #[test]
-    fn rare_plus_items_roll_affixes_and_enhance_scales_stats() {
+    fn rare_plus_items_roll_affixes_passives_and_reforge() {
         let mut engine = GameEngine::new();
         engine.player.gold = 5000;
         let rare = engine.create_inventory_item("steel_longsword");
         assert_eq!(rare.affixes.len(), 1);
+        assert!(rare.weapon_passive.is_some());
         let leg = engine.create_inventory_item("dragon_slayer_blade");
         assert_eq!(leg.affixes.len(), 3);
+        assert!(leg.weapon_passive.is_some());
 
         let id = rare.instance_id.clone();
         engine.player.inventory.push(rare);
         engine.equip_item(&id).expect("equip rare");
         let atk_before = engine.derived_stats().atk;
-        engine
+        let (lv, ok) = engine
             .enhance_equipped(EquipSlot::Weapon)
             .expect("enhance +1");
+        assert!(ok && lv == 1);
         assert!(engine.derived_stats().atk > atk_before);
+
+        engine.reforge_equipped(EquipSlot::Weapon).expect("reforge weapon");
     }
 
     #[test]
@@ -3111,11 +4328,9 @@ mod tests {
         assert_eq!(engine.player.ultimate_cooldown_ms, ULTIMATE_HARD_COOLDOWN_MS);
         assert_eq!(engine.player.rage, 0.0);
 
-        // Even if rage is refilled immediately, hard 60s cooldown blocks casting
         engine.player.rage = 100.0;
         assert!(engine.cast_ultimate().is_err());
 
-        // After 60 seconds tick down, ultimate can be cast again
         engine.tick(ULTIMATE_HARD_COOLDOWN_MS);
         assert_eq!(engine.player.ultimate_cooldown_ms, 0);
         engine.player.rage = 100.0;

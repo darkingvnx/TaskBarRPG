@@ -3,7 +3,7 @@
     "id": "knight_slash",
     "class_id": "knight",
     "name": "Trảm Quang",
-    "description": "Chém ra luồng kiếm khí hoàng kim gây 155% ATK sát thương lên mục tiêu phía trước.",
+    "description": "Chém ra luồng kiếm khí hoàng kim gây 155% ATK lên mục tiêu phía trước.",
     "is_ultimate": false,
     "cooldown_ms": 3000,
     "damage_mult": 1.55,
@@ -13,7 +13,11 @@
     "heal_percent": 0.0,
     "rage_gain": 16.0,
     "vfx_type": "slash_wave",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "sword",
+      "greatsword"
+    ]
   },
   {
     "id": "knight_shield_bash",
@@ -29,23 +33,31 @@
     "heal_percent": 0.08,
     "rage_gain": 18.0,
     "vfx_type": "shield_bash",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "sword",
+      "spear"
+    ]
   },
   {
     "id": "knight_whirlwind",
     "class_id": "knight",
     "name": "Bão Kiếm",
-    "description": "Xoay tròn thanh đại kiếm chém toàn bộ quái xung quanh gây 130% ATK x2 lượt.",
+    "description": "Xoay tròn thanh đại kiếm chém toàn bộ quái xung quanh gây 85% ATK x2 lượt.",
     "is_ultimate": false,
     "cooldown_ms": 5200,
-    "damage_mult": 0.8,
+    "damage_mult": 0.85,
     "aoe_radius": 96.0,
     "hits": 2,
     "guaranteed_crit": false,
     "heal_percent": 0.0,
     "rage_gain": 20.0,
     "vfx_type": "whirlwind",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "greatsword",
+      "sword"
+    ]
   },
   {
     "id": "knight_holy_guard",
@@ -61,25 +73,87 @@
     "heal_percent": 0.18,
     "rage_gain": 15.0,
     "vfx_type": "holy_aura",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": []
+  },
+  {
+    "id": "knight_heavy_cleave",
+    "class_id": "knight",
+    "name": "Trọng Trảm Phá Giáp",
+    "description": "Bổ mạnh Trọng Kiếm xuống đất gây 215% ATK và chấn động quái phía trước.",
+    "is_ultimate": false,
+    "cooldown_ms": 4800,
+    "damage_mult": 2.15,
+    "aoe_radius": 66.0,
+    "hits": 1,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 22.0,
+    "vfx_type": "slash_wave",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "greatsword"
+    ]
+  },
+  {
+    "id": "knight_lance_thrust",
+    "class_id": "knight",
+    "name": "Long Thương Xuyên Kích",
+    "description": "Đâm liên hoàn 2 mũi thương tầm xa xuyên giáp gây 105% ATK x2.",
+    "is_ultimate": false,
+    "cooldown_ms": 3800,
+    "damage_mult": 1.05,
+    "aoe_radius": 82.0,
+    "hits": 2,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 19.0,
+    "vfx_type": "slash_wave",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "spear"
+    ]
   },
   {
     "id": "knight_ult_judgment",
     "class_id": "knight",
     "name": "Thánh Kiếm Giáng Lâm",
-    "description": "[Chiêu Cuối] Thanh thánh kiếm ánh sáng khổng lồ giáng từ đỉnh màn hình gây 380% ATK diện rộng, tạo sóng xung kích và hồi 25% HP.",
+    "description": "[Chiêu Cuối] Thánh kiếm ánh sáng khổng lồ giáng từ đỉnh màn hình gây 380% ATK diện rộng và hồi 25% HP.",
     "is_ultimate": true,
     "cooldown_ms": 0,
     "damage_mult": 3.8,
-    "aoe_radius": 240.0,
+    "aoe_radius": 260.0,
     "hits": 1,
     "guaranteed_crit": true,
     "heal_percent": 0.25,
     "rage_gain": 0.0,
     "vfx_type": "ult_judgment",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "sword",
+      "greatsword"
+    ]
   },
-
+  {
+    "id": "knight_ult_valkyrie_spear",
+    "class_id": "knight",
+    "name": "Thiên Thương Phán Quyết",
+    "description": "[Chiêu Cuối] Triệu gọi bão thương ánh sáng xuyên phá toàn bộ kẻ địch 210% ATK x2 chí mạng.",
+    "is_ultimate": true,
+    "cooldown_ms": 0,
+    "damage_mult": 2.1,
+    "aoe_radius": 9999.0,
+    "hits": 2,
+    "guaranteed_crit": true,
+    "heal_percent": 0.15,
+    "rage_gain": 0.0,
+    "vfx_type": "ult_judgment",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "spear",
+      "greatsword"
+    ]
+  },
   {
     "id": "archer_pierce",
     "class_id": "archer",
@@ -94,7 +168,11 @@
     "heal_percent": 0.0,
     "rage_gain": 16.0,
     "vfx_type": "arrow_pierce",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "longbow",
+      "crossbow"
+    ]
   },
   {
     "id": "archer_multishot",
@@ -110,7 +188,11 @@
     "heal_percent": 0.0,
     "rage_gain": 20.0,
     "vfx_type": "arrow_multi",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "twin_bow",
+      "longbow"
+    ]
   },
   {
     "id": "archer_frost_arrow",
@@ -126,41 +208,110 @@
     "heal_percent": 0.0,
     "rage_gain": 17.0,
     "vfx_type": "ice_arrow",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "longbow",
+      "crossbow"
+    ]
   },
   {
     "id": "archer_wind_step",
     "class_id": "archer",
     "name": "Phong Tiễn Chí Mạng",
-    "description": "Bắn mũi tên gió sắc lẹm chắc chắn bạo kích gây 140% ATK.",
+    "description": "Bắn mũi tên gió sắc lẹm chắc chắn bạo kích gây 145% ATK.",
     "is_ultimate": false,
     "cooldown_ms": 5400,
-    "damage_mult": 1.4,
+    "damage_mult": 1.45,
     "aoe_radius": 40.0,
     "hits": 1,
     "guaranteed_crit": true,
     "heal_percent": 0.0,
     "rage_gain": 18.0,
     "vfx_type": "wind_arrow",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "longbow",
+      "twin_bow"
+    ]
+  },
+  {
+    "id": "archer_heavy_bolt",
+    "class_id": "archer",
+    "name": "Trọng Tiễn Nỏ Thần",
+    "description": "Bắn mũi tên Nỏ hạng nặng xuyên thủng giáp Boss gây 220% ATK.",
+    "is_ultimate": false,
+    "cooldown_ms": 4500,
+    "damage_mult": 2.2,
+    "aoe_radius": 52.0,
+    "hits": 1,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 20.0,
+    "vfx_type": "arrow_pierce",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "crossbow"
+    ]
+  },
+  {
+    "id": "archer_twin_barrage",
+    "class_id": "archer",
+    "name": "Song Cung Liên Xạ",
+    "description": "Xả 4 phát bắn siêu tốc liên tiếp bằng Song Cung gây 58% ATK x4.",
+    "is_ultimate": false,
+    "cooldown_ms": 3400,
+    "damage_mult": 0.58,
+    "aoe_radius": 92.0,
+    "hits": 4,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 21.0,
+    "vfx_type": "arrow_multi",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "twin_bow"
+    ]
   },
   {
     "id": "archer_ult_rain",
     "class_id": "archer",
-    "name": "Mưa Tên Hủy Diệt",
-    "description": "[Chiêu Cuối] Hàng chục mũi tên ánh sáng lao chéo từ đỉnh màn hình cắm dày đặc xuống Taskbar gây 175% ATK x2 đợt chí mạng.",
+    "name": "Mưa Tên Xuyên Phá",
+    "description": "[Chiêu Cuối] Hàng chục mũi tên ánh sáng lao chéo từ đỉnh màn hình gây 180% ATK x2 chí mạng.",
     "is_ultimate": true,
     "cooldown_ms": 0,
-    "damage_mult": 1.75,
+    "damage_mult": 1.8,
     "aoe_radius": 9999.0,
     "hits": 2,
     "guaranteed_crit": true,
     "heal_percent": 0.0,
     "rage_gain": 0.0,
     "vfx_type": "ult_arrow_rain",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "longbow",
+      "crossbow"
+    ]
   },
-
+  {
+    "id": "archer_ult_tempest",
+    "class_id": "archer",
+    "name": "Bão Tiễn Thần Tốc",
+    "description": "[Chiêu Cuối] Xả 3 đợt mưa tên ánh sáng liên hoàn toàn màn hình gây 130% ATK x3 chí mạng.",
+    "is_ultimate": true,
+    "cooldown_ms": 0,
+    "damage_mult": 1.3,
+    "aoe_radius": 9999.0,
+    "hits": 3,
+    "guaranteed_crit": true,
+    "heal_percent": 0.05,
+    "rage_gain": 0.0,
+    "vfx_type": "ult_arrow_rain",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "twin_bow",
+      "longbow"
+    ]
+  },
   {
     "id": "mage_fireball",
     "class_id": "mage",
@@ -175,23 +326,31 @@
     "heal_percent": 0.0,
     "rage_gain": 17.0,
     "vfx_type": "fireball",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "staff",
+      "grimoire"
+    ]
   },
   {
     "id": "mage_lightning",
     "class_id": "mage",
-    "name": "Thiên Lôi",
-    "description": "Triệu hồi tia sét zic-zac giáng thẳng từ đỉnh màn hình gây 195% ATK sát thương cực mạnh.",
+    "name": "Bão Sét Thiên Lôi",
+    "description": "Triệu hồi tia sét zic-zac giáng xuống gây 195% ATK cực mạnh.",
     "is_ultimate": false,
     "cooldown_ms": 4200,
     "damage_mult": 1.95,
-    "aoe_radius": 58.0,
+    "aoe_radius": 62.0,
     "hits": 1,
     "guaranteed_crit": false,
     "heal_percent": 0.0,
     "rage_gain": 19.0,
     "vfx_type": "lightning",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "staff",
+      "wand"
+    ]
   },
   {
     "id": "mage_frost_nova",
@@ -207,7 +366,11 @@
     "heal_percent": 0.06,
     "rage_gain": 18.0,
     "vfx_type": "frost_nova",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "staff",
+      "grimoire"
+    ]
   },
   {
     "id": "mage_arcane_missiles",
@@ -215,7 +378,7 @@
     "name": "Đạn Ma Pháp",
     "description": "Phóng 3 tia năng lượng bí thuật tự tìm quái gây 75% ATK mỗi tia.",
     "is_ultimate": false,
-    "cooldown_ms": 3600,
+    "cooldown_ms": 3400,
     "damage_mult": 0.75,
     "aoe_radius": 160.0,
     "hits": 3,
@@ -223,13 +386,55 @@
     "heal_percent": 0.0,
     "rage_gain": 18.0,
     "vfx_type": "arcane_bolt",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "wand"
+    ]
+  },
+  {
+    "id": "mage_chain_spark",
+    "class_id": "mage",
+    "name": "Hồ Quang Liên Hoàn",
+    "description": "Vung Đũa Phép phóng 2 tia chớp cực nhanh gây 105% ATK x2 diện rộng.",
+    "is_ultimate": false,
+    "cooldown_ms": 3200,
+    "damage_mult": 1.05,
+    "aoe_radius": 135.0,
+    "hits": 2,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 19.0,
+    "vfx_type": "lightning",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "wand",
+      "staff"
+    ]
+  },
+  {
+    "id": "mage_forbidden_seal",
+    "class_id": "mage",
+    "name": "Ấn Chú Cấm Thư",
+    "description": "Mở Sách Phép kích nổ ấn chú cổ đại gây 210% ATK và tích mạnh thanh Nộ.",
+    "is_ultimate": false,
+    "cooldown_ms": 5200,
+    "damage_mult": 2.1,
+    "aoe_radius": 96.0,
+    "hits": 1,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 28.0,
+    "vfx_type": "fireball",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "grimoire"
+    ]
   },
   {
     "id": "mage_ult_meteor",
     "class_id": "mage",
     "name": "Thiên Thạch & Bão Sét",
-    "description": "[Chiêu Cuối] Kéo thiên thạch rực lửa kèm bão sét từ mép trên màn hình giáng xuống gây 410% ATK toàn bản đồ.",
+    "description": "[Chiêu Cuối] Kéo thiên thạch rực lửa kèm bão sét giáng xuống gây 410% ATK toàn bản đồ.",
     "is_ultimate": true,
     "cooldown_ms": 0,
     "damage_mult": 4.1,
@@ -239,9 +444,32 @@
     "heal_percent": 0.0,
     "rage_gain": 0.0,
     "vfx_type": "ult_meteor",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "staff",
+      "grimoire"
+    ]
   },
-
+  {
+    "id": "mage_ult_starfall",
+    "class_id": "mage",
+    "name": "Tinh Tú Hủy Diệt",
+    "description": "[Chiêu Cuối] Giải phóng 2 đợt mưa sao băng bí thuật gây 220% ATK x2 chí mạng toàn màn hình.",
+    "is_ultimate": true,
+    "cooldown_ms": 0,
+    "damage_mult": 2.2,
+    "aoe_radius": 9999.0,
+    "hits": 2,
+    "guaranteed_crit": true,
+    "heal_percent": 0.08,
+    "rage_gain": 0.0,
+    "vfx_type": "ult_meteor",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "grimoire",
+      "wand"
+    ]
+  },
   {
     "id": "assassin_shadow_strike",
     "class_id": "assassin",
@@ -256,7 +484,11 @@
     "heal_percent": 0.0,
     "rage_gain": 18.0,
     "vfx_type": "shadow_clone",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "dagger",
+      "twin_blades"
+    ]
   },
   {
     "id": "assassin_fan_knives",
@@ -272,29 +504,36 @@
     "heal_percent": 0.0,
     "rage_gain": 18.0,
     "vfx_type": "dagger_fan",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "dagger"
+    ]
   },
   {
     "id": "assassin_venom_cut",
     "class_id": "assassin",
-    "name": "Độc Trảm Song Đao",
-    "description": "Chém liên hoàn 2 nhát tẩm độc gây 95% ATK x2 và hồi 5% HP hút máu.",
+    "name": "Liên Hoàn Đâm",
+    "description": "Đâm chém liên hoàn 3 nhát tẩm độc gây 74% ATK x3 và hồi 5% HP hút máu.",
     "is_ultimate": false,
-    "cooldown_ms": 4400,
-    "damage_mult": 0.95,
+    "cooldown_ms": 4200,
+    "damage_mult": 0.74,
     "aoe_radius": 48.0,
-    "hits": 2,
+    "hits": 3,
     "guaranteed_crit": false,
     "heal_percent": 0.05,
-    "rage_gain": 19.0,
+    "rage_gain": 20.0,
     "vfx_type": "venom_slash",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "dagger",
+      "twin_blades"
+    ]
   },
   {
     "id": "assassin_mirage",
     "class_id": "assassin",
     "name": "Phân Thân Ảo Ảnh",
-    "description": "Tạo phân thân bóng đêm đồng thời đâm xuyên mục tiêu gây 185% ATK.",
+    "description": "Tạo phân thân bóng đêm đồng thời đâm xuyên mục tiêu gây 185% ATK chí mạng.",
     "is_ultimate": false,
     "cooldown_ms": 5000,
     "damage_mult": 1.85,
@@ -304,13 +543,55 @@
     "heal_percent": 0.0,
     "rage_gain": 20.0,
     "vfx_type": "shadow_clone",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "twin_blades",
+      "katana"
+    ]
+  },
+  {
+    "id": "assassin_iaido_bleed",
+    "class_id": "assassin",
+    "name": "Cư Hợp Huyết Trảm",
+    "description": "Rút Katana chém ngang cực nhanh gây 205% ATK bạo kích và xuất huyết sâu.",
+    "is_ultimate": false,
+    "cooldown_ms": 4400,
+    "damage_mult": 2.05,
+    "aoe_radius": 78.0,
+    "hits": 1,
+    "guaranteed_crit": true,
+    "heal_percent": 0.0,
+    "rage_gain": 20.0,
+    "vfx_type": "slash_wave",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "katana"
+    ]
+  },
+  {
+    "id": "assassin_twin_cyclone",
+    "class_id": "assassin",
+    "name": "Song Đao Loạn Vũ",
+    "description": "Xoay Song Đao chém 4 nhát cực nhanh gây 58% ATK x4 diện rộng.",
+    "is_ultimate": false,
+    "cooldown_ms": 4600,
+    "damage_mult": 0.58,
+    "aoe_radius": 88.0,
+    "hits": 4,
+    "guaranteed_crit": false,
+    "heal_percent": 0.04,
+    "rage_gain": 22.0,
+    "vfx_type": "whirlwind",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "twin_blades"
+    ]
   },
   {
     "id": "assassin_ult_phantom",
     "class_id": "assassin",
     "name": "Vũ Điệu Bóng Đêm",
-    "description": "[Chiêu Cuối] Loạt đường chém tím trắng cắt ngang dọc toàn vùng trên Taskbar hội tụ vào mọi kẻ địch gây 195% ATK x2 chí mạng.",
+    "description": "[Chiêu Cuối] Loạt đường chém tím trắng hội tụ vào mọi kẻ địch gây 195% ATK x2 chí mạng.",
     "is_ultimate": true,
     "cooldown_ms": 0,
     "damage_mult": 1.95,
@@ -320,9 +601,31 @@
     "heal_percent": 0.1,
     "rage_gain": 0.0,
     "vfx_type": "ult_phantom",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "dagger",
+      "twin_blades"
+    ]
   },
-
+  {
+    "id": "assassin_ult_blood_moon",
+    "class_id": "assassin",
+    "name": "Huyết Nguyệt Nhất Trảm",
+    "description": "[Chiêu Cuối] Nhát rút kiếm Katana tối thượng chém đôi chiến trường gây 425% ATK chí mạng và hồi 15% HP.",
+    "is_ultimate": true,
+    "cooldown_ms": 0,
+    "damage_mult": 4.25,
+    "aoe_radius": 9999.0,
+    "hits": 1,
+    "guaranteed_crit": true,
+    "heal_percent": 0.15,
+    "rage_gain": 0.0,
+    "vfx_type": "ult_phantom",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "katana"
+    ]
+  },
   {
     "id": "summoner_wolf",
     "class_id": "summoner",
@@ -337,7 +640,11 @@
     "heal_percent": 0.0,
     "rage_gain": 18.0,
     "vfx_type": "summon_circle",
-    "summon_kind": "wolf"
+    "summon_kind": "wolf",
+    "preferred_weapons": [
+      "spirit_bell",
+      "scepter"
+    ]
   },
   {
     "id": "summoner_spirit",
@@ -353,7 +660,11 @@
     "heal_percent": 0.0,
     "rage_gain": 18.0,
     "vfx_type": "summon_circle",
-    "summon_kind": "spirit"
+    "summon_kind": "spirit",
+    "preferred_weapons": [
+      "ancient_tome",
+      "spirit_bell"
+    ]
   },
   {
     "id": "summoner_golem",
@@ -369,7 +680,10 @@
     "heal_percent": 0.0,
     "rage_gain": 20.0,
     "vfx_type": "summon_circle",
-    "summon_kind": "golem"
+    "summon_kind": "golem",
+    "preferred_weapons": [
+      "scepter"
+    ]
   },
   {
     "id": "summoner_soul_bolt",
@@ -385,13 +699,55 @@
     "heal_percent": 0.1,
     "rage_gain": 17.0,
     "vfx_type": "soul_bolt",
-    "summon_kind": null
+    "summon_kind": null,
+    "preferred_weapons": [
+      "ancient_tome",
+      "scepter"
+    ]
+  },
+  {
+    "id": "summoner_bell_frenzy",
+    "class_id": "summoner",
+    "name": "Linh Chung Cuồng Tốc",
+    "description": "Rung Chuông Linh Hồn gây 140% ATK diện rộng và hồi 14% HP cho toàn đội triệu hồi.",
+    "is_ultimate": false,
+    "cooldown_ms": 4800,
+    "damage_mult": 1.4,
+    "aoe_radius": 110.0,
+    "hits": 1,
+    "guaranteed_crit": false,
+    "heal_percent": 0.14,
+    "rage_gain": 20.0,
+    "vfx_type": "holy_aura",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "spirit_bell"
+    ]
+  },
+  {
+    "id": "summoner_soul_nova",
+    "class_id": "summoner",
+    "name": "Cổ Thư Bộc Phá",
+    "description": "Giải phóng năng lượng Cổ Thư nổ tung 2 đợt gây 100% ATK x2 lên mọi quái gần.",
+    "is_ultimate": false,
+    "cooldown_ms": 4400,
+    "damage_mult": 1.0,
+    "aoe_radius": 125.0,
+    "hits": 2,
+    "guaranteed_crit": false,
+    "heal_percent": 0.0,
+    "rage_gain": 20.0,
+    "vfx_type": "arcane_bolt",
+    "summon_kind": null,
+    "preferred_weapons": [
+      "ancient_tome"
+    ]
   },
   {
     "id": "summoner_ult_legion",
     "class_id": "summoner",
     "name": "Cổ Thần Golem",
-    "description": "[Chiêu Cuối] Mở vòng tròn ma pháp giữa màn hình triệu hồi Cổ Thần Golem cùng Sói & Tinh Linh cường hóa, gây 290% ATK toàn bản đồ.",
+    "description": "[Chiêu Cuối] Triệu hồi Cổ Thần Golem cùng Sói & Tinh Linh cường hóa, gây 290% ATK toàn bản đồ.",
     "is_ultimate": true,
     "cooldown_ms": 0,
     "damage_mult": 2.9,
@@ -401,6 +757,30 @@
     "heal_percent": 0.15,
     "rage_gain": 0.0,
     "vfx_type": "ult_summon",
-    "summon_kind": "all"
+    "summon_kind": "all",
+    "preferred_weapons": [
+      "scepter",
+      "spirit_bell"
+    ]
+  },
+  {
+    "id": "summoner_ult_astral",
+    "class_id": "summoner",
+    "name": "Vạn Linh Tận Diệt",
+    "description": "[Chiêu Cuối] Mở Cổ Thư triệu gọi đại quân linh hồn oanh kích 190% ATK x2 toàn màn hình & hồi 20% HP.",
+    "is_ultimate": true,
+    "cooldown_ms": 0,
+    "damage_mult": 1.9,
+    "aoe_radius": 9999.0,
+    "hits": 2,
+    "guaranteed_crit": true,
+    "heal_percent": 0.2,
+    "rage_gain": 0.0,
+    "vfx_type": "ult_summon",
+    "summon_kind": "all",
+    "preferred_weapons": [
+      "ancient_tome",
+      "spirit_bell"
+    ]
   }
 ]

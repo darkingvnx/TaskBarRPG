@@ -24,6 +24,74 @@ pub enum ItemRarity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum WeaponType {
+    // Knight
+    Sword,
+    Greatsword,
+    Spear,
+    // Archer
+    Longbow,
+    Crossbow,
+    TwinBow,
+    // Mage
+    Staff,
+    Wand,
+    Grimoire,
+    // Assassin
+    Dagger,
+    TwinBlades,
+    Katana,
+    // Summoner
+    Scepter,
+    SpiritBell,
+    AncientTome,
+}
+
+impl WeaponType {
+    pub fn owner_class(self) -> &'static str {
+        match self {
+            WeaponType::Sword | WeaponType::Greatsword | WeaponType::Spear => "knight",
+            WeaponType::Longbow | WeaponType::Crossbow | WeaponType::TwinBow => "archer",
+            WeaponType::Staff | WeaponType::Wand | WeaponType::Grimoire => "mage",
+            WeaponType::Dagger | WeaponType::TwinBlades | WeaponType::Katana => "assassin",
+            WeaponType::Scepter | WeaponType::SpiritBell | WeaponType::AncientTome => "summoner",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WeaponType::Sword => "Kiếm",
+            WeaponType::Greatsword => "Trọng Kiếm",
+            WeaponType::Spear => "Thương",
+            WeaponType::Longbow => "Trường Cung",
+            WeaponType::Crossbow => "Nỏ",
+            WeaponType::TwinBow => "Song Cung",
+            WeaponType::Staff => "Trượng",
+            WeaponType::Wand => "Đũa Phép",
+            WeaponType::Grimoire => "Sách Phép",
+            WeaponType::Dagger => "Dao Găm",
+            WeaponType::TwinBlades => "Song Đao",
+            WeaponType::Katana => "Kiếm Nhật",
+            WeaponType::Scepter => "Quyền Trượng",
+            WeaponType::SpiritBell => "Chuông Linh Hồn",
+            WeaponType::AncientTome => "Cổ Thư",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeaponPassive {
+    FrostStrike,
+    VenomEdge,
+    ChainLightning,
+    BloodCrit,
+    ArmorBreak,
+    BleedSlash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AffixKind {
     Lifesteal,
     AttackSpeed,
@@ -115,6 +183,14 @@ fn default_element() -> String {
     "nature".to_string()
 }
 
+fn default_tier() -> u8 {
+    1
+}
+
+fn default_req_level() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EliteTrait {
@@ -157,6 +233,16 @@ pub struct ItemDef {
     pub tint: String,
     pub slot: EquipSlot,
     pub rarity: ItemRarity,
+    #[serde(default = "default_tier")]
+    pub tier: u8,
+    #[serde(default = "default_req_level")]
+    pub req_level: u32,
+    #[serde(default)]
+    pub weapon_type: Option<WeaponType>,
+    #[serde(default)]
+    pub class_req: Option<String>,
+    #[serde(default)]
+    pub set_id: Option<String>,
     pub atk_bonus: i32,
     pub def_bonus: i32,
     pub hp_bonus: i32,
@@ -227,6 +313,8 @@ pub struct SkillDef {
     pub rage_gain: f32,
     pub vfx_type: String,
     pub summon_kind: Option<String>,
+    #[serde(default)]
+    pub preferred_weapons: Vec<WeaponType>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -254,6 +342,8 @@ pub struct InventoryItem {
     pub enhance_level: u8,
     #[serde(default)]
     pub affixes: Vec<ItemAffix>,
+    #[serde(default)]
+    pub weapon_passive: Option<WeaponPassive>,
     #[serde(default)]
     pub locked: bool,
 }
@@ -312,6 +402,83 @@ impl EquipmentSlots {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetBonusStatus {
+    pub set_id: String,
+    pub name: String,
+    pub count: u8,
+    pub bonus_2_active: bool,
+    pub bonus_4_active: bool,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TalentLevels {
+    #[serde(default)]
+    pub might: u8,
+    #[serde(default)]
+    pub vitality: u8,
+    #[serde(default)]
+    pub fortune: u8,
+    #[serde(default)]
+    pub agility: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TalentBranch {
+    Might,
+    Vitality,
+    Fortune,
+    Agility,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConsumableBag {
+    #[serde(default)]
+    pub small_potions: u32,
+    #[serde(default)]
+    pub large_potions: u32,
+    #[serde(default)]
+    pub potion_cooldown_ms: u32,
+    #[serde(default)]
+    pub atk_buff_remaining_ms: u32,
+    #[serde(default)]
+    pub luck_buff_remaining_ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BountyKind {
+    KillMonsters,
+    KillElites,
+    KillBoss,
+    EnhanceGear,
+    DealCrits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BountyRewardKind {
+    Gold,
+    Potions,
+    MysteryBox,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BountyQuest {
+    pub id: String,
+    pub kind: BountyKind,
+    pub title: String,
+    pub progress: u32,
+    pub target: u32,
+    pub reward_kind: BountyRewardKind,
+    pub reward_amount: u64,
+    pub reward_label: String,
+    #[serde(default)]
+    pub claimed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DerivedStats {
     pub max_hp: i32,
     pub atk: i32,
@@ -324,6 +491,18 @@ pub struct DerivedStats {
     pub gold_find: f32,
     pub magic_find: f32,
     pub cdr: f32,
+    pub weapon_compatible: bool,
+    pub weapon_warning: Option<String>,
+    pub weapon_resonance: Option<String>,
+    pub equipped_weapon_type: Option<WeaponType>,
+    pub equipped_weapon_passive: Option<WeaponPassive>,
+    pub equipped_weapon_enhance: u8,
+    pub active_sets: Vec<SetBonusStatus>,
+    pub ult_damage_mult: f32,
+    pub summon_hp_mult: f32,
+    pub summon_speed_mult: f32,
+    pub summon_atk_mult: f32,
+    pub armor_pen: f32,
 }
 
 fn default_class_id() -> String {
@@ -369,6 +548,16 @@ pub struct PlayerState {
     #[serde(default)]
     pub class_loadouts: HashMap<String, SkillLoadout>,
     #[serde(default)]
+    pub skill_points: u32,
+    #[serde(default)]
+    pub skill_levels: HashMap<String, u8>,
+    #[serde(default)]
+    pub talents: TalentLevels,
+    #[serde(default)]
+    pub consumables: ConsumableBag,
+    #[serde(default)]
+    pub bounties: Vec<BountyQuest>,
+    #[serde(default)]
     pub buff_remaining_ms: u32,
     #[serde(default)]
     pub respawn_remaining_ms: u32,
@@ -383,7 +572,7 @@ impl Default for PlayerState {
             class_id: default_class_id(),
             level: 1,
             exp: 0,
-            exp_to_next: 100,
+            exp_to_next: 150,
             gold: 80,
             current_hp: 150,
             rage: 0.0,
@@ -401,6 +590,17 @@ impl Default for PlayerState {
             inventory: Vec::new(),
             inventory_capacity: default_inventory_capacity(),
             class_loadouts: HashMap::new(),
+            skill_points: 0,
+            skill_levels: HashMap::new(),
+            talents: TalentLevels::default(),
+            consumables: ConsumableBag {
+                small_potions: 2,
+                large_potions: 0,
+                potion_cooldown_ms: 0,
+                atk_buff_remaining_ms: 0,
+                luck_buff_remaining_ms: 0,
+            },
+            bounties: Vec::new(),
             buff_remaining_ms: 0,
             respawn_remaining_ms: 0,
             total_kills: 0,
@@ -455,6 +655,8 @@ pub struct MonsterInstance {
     pub hit_flash_ms: u32,
     pub state: MonsterState,
     pub is_boss: bool,
+    pub boss_phase: u8,
+    pub boss_enraged: bool,
     pub is_elite: bool,
     pub elite_trait: Option<EliteTrait>,
     pub escape_remaining_ms: Option<u32>,
@@ -468,6 +670,15 @@ pub struct MonsterInstance {
     pub casting_remaining_ms: u32,
     pub casting_total_ms: u32,
     pub casting_target_x: f32,
+    pub slow_ms: u32,
+    pub poison_ms: u32,
+    pub poison_dps: i32,
+    pub poison_accum_ms: u32,
+    pub bleed_ms: u32,
+    pub bleed_stacks: u8,
+    pub bleed_dps: i32,
+    pub bleed_accum_ms: u32,
+    pub armor_break_ms: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -522,7 +733,11 @@ pub struct ShopState {
     pub upgrade_cost: Option<u64>,
     pub sell_bonus_pct: f32,
     pub potion_cost: u64,
+    pub small_potion_cost: u64,
+    pub large_potion_cost: u64,
     pub buff_cost: u64,
+    pub luck_buff_cost: u64,
+    pub mystery_box_cost: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -550,6 +765,12 @@ pub enum CombatEvent {
         caster_x: f32,
         target_x: f32,
         is_ultimate: bool,
+        label: String,
+    },
+    WeaponPassiveProc {
+        passive: WeaponPassive,
+        from_x: f32,
+        target_x: f32,
         label: String,
     },
     MonsterAttackVfx {
@@ -594,6 +815,17 @@ pub enum CombatEvent {
     BossSpawned {
         name: String,
         x: f32,
+    },
+    BossPhase {
+        name: String,
+        phase: u8,
+        x: f32,
+        label: String,
+    },
+    AutoPotion {
+        heal: i32,
+        x: f32,
+        label: String,
     },
     GoblinEscaped {
         x: f32,
@@ -671,6 +903,8 @@ pub struct SaveData {
     pub active_zone_id: String,
     pub player: PlayerState,
     pub next_item_seq: u64,
+    #[serde(default)]
+    pub next_bounty_seq: u64,
     #[serde(default)]
     pub environment: EnvironmentSettings,
     #[serde(default)]

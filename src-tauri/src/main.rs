@@ -15,10 +15,18 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use game_engine::GameEngine;
-use models::{DockMetrics, EquipSlot, GameCatalog, GameSnapshot, HitRect, ItemRarity};
+use models::{DockMetrics, EquipSlot, GameCatalog, GameSnapshot, HitRect, ItemRarity, TalentBranch};
+use serde::Serialize;
 use win32_dock::DockState;
 
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
+
+#[derive(Serialize)]
+struct ActionOutcome {
+    snapshot: GameSnapshot,
+    message: String,
+    success: bool,
+}
 
 struct AppState {
     engine: Arc<Mutex<GameEngine>>,
@@ -209,23 +217,93 @@ fn unequip_slot(state: State<'_, AppState>, slot: EquipSlot) -> Result<GameSnaps
 }
 
 #[tauri::command]
-fn enhance_item(state: State<'_, AppState>, instance_id: String) -> Result<GameSnapshot, String> {
+fn enhance_item(state: State<'_, AppState>, instance_id: String) -> Result<ActionOutcome, String> {
     let mut engine = state
         .engine
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
-    engine.enhance_item(&instance_id)?;
+    let (lv, ok) = engine.enhance_item(&instance_id)?;
+    let _ = engine.save_to_disk();
+    let msg = if ok {
+        format!("Cường hóa thành công lên +{lv}!")
+    } else {
+        format!("Cường hóa thất bại! Trang bị giữ nguyên +{lv}.")
+    };
+    Ok(ActionOutcome {
+        snapshot: engine.peek_snapshot(),
+        message: msg,
+        success: ok,
+    })
+}
+
+#[tauri::command]
+fn enhance_equipped(state: State<'_, AppState>, slot: EquipSlot) -> Result<ActionOutcome, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    let (lv, ok) = engine.enhance_equipped(slot)?;
+    let _ = engine.save_to_disk();
+    let msg = if ok {
+        format!("Cường hóa thành công lên +{lv}!")
+    } else {
+        format!("Cường hóa thất bại! Trang bị giữ nguyên +{lv}.")
+    };
+    Ok(ActionOutcome {
+        snapshot: engine.peek_snapshot(),
+        message: msg,
+        success: ok,
+    })
+}
+
+#[tauri::command]
+fn reforge_item(state: State<'_, AppState>, instance_id: String) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.reforge_item(&instance_id)?;
     let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
 }
 
 #[tauri::command]
-fn enhance_equipped(state: State<'_, AppState>, slot: EquipSlot) -> Result<GameSnapshot, String> {
+fn reforge_equipped(state: State<'_, AppState>, slot: EquipSlot) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
-    engine.enhance_equipped(slot)?;
+    engine.reforge_equipped(slot)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn upgrade_skill(
+    state: State<'_, AppState>,
+    skill_id: String,
+    use_gold: bool,
+) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.upgrade_skill(&skill_id, use_gold)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn upgrade_talent(
+    state: State<'_, AppState>,
+    branch: TalentBranch,
+    use_gold: bool,
+) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.upgrade_talent(branch, use_gold)?;
     let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
 }
@@ -330,6 +408,29 @@ fn buy_potion(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
     engine.buy_potion()?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_small_potion(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.buy_small_potion()?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_large_potion(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.buy_large_potion()?;
+    let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
 }
 
@@ -340,7 +441,52 @@ fn buy_buff(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
     engine.buy_buff()?;
+    let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_luck_buff(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.buy_luck_buff()?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_mystery_box(
+    state: State<'_, AppState>,
+    class_focused: bool,
+) -> Result<ActionOutcome, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    let label = engine.buy_mystery_box(class_focused)?;
+    let _ = engine.save_to_disk();
+    Ok(ActionOutcome {
+        snapshot: engine.peek_snapshot(),
+        message: format!("🎁 Mở Rương Bí Ẩn nhận: {label}!"),
+        success: true,
+    })
+}
+
+#[tauri::command]
+fn claim_bounty(state: State<'_, AppState>, bounty_id: String) -> Result<ActionOutcome, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    let msg = engine.claim_bounty(&bounty_id)?;
+    let _ = engine.save_to_disk();
+    Ok(ActionOutcome {
+        snapshot: engine.peek_snapshot(),
+        message: msg,
+        success: true,
+    })
 }
 
 #[tauri::command]
@@ -602,6 +748,10 @@ fn main() {
             unequip_slot,
             enhance_item,
             enhance_equipped,
+            reforge_item,
+            reforge_equipped,
+            upgrade_skill,
+            upgrade_talent,
             toggle_lock_item,
             sell_item,
             sell_by_rarity,
@@ -611,7 +761,12 @@ fn main() {
             refresh_shop,
             upgrade_shop,
             buy_potion,
+            buy_small_potion,
+            buy_large_potion,
             buy_buff,
+            buy_luck_buff,
+            buy_mystery_box,
+            claim_bounty,
             summon_world_boss,
             select_zone,
             set_paused,

@@ -1,0 +1,856 @@
+import { Container, Graphics } from "pixi.js";
+import type {
+  ClassId,
+  HeroAnimState,
+  ItemRarity,
+  WeaponPassive,
+  WeaponType,
+} from "../types";
+
+export interface HeroRigState {
+  classId: ClassId;
+  facing: "left" | "right";
+  anim: HeroAnimState;
+  isCasting: boolean;
+  isHurt: boolean;
+  isDead: boolean;
+  level: number;
+  hasBuff: boolean;
+  rageReady: boolean;
+  weaponType: WeaponType | null;
+  weaponRarity: ItemRarity | null;
+  weaponEnhance: number;
+  weaponPassive: WeaponPassive | null;
+  weaponCompatible: boolean;
+  velocityX: number;
+}
+
+interface RigPalette {
+  shadow: number;
+  base: number;
+  hi: number;
+  rim: number;
+  capeDark: number;
+  capeMid: number;
+  capeHi: number;
+  trim: number;
+  eye: number;
+  skin: number;
+}
+
+const RIG_PALETTES: Record<ClassId, RigPalette> = {
+  knight: {
+    shadow: 0x334155,
+    base: 0x94a3b8,
+    hi: 0xe2e8f0,
+    rim: 0xffffff,
+    capeDark: 0x991b1b,
+    capeMid: 0xdc2626,
+    capeHi: 0xf87171,
+    trim: 0xfacc15,
+    eye: 0x38bdf8,
+    skin: 0xfde68a,
+  },
+  archer: {
+    shadow: 0x14532d,
+    base: 0x15803d,
+    hi: 0x4ade80,
+    rim: 0xbbf7d0,
+    capeDark: 0x365314,
+    capeMid: 0x65a30d,
+    capeHi: 0xa3e635,
+    trim: 0xfbbf24,
+    eye: 0xa7f3d0,
+    skin: 0xfde68a,
+  },
+  mage: {
+    shadow: 0x1e3a8a,
+    base: 0x2563eb,
+    hi: 0x60a5fa,
+    rim: 0xbae6fd,
+    capeDark: 0x4c1d95,
+    capeMid: 0x7c3aed,
+    capeHi: 0xc084fc,
+    trim: 0xfde047,
+    eye: 0x7dd3fc,
+    skin: 0xfef3c7,
+  },
+  assassin: {
+    shadow: 0x18181b,
+    base: 0x3f3f46,
+    hi: 0x71717a,
+    rim: 0xd8b4fe,
+    capeDark: 0x701a75,
+    capeMid: 0xa855f7,
+    capeHi: 0xe879f9,
+    trim: 0xf43f5e,
+    eye: 0xf43f5e,
+    skin: 0xfef3c7,
+  },
+  summoner: {
+    shadow: 0x115e59,
+    base: 0x0d9488,
+    hi: 0x2dd4bf,
+    rim: 0x99f6e4,
+    capeDark: 0x4c1d95,
+    capeMid: 0x6d28d9,
+    capeHi: 0xa78bfa,
+    trim: 0xfacc15,
+    eye: 0x5eead4,
+    skin: 0xfef3c7,
+  },
+};
+
+const OUTLINE = 0x090b12;
+
+const PASSIVE_COLORS: Record<WeaponPassive, number> = {
+  frost_strike: 0x38bdf8,
+  venom_edge: 0x4ade80,
+  chain_lightning: 0xfde047,
+  blood_crit: 0xf43f5e,
+  armor_break: 0xfb923c,
+  bleed_slash: 0xe11d48,
+};
+
+const RARITY_GLOW: Record<ItemRarity, number> = {
+  common: 0x94a3b8,
+  uncommon: 0x4ade80,
+  rare: 0x38bdf8,
+  epic: 0xc084fc,
+  legendary: 0xf59e0b,
+};
+
+function defaultWeaponForClass(classId: ClassId): WeaponType {
+  switch (classId) {
+    case "knight":
+      return "sword";
+    case "archer":
+      return "longbow";
+    case "mage":
+      return "staff";
+    case "assassin":
+      return "dagger";
+    case "summoner":
+      return "scepter";
+  }
+}
+
+/**
+ * 6-Layer Articulated Multi-Part Hero Model (v3.5)
+ * Layer 1: Ground Shadow & Rotating Floor Aura
+ * Layer 2: Flowing Cape / Scarf (reacts to speed & wind)
+ * Layer 3: Articulated Legs & 4-Tone Shaded Torso Armor + Pauldrons + Belt
+ * Layer 4: Class-Signature Head / Helmet / Hood / Mask / Runic Crown
+ * Layer 5: Independent Weapon Rig (draws all 15 weapon_types + distinct animations)
+ * Layer 6: Enhancement Glow (+7 blade glint, +12 energy motes, +15 weapon trail) & Passive VFX
+ */
+export class ArticulatedHeroRig {
+  public readonly container = new Container();
+
+  private rigPivot = new Container();
+  private shadowGfx = new Graphics();
+  private floorAuraGfx = new Graphics();
+  private capeGfx = new Graphics();
+  private bodyGfx = new Graphics();
+  private headGfx = new Graphics();
+  private weaponPivot = new Container();
+  private weaponGfx = new Graphics();
+  private weaponTrailGfx = new Graphics();
+  private enhanceGfx = new Graphics();
+
+  private time = 0;
+  private attackSwingPhase = 0;
+  private castPulse = 0;
+  private hurtShake = 0;
+
+  constructor() {
+    this.floorAuraGfx.blendMode = "add";
+    this.weaponTrailGfx.blendMode = "add";
+    this.enhanceGfx.blendMode = "add";
+
+    this.weaponPivot.addChild(this.weaponTrailGfx, this.weaponGfx, this.enhanceGfx);
+    this.rigPivot.addChild(
+      this.capeGfx,
+      this.bodyGfx,
+      this.headGfx,
+      this.weaponPivot
+    );
+    this.container.addChild(this.shadowGfx, this.floorAuraGfx, this.rigPivot);
+  }
+
+  triggerAttack(isCast = false): void {
+    this.attackSwingPhase = 1.0;
+    if (isCast) {
+      this.castPulse = 1.0;
+    }
+  }
+
+  triggerHurt(): void {
+    this.hurtShake = 1.0;
+  }
+
+  update(dt: number, state: HeroRigState): void {
+    this.time += dt;
+    this.attackSwingPhase = Math.max(0, this.attackSwingPhase - dt * 4.2);
+    this.castPulse = Math.max(0, this.castPulse - dt * 2.5);
+    this.hurtShake = Math.max(0, this.hurtShake - dt * 6.5);
+
+    const pal = RIG_PALETTES[state.classId] ?? RIG_PALETTES.knight;
+    const facingDir = state.facing === "right" ? 1 : -1;
+    const isRunning = state.anim === "run" && !state.isDead;
+    const isAttacking = (state.anim === "attack" || this.attackSwingPhase > 0.05) && !state.isDead;
+    const isCasting = (state.isCasting || this.castPulse > 0.05) && !state.isDead;
+    const isHurt = state.isHurt || this.hurtShake > 0.05;
+
+    this.rigPivot.alpha = state.isDead ? 0.35 : 1.0;
+    this.rigPivot.scale.set(facingDir, 1);
+
+    // Hurt recoil tilt & idle breathing bob
+    const breath = isRunning
+      ? Math.abs(Math.sin(this.time * 13)) * -2.0
+      : Math.sin(this.time * 4.2) * 0.85;
+    const hurtOffsetX = isHurt ? Math.sin(this.time * 55) * 2.2 : 0;
+    const bodyTilt = isRunning
+      ? 0.06
+      : isHurt
+        ? -0.14
+        : isCasting
+          ? -0.04
+          : 0;
+    this.rigPivot.x = hurtOffsetX;
+    this.rigPivot.y = breath;
+    this.rigPivot.rotation = bodyTilt * facingDir;
+
+    // 1. Layer 1: Ground Shadow & Rotating Floor Aura
+    this.drawShadowAndFloorAura(state, pal);
+
+    // 2. Layer 2: Flowing Cape / Scarf
+    this.drawFlowingCape(state, pal, isRunning);
+
+    // 3. Layer 3: Legs & 4-Tone Shaded Torso Armor
+    this.drawBodyAndLegs(pal, isRunning, isAttacking, isHurt);
+
+    // 4. Layer 4: Class-Signature Head / Helmet / Hood / Crown
+    this.drawHead(state.classId, pal, isHurt);
+
+    // 5 & 6. Layers 5 & 6: Weapon Rig + Enhancement & Passive VFX
+    this.drawWeaponAndEffects(state, pal, isRunning, isAttacking, isCasting, isHurt);
+  }
+
+  private drawShadowAndFloorAura(state: HeroRigState, pal: RigPalette): void {
+    this.shadowGfx.clear();
+    this.floorAuraGfx.clear();
+
+    // Soft oval ground shadow
+    this.shadowGfx.ellipse(0, -1, 13, 3.2).fill({ color: 0x05070d, alpha: 0.46 });
+    if (state.isDead) return;
+
+    // Incompatible weapon red pulsing warning ring
+    if (!state.weaponCompatible) {
+      const pulse = 0.45 + 0.35 * Math.sin(this.time * 11);
+      this.floorAuraGfx
+        .ellipse(0, -1.5, 15, 4)
+        .stroke({ color: 0xef4444, width: 1.8, alpha: pulse });
+      return;
+    }
+
+    // Rotating light ring for high-level (Lv.10+), buffed, or full-rage Hero
+    if (state.level >= 10 || state.hasBuff || state.rageReady) {
+      const col = state.rageReady ? 0xfacc15 : state.hasBuff ? 0xf97316 : pal.hi;
+      const alpha = state.rageReady ? 0.65 : 0.42;
+      const r = state.rageReady ? 17 : 15;
+      this.floorAuraGfx
+        .ellipse(0, -1.5, r, 4.2)
+        .stroke({ color: col, width: 1.6, alpha });
+      // Rotating runic ticks on floor ring
+      for (let i = 0; i < 4; i++) {
+        const ang = this.time * 2.4 + (i * Math.PI) / 2;
+        const rx = Math.cos(ang) * r;
+        const ry = -1.5 + Math.sin(ang) * 4.2;
+        this.floorAuraGfx
+          .circle(rx, ry, 1.6)
+          .fill({ color: 0xffffff, alpha: alpha * 1.2 });
+      }
+    }
+  }
+
+  private drawFlowingCape(state: HeroRigState, pal: RigPalette, isRunning: boolean): void {
+    const g = this.capeGfx;
+    g.clear();
+
+    const speedRatio = Math.min(1, Math.abs(state.velocityX) / 65 + (isRunning ? 0.65 : 0.15));
+    const wind1 = Math.sin(this.time * (isRunning ? 14 : 4.5)) * (2.2 + speedRatio * 2.5);
+    const wind2 = Math.cos(this.time * (isRunning ? 14 : 4.5) - 0.9) * (2.8 + speedRatio * 3.2);
+    const sweepBack = 5 + speedRatio * 7.5;
+
+    // Outer dark cape silhouette with crisp dark outline
+    const pts = [
+      -3, -23,
+      -5 - sweepBack * 0.5, -16 + wind1 * 0.4,
+      -6 - sweepBack, -6 + wind2 * 0.6,
+      -1 - sweepBack * 0.45, -5 + wind1 * 0.3,
+      2, -16,
+    ];
+    g.poly(pts)
+      .fill({ color: pal.capeDark })
+      .stroke({ color: OUTLINE, width: 1.2 });
+
+    // Mid-tone inner cape fold
+    g.poly([
+      -2.5, -22,
+      -4.5 - sweepBack * 0.45, -15 + wind1 * 0.35,
+      -4.5 - sweepBack * 0.8, -7.5 + wind2 * 0.5,
+      -1 - sweepBack * 0.3, -7 + wind1 * 0.25,
+      1, -16,
+    ]).fill({ color: pal.capeMid });
+
+    // Rim highlight stripe along upper flowing edge
+    g.moveTo(-3, -22)
+      .lineTo(-4.5 - sweepBack * 0.45, -15 + wind1 * 0.35)
+      .lineTo(-5 - sweepBack * 0.85, -8 + wind2 * 0.5)
+      .stroke({ color: pal.capeHi, width: 1.2, alpha: 0.85 });
+  }
+
+  private drawBodyAndLegs(
+    pal: RigPalette,
+    isRunning: boolean,
+    isAttacking: boolean,
+    isHurt: boolean
+  ): void {
+    const g = this.bodyGfx;
+    g.clear();
+
+    const stride = isRunning ? Math.sin(this.time * 14) * 3.8 : 0;
+    const liftL = isRunning ? Math.max(0, -Math.cos(this.time * 14)) * 2.2 : 0;
+    const liftR = isRunning ? Math.max(0, Math.cos(this.time * 14)) * 2.2 : 0;
+
+    // Back leg
+    g.roundRect(-4.5 - stride, -10 - liftL, 4.2, 9.5, 1.2)
+      .fill({ color: pal.shadow })
+      .stroke({ color: OUTLINE, width: 1.1 });
+    // Front leg
+    g.roundRect(0.5 + stride, -10 - liftR, 4.4, 9.5, 1.2)
+      .fill({ color: pal.base })
+      .stroke({ color: OUTLINE, width: 1.1 });
+    // Front leg highlight
+    g.rect(1.3 + stride, -9.2 - liftR, 1.6, 7.5).fill({ color: pal.hi, alpha: 0.85 });
+
+    // Torso / Chestplate (4-tone shading: shadow -> base -> highlight -> rim light)
+    const lean = isAttacking ? 1.2 : 0;
+    const baseCol = isHurt ? 0xfca5a5 : pal.base;
+    g.roundRect(-6 + lean, -24, 12.5, 15, 2.5)
+      .fill({ color: pal.shadow })
+      .stroke({ color: OUTLINE, width: 1.3 });
+    // Main base torso plate
+    g.roundRect(-5.2 + lean, -23.2, 9.6, 13.2, 2)
+      .fill({ color: baseCol });
+    // Highlight upper-front chest
+    g.roundRect(-4.4 + lean, -22.6, 5.5, 8.5, 1.5)
+      .fill({ color: pal.hi, alpha: 0.9 });
+    // Rim light edge along leading contour
+    g.moveTo(5.6 + lean, -22.5)
+      .lineTo(5.6 + lean, -11)
+      .stroke({ color: pal.rim, width: 1.1, alpha: 0.9 });
+
+    // Shoulder Pauldrons (back & front)
+    g.roundRect(-8.2 + lean, -24.2, 5.2, 5.6, 2)
+      .fill({ color: pal.shadow })
+      .stroke({ color: OUTLINE, width: 1.1 });
+    g.roundRect(3.4 + lean, -24.2, 5.5, 5.8, 2)
+      .fill({ color: pal.base })
+      .stroke({ color: OUTLINE, width: 1.1 });
+    g.rect(4.2 + lean, -23.5, 3.2, 2.2).fill({ color: pal.hi });
+
+    // Belt + Gold/Trim Buckle
+    g.rect(-5.6 + lean, -12.6, 11.8, 2.8)
+      .fill({ color: pal.capeDark })
+      .stroke({ color: OUTLINE, width: 0.8 });
+    g.rect(-1.2 + lean, -13.1, 3.6, 3.6)
+      .fill({ color: pal.trim })
+      .stroke({ color: OUTLINE, width: 0.7 });
+  }
+
+  private drawHead(classId: ClassId, pal: RigPalette, isHurt: boolean): void {
+    const g = this.headGfx;
+    g.clear();
+
+    const hy = -31;
+    // Base head silhouette
+    g.roundRect(-5.8, hy - 4, 11.8, 10.6, 3)
+      .fill({ color: isHurt ? 0xfca5a5 : pal.skin })
+      .stroke({ color: OUTLINE, width: 1.25 });
+
+    if (classId === "knight") {
+      // Full steel helmet + visor slit + sweeping crimson crest plume
+      g.roundRect(-6.2, hy - 4.8, 12.6, 11.2, 3)
+        .fill({ color: pal.base })
+        .stroke({ color: OUTLINE, width: 1.25 });
+      g.roundRect(-5.2, hy - 4, 6.4, 5.2, 2).fill({ color: pal.hi });
+      g.moveTo(5.6, hy - 3.5).lineTo(5.6, hy + 5.2).stroke({ color: pal.rim, width: 1 });
+      // Flowing crimson plume crest on top of helmet
+      const plumeWave = Math.sin(this.time * 7) * 1.4;
+      g.poly([
+        -1, hy - 4.8,
+        -5.5, hy - 9.5 + plumeWave * 0.4,
+        -9.5, hy - 6.8 + plumeWave,
+        -4, hy - 3.5,
+      ])
+        .fill({ color: pal.capeMid })
+        .stroke({ color: OUTLINE, width: 1.0 });
+      g.moveTo(-1.5, hy - 5.2).lineTo(-7, hy - 8 + plumeWave * 0.5).stroke({ color: pal.capeHi, width: 1.2 });
+      // Dark visor + glowing sky-blue eyes
+      g.rect(-1.5, hy - 0.5, 7.6, 3.4).fill({ color: 0x090b12 });
+      g.rect(0.8, hy + 0.3, 1.8, 1.8).fill({ color: pal.eye });
+      g.rect(4.1, hy + 0.3, 1.8, 1.8).fill({ color: pal.eye });
+      // Gold cheek guard trim
+      g.rect(-1.5, hy + 3.6, 7.5, 1.6).fill({ color: pal.trim });
+    } else if (classId === "archer") {
+      // Forest Ranger Hood + golden feather
+      g.poly([-7.2, hy + 1, -5.5, hy - 5.5, 5.2, hy - 5.2, 7.2, hy - 1.2, 2, hy - 1.5, -5.5, hy + 4.5])
+        .fill({ color: pal.base })
+        .stroke({ color: OUTLINE, width: 1.2 });
+      g.poly([-5, hy - 4.8, 3.5, hy - 4.4, 4.5, hy - 2.2, -3.5, hy - 2]).fill({ color: pal.hi });
+      // Feather plume
+      g.poly([-4.5, hy - 5, -7.8, hy - 9.5, -3.5, hy - 7.5, -2.5, hy - 4.5])
+        .fill({ color: pal.trim })
+        .stroke({ color: OUTLINE, width: 0.9 });
+      // Eyes
+      g.rect(0.2, hy + 0.2, 1.8, 2.2).fill({ color: 0x0f172a });
+      g.rect(3.8, hy + 0.2, 1.8, 2.2).fill({ color: 0x0f172a });
+      g.rect(0.4, hy + 0.4, 1, 1).fill({ color: pal.eye });
+      g.rect(4.0, hy + 0.4, 1, 1).fill({ color: pal.eye });
+    } else if (classId === "mage") {
+      // Tall pointed wizard hat with golden brim band
+      g.poly([-10.5, hy - 1.2, 10.5, hy - 1.2, 6, hy - 4.2, -6, hy - 4.2])
+        .fill({ color: pal.shadow })
+        .stroke({ color: OUTLINE, width: 1.15 });
+      const hatTipWave = Math.sin(this.time * 4) * 0.9;
+      g.poly([-5.6, hy - 3.6, 5.2, hy - 3.6, 1.5 + hatTipWave, hy - 12.5, -4.5 + hatTipWave, hy - 8.5])
+        .fill({ color: pal.base })
+        .stroke({ color: OUTLINE, width: 1.2 });
+      g.poly([-4.2, hy - 4, 0.8 + hatTipWave, hy - 11.2, -2.8 + hatTipWave, hy - 7.5])
+        .fill({ color: pal.hi });
+      // Golden rune band on hat
+      g.rect(-5.4, hy - 4.2, 10.6, 1.8).fill({ color: pal.trim });
+      // Glowing arcane eyes
+      g.rect(0.2, hy + 0.4, 2, 2.2).fill({ color: pal.eye });
+      g.rect(3.7, hy + 0.4, 2, 2.2).fill({ color: pal.eye });
+    } else if (classId === "assassin") {
+      // Shadow hood + crimson lower face mask + piercing neon eyes
+      g.roundRect(-6.4, hy - 5, 12.8, 6.2, 2.5)
+        .fill({ color: pal.shadow })
+        .stroke({ color: OUTLINE, width: 1.2 });
+      g.rect(-4.6, hy - 4.2, 6, 2.2).fill({ color: pal.hi, alpha: 0.7 });
+      // Face mask
+      g.roundRect(-6.0, hy + 1.4, 12.2, 5.2, 2)
+        .fill({ color: pal.capeDark })
+        .stroke({ color: OUTLINE, width: 1.1 });
+      g.rect(-4.2, hy + 1.8, 8.6, 1.8).fill({ color: pal.capeMid });
+      // Glowing crimson assassin eyes
+      g.rect(0.2, hy - 0.3, 2.2, 1.6).fill({ color: pal.eye });
+      g.rect(3.8, hy - 0.3, 2.2, 1.6).fill({ color: pal.eye });
+      g.rect(0.6, hy - 0.1, 1, 1).fill({ color: 0xffffff });
+      g.rect(4.2, hy - 0.1, 1, 1).fill({ color: 0xffffff });
+    } else {
+      // Summoner: Horned Golden Runic Diadem + Violet Mantle Hood
+      g.roundRect(-6.2, hy - 4.6, 12.4, 5.6, 2.5)
+        .fill({ color: pal.capeMid })
+        .stroke({ color: OUTLINE, width: 1.2 });
+      // Twin golden crown horns + glowing center rune gem
+      g.poly([-5.6, hy - 3.6, -8.5, hy - 9.4, -3.2, hy - 5.2])
+        .fill({ color: pal.trim })
+        .stroke({ color: OUTLINE, width: 1.0 });
+      g.poly([5.6, hy - 3.6, 8.5, hy - 9.4, 3.2, hy - 5.2])
+        .fill({ color: pal.trim })
+        .stroke({ color: OUTLINE, width: 1.0 });
+      g.circle(0, hy - 4.6, 1.8).fill({ color: pal.eye });
+      // Teal spirit eyes
+      g.rect(0.2, hy + 0.5, 2, 2.2).fill({ color: pal.eye });
+      g.rect(3.7, hy + 0.5, 2, 2.2).fill({ color: pal.eye });
+    }
+  }
+
+  private drawWeaponAndEffects(
+    state: HeroRigState,
+    pal: RigPalette,
+    isRunning: boolean,
+    isAttacking: boolean,
+    isCasting: boolean,
+    isHurt: boolean
+  ): void {
+    const wg = this.weaponGfx;
+    const tg = this.weaponTrailGfx;
+    const eg = this.enhanceGfx;
+    wg.clear();
+    tg.clear();
+    eg.clear();
+
+    const wtype: WeaponType = state.weaponType ?? defaultWeaponForClass(state.classId);
+    const rarityCol = state.weaponRarity ? RARITY_GLOW[state.weaponRarity] : 0xe2e8f0;
+    const enh = state.weaponEnhance;
+
+    // Articulated shoulder/hand anchor & swing animation per weapon category
+    const swing = this.attackSwingPhase;
+    const runSwing = isRunning ? Math.sin(this.time * 14) * 0.18 : Math.sin(this.time * 3.5) * 0.05;
+    let pivotX = 6.5;
+    let pivotY = -17.5;
+    let rot = runSwing;
+
+    const isMelee =
+      wtype === "sword" ||
+      wtype === "greatsword" ||
+      wtype === "spear" ||
+      wtype === "dagger" ||
+      wtype === "twin_blades" ||
+      wtype === "katana";
+    const isFloatingBook = wtype === "grimoire" || wtype === "ancient_tome";
+    const isBow = wtype === "longbow" || wtype === "crossbow" || wtype === "twin_bow";
+
+    if (isFloatingBook) {
+      pivotX = 11.5;
+      pivotY = -21 + Math.sin(this.time * 5.2) * 2.5 + (isCasting || isAttacking ? -3.5 : 0);
+      rot = Math.sin(this.time * 3.2) * 0.14;
+    } else if (isHurt) {
+      rot = -0.55;
+      pivotX = 4.5;
+    } else if (isCasting) {
+      // Raise weapon high to channel energy!
+      pivotY = -22;
+      rot = -0.85 + Math.sin(this.time * 22) * 0.08;
+    } else if (isAttacking) {
+      if (wtype === "spear") {
+        // Forward spear thrust!
+        pivotX = 6.5 + Math.sin(swing * Math.PI) * 9.5;
+        rot = 0.05;
+      } else if (isMelee) {
+        // Overhead wind-up -> rapid downward slash arc
+        const arc = swing > 0.65 ? -1.35 : -1.35 + ((0.65 - swing) / 0.65) * 2.65;
+        rot = arc;
+      } else if (isBow) {
+        pivotX = 8.0;
+        rot = -0.06;
+      } else {
+        // Staff / Wand / Scepter / Bell channel forward
+        pivotY = -19.5;
+        rot = -0.45 + (1 - swing) * 0.7;
+      }
+    }
+
+    this.weaponPivot.x = pivotX;
+    this.weaponPivot.y = pivotY;
+    this.weaponPivot.rotation = rot;
+
+    // Blade length hint used for +7/+12/+15 glow & trail placement
+    let tipX = 0;
+    let tipY = -14;
+
+    // Draw exact WeaponType shape!
+    switch (wtype) {
+      case "sword": {
+        // Knight Heater Shield on off-hand (drawn in body space via offset)
+        if (state.classId === "knight") {
+          wg.roundRect(-13.5, -2.5, 6.2, 8.8, 1.5)
+            .fill({ color: pal.base })
+            .stroke({ color: OUTLINE, width: 1.1 });
+          wg.rect(-11.2, -1.5, 1.6, 6.5).fill({ color: pal.trim });
+          wg.rect(-12.6, 1, 4.4, 1.6).fill({ color: pal.trim });
+        }
+        // Gleaming straight sword
+        wg.rect(-1.4, -15.5, 3.2, 13.5)
+          .fill({ color: 0xcbd5e1 })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.rect(-0.8, -15.2, 1.3, 12.8).fill({ color: 0xffffff });
+        wg.poly([-1.4, -15.5, 0.2, -19.2, 1.8, -15.5])
+          .fill({ color: 0xf8fafc })
+          .stroke({ color: OUTLINE, width: 0.9 });
+        wg.rect(-4.2, -2.6, 8.6, 2.4)
+          .fill({ color: pal.trim })
+          .stroke({ color: OUTLINE, width: 0.9 });
+        wg.rect(-1.2, -0.2, 2.6, 4).fill({ color: 0x78350f }).stroke({ color: OUTLINE, width: 0.8 });
+        tipX = 0.2;
+        tipY = -18;
+        break;
+      }
+
+      case "greatsword": {
+        // Heavy broad greatsword with glowing rune fuller
+        wg.poly([-2.6, -2.5, -3.2, -19.5, 0, -24, 3.2, -19.5, 2.6, -2.5])
+          .fill({ color: 0x94a3b8 })
+          .stroke({ color: OUTLINE, width: 1.2 });
+        wg.poly([-1.5, -3.5, -1.8, -19, 0, -22.5, 0.6, -3.5]).fill({ color: 0xf1f5f9 });
+        wg.rect(-0.5, -18, 1.2, 13).fill({ color: rarityCol, alpha: 0.9 });
+        wg.rect(-5.5, -3, 11, 2.8)
+          .fill({ color: pal.trim })
+          .stroke({ color: OUTLINE, width: 1 });
+        wg.rect(-1.4, -0.2, 2.8, 5).fill({ color: 0x451a03 }).stroke({ color: OUTLINE, width: 0.9 });
+        tipX = 0;
+        tipY = -22;
+        break;
+      }
+
+      case "spear": {
+        // Long horizontal/angled battle lance with crimson tassel
+        wg.rect(-10, -1.3, 24, 2.6)
+          .fill({ color: 0x78350f })
+          .stroke({ color: OUTLINE, width: 1 });
+        wg.poly([14, -3.2, 23, 0, 14, 3.2])
+          .fill({ color: 0xe2e8f0 })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.poly([14.5, -1.8, 21.5, 0, 14.5, 0.4]).fill({ color: 0xffffff });
+        // Crimson tassel under spearhead
+        wg.poly([11.5, 1.5, 13.5, 5.5, 10, 4.8]).fill({ color: 0xef4444 });
+        tipX = 21;
+        tipY = 0;
+        break;
+      }
+
+      case "longbow": {
+        const pull = isAttacking ? 3.5 : 0;
+        wg.moveTo(0, -12)
+          .quadraticCurveTo(6.5, 0, 0, 12)
+          .stroke({ color: OUTLINE, width: 4.2 });
+        wg.moveTo(0, -12)
+          .quadraticCurveTo(6.5, 0, 0, 12)
+          .stroke({ color: 0xb45309, width: 2.4 });
+        wg.moveTo(0, -11.5)
+          .lineTo(-1.5 - pull, 0)
+          .lineTo(0, 11.5)
+          .stroke({ color: 0xe2e8f0, width: 1 });
+        if (isAttacking || isCasting) {
+          wg.moveTo(-1.5 - pull, 0)
+            .lineTo(11 - pull * 0.3, 0)
+            .stroke({ color: 0xfef08a, width: 1.8 });
+          wg.poly([10, -2.5, 14.5, 0, 10, 2.5]).fill({ color: rarityCol });
+        }
+        tipX = 6;
+        tipY = 0;
+        break;
+      }
+
+      case "crossbow": {
+        // Heavy mechanical crossbow
+        wg.rect(-3, -2, 13, 3.8)
+          .fill({ color: 0x78350f })
+          .stroke({ color: OUTLINE, width: 1.1 });
+        wg.moveTo(8, -8.5)
+          .quadraticCurveTo(11.5, 0, 8, 8.5)
+          .stroke({ color: 0x94a3b8, width: 2.6 });
+        wg.moveTo(8, -8)
+          .lineTo(2, 0)
+          .lineTo(8, 8)
+          .stroke({ color: 0xe2e8f0, width: 1 });
+        wg.moveTo(2, 0).lineTo(14.5, 0).stroke({ color: rarityCol, width: 2 });
+        tipX = 13;
+        tipY = 0;
+        break;
+      }
+
+      case "twin_bow": {
+        // Dual sleek compact bows
+        wg.moveTo(1, -9)
+          .quadraticCurveTo(6.5, -1, 1, 7)
+          .stroke({ color: 0x4ade80, width: 2.2 });
+        wg.moveTo(1, -8.5).lineTo(-1, -1).lineTo(1, 6.5).stroke({ color: 0xf8fafc, width: 0.9 });
+        // Second off-hand mini bow
+        wg.moveTo(-8, -6)
+          .quadraticCurveTo(-4, 0, -8, 6)
+          .stroke({ color: 0x22c55e, width: 1.8 });
+        tipX = 6;
+        tipY = -1;
+        break;
+      }
+
+      case "staff": {
+        wg.rect(-1.4, -14, 2.8, 25)
+          .fill({ color: 0x78350f })
+          .stroke({ color: OUTLINE, width: 1.1 });
+        // Ornate gold cradle + glowing crystal orb
+        wg.arc(0, -16, 4.4, 0.2, Math.PI - 0.2).stroke({ color: pal.trim, width: 1.8 });
+        wg.circle(0, -17.5, 3.8)
+          .fill({ color: rarityCol })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.circle(-1, -18.5, 1.5).fill({ color: 0xffffff });
+        tipX = 0;
+        tipY = -17.5;
+        break;
+      }
+
+      case "wand": {
+        wg.moveTo(-1, 3)
+          .lineTo(3, -12)
+          .stroke({ color: OUTLINE, width: 3.4 });
+        wg.moveTo(-1, 3)
+          .lineTo(3, -12)
+          .stroke({ color: 0xd97706, width: 1.8 });
+        wg.circle(3.4, -13.5, 2.8).fill({ color: rarityCol });
+        wg.circle(3.4, -13.5, 1.2).fill({ color: 0xffffff });
+        tipX = 3.4;
+        tipY = -13.5;
+        break;
+      }
+
+      case "grimoire":
+      case "ancient_tome": {
+        const coverCol = wtype === "grimoire" ? 0x581c87 : 0x0f766e;
+        const pageGlow = wtype === "grimoire" ? 0x38bdf8 : 0x2dd4bf;
+        // Floating open book pages
+        wg.poly([-6.5, -4, 0, -2.2, 6.5, -4, 5.8, 4.2, 0, 5.4, -5.8, 4.2])
+          .fill({ color: coverCol })
+          .stroke({ color: OUTLINE, width: 1.1 });
+        wg.poly([-5.2, -3, 0, -1.6, 5.2, -3, 4.8, 3.2, 0, 4.2, -4.8, 3.2])
+          .fill({ color: 0xfef3c7 });
+        // Glowing rune sigil rising off open pages
+        wg.circle(0, -5.5, 2.8).stroke({ color: pageGlow, width: 1.3, alpha: 0.9 });
+        wg.circle(0, -5.5, 1.2).fill({ color: 0xffffff });
+        tipX = 0;
+        tipY = -5.5;
+        break;
+      }
+
+      case "dagger": {
+        wg.poly([-1.2, -1.5, 0.5, -12.5, 2.2, -1.5])
+          .fill({ color: 0xe879f9 })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.moveTo(0.2, -2).lineTo(0.5, -11.5).stroke({ color: 0xffffff, width: 1.0 });
+        wg.rect(-2.8, -1.6, 6.2, 1.8).fill({ color: pal.trim });
+        tipX = 0.5;
+        tipY = -12;
+        break;
+      }
+
+      case "twin_blades": {
+        // Main hand curved shadow blade
+        wg.poly([-1.2, -1, 1.8, -14.5, 3.4, -10.5, 1.6, -1])
+          .fill({ color: 0xc084fc })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.moveTo(0.2, -2).lineTo(1.8, -13).stroke({ color: 0xffffff, width: 1.0 });
+        // Off-hand crimson twin blade
+        wg.poly([-11, 2, -16, -7, -13, -6, -9, 1.5])
+          .fill({ color: 0xf43f5e })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        tipX = 2;
+        tipY = -13.5;
+        break;
+      }
+
+      case "katana": {
+        // Curved sleek katana with hamon sheen & crimson tsuba
+        wg.moveTo(-1, -1.5)
+          .quadraticCurveTo(3.5, -11, 0.5, -20.5)
+          .stroke({ color: OUTLINE, width: 3.6 });
+        wg.moveTo(-1, -1.5)
+          .quadraticCurveTo(3.5, -11, 0.5, -20.5)
+          .stroke({ color: 0xf1f5f9, width: 2.0 });
+        wg.moveTo(0, -2.5)
+          .quadraticCurveTo(3.8, -11, 0.8, -19.8)
+          .stroke({ color: 0xf43f5e, width: 0.9, alpha: 0.85 });
+        wg.rect(-3.4, -2, 6.4, 2).fill({ color: 0xdc2626 }).stroke({ color: OUTLINE, width: 0.8 });
+        wg.rect(-1.2, 0, 2.2, 4.5).fill({ color: 0x18181b });
+        tipX = 1;
+        tipY = -20;
+        break;
+      }
+
+      case "scepter": {
+        wg.rect(-1.3, -12, 2.6, 22)
+          .fill({ color: 0x4c1d95 })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.poly([-4, -13, 0, -20, 4, -13, 0, -10.5])
+          .fill({ color: 0x2dd4bf })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.circle(0, -15, 1.6).fill({ color: 0xffffff });
+        tipX = 0;
+        tipY = -16;
+        break;
+      }
+
+      case "spirit_bell": {
+        wg.rect(-1.2, -10, 2.4, 15)
+          .fill({ color: 0x78350f })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        // Golden bell dome at top
+        wg.poly([-4.5, -10, -2.5, -16, 2.5, -16, 4.5, -10])
+          .fill({ color: 0xfacc15 })
+          .stroke({ color: OUTLINE, width: 1.0 });
+        wg.circle(0, -9.5, 1.5).fill({ color: 0x2dd4bf });
+        // Subtle chime rings
+        const chime = (this.time * 2.5) % 1;
+        eg.circle(0, -13, 5 + chime * 6).stroke({
+          color: 0x5eead4,
+          width: 1.2,
+          alpha: (1 - chime) * 0.65,
+        });
+        tipX = 0;
+        tipY = -13;
+        break;
+      }
+    }
+
+    if (state.isDead || !state.weaponCompatible) return;
+
+    // Layer 6A: Rarity Soft Glow around weapon
+    if (
+      state.weaponRarity === "rare" ||
+      state.weaponRarity === "epic" ||
+      state.weaponRarity === "legendary"
+    ) {
+      const pulse = 0.55 + 0.35 * Math.sin(this.time * 7);
+      eg.circle(tipX * 0.65, tipY * 0.65, state.weaponRarity === "legendary" ? 8.5 : 6.5)
+        .fill({ color: rarityCol, alpha: (state.weaponRarity === "legendary" ? 0.3 : 0.18) * pulse });
+    }
+
+    // Layer 6B: Enhancement Effects (+7 blade glint, +12 orbiting energy motes, +15 weapon trail!)
+    if (enh >= 7) {
+      const glintPhase = (this.time * 2.2) % 1;
+      const gx = tipX * glintPhase;
+      const gy = tipY * glintPhase;
+      const enhCol = enh >= 15 ? 0xfef08a : enh >= 12 ? 0xfb923c : 0x7dd3fc;
+      // Traveling gleam along the weapon blade/shaft
+      eg.circle(gx, gy, enh >= 12 ? 3.2 : 2.3).fill({ color: 0xffffff, alpha: 0.92 });
+      eg.circle(gx, gy, enh >= 12 ? 6.2 : 4.2).fill({ color: enhCol, alpha: 0.45 });
+
+      // +12: Orbiting energy motes around weapon
+      if (enh >= 12) {
+        const motes = enh >= 15 ? 4 : 3;
+        for (let i = 0; i < motes; i++) {
+          const ang = this.time * (enh >= 15 ? 7.5 : 5.2) + (i * Math.PI * 2) / motes;
+          const mx = tipX * 0.65 + Math.cos(ang) * 7.5;
+          const my = tipY * 0.65 + Math.sin(ang) * 7.5;
+          eg.rect(mx - 1.2, my - 1.2, 2.4, 2.4).fill({
+            color: i % 2 === 0 ? 0xffffff : enhCol,
+            alpha: 0.9,
+          });
+        }
+      }
+
+      // +15: Sweeping Luminous Weapon Trail when swinging or casting!
+      if (enh >= 15 && (isAttacking || isCasting)) {
+        const trailLen = Math.hypot(tipX, tipY) || 16;
+        tg.arc(0, 0, trailLen + 2, -Math.PI * 0.85, -Math.PI * 0.12)
+          .stroke({ color: 0xf59e0b, width: 6.5, alpha: 0.65 });
+        tg.arc(0, 0, trailLen + 1, -Math.PI * 0.82, -Math.PI * 0.14)
+          .stroke({ color: 0xfef08a, width: 3.5, alpha: 0.88 });
+        tg.arc(0, 0, trailLen, -Math.PI * 0.78, -Math.PI * 0.16)
+          .stroke({ color: 0xffffff, width: 1.5, alpha: 0.95 });
+      }
+    }
+
+    // Layer 6C: Weapon Passive Elemental Particles on Weapon Tip
+    if (state.weaponPassive) {
+      const pCol = PASSIVE_COLORS[state.weaponPassive];
+      for (let i = 0; i < 2; i++) {
+        const p = (this.time * 2.4 + i * 0.5) % 1;
+        const px = tipX * 0.8 + Math.sin(this.time * 8 + i * 3.1) * 4.5;
+        const py = tipY * 0.8 - p * 10;
+        if (state.weaponPassive === "chain_lightning") {
+          eg.moveTo(tipX * 0.5, tipY * 0.5)
+            .lineTo(px, py)
+            .lineTo(tipX, tipY)
+            .stroke({ color: pCol, width: 1.3, alpha: 0.85 });
+        } else {
+          eg.circle(px, py, 1.8).fill({ color: pCol, alpha: (1 - p) * 0.9 });
+        }
+      }
+    }
+  }
+}
