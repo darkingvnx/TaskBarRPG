@@ -212,6 +212,8 @@ fn atomic_save_and_backup_recovery_on_corrupted_primary() {
 #[test]
 fn ultimate_hard_cooldown_blocks_spam_for_60_seconds() {
     let mut engine = GameEngine::new_fresh();
+    // Disable auto-ultimate so this test deterministically verifies manual cooldown gating
+    engine.player.auto_ultimate = false;
     engine.player.rage = 100.0;
     engine.cast_ultimate().expect("first ultimate succeeds");
     assert_eq!(engine.player.ultimate_cooldown_ms, ULTIMATE_HARD_COOLDOWN_MS);
