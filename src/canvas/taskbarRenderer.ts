@@ -15,6 +15,7 @@ import type {
   EliteTrait,
   EnvironmentTheme,
   GameSnapshot,
+  GroundTrap,
   HeroAnimState,
   HitRect,
   ItemRarity,
@@ -45,10 +46,12 @@ interface SlashVfxNode {
 interface MonsterVisual {
   container: Container;
   eliteAura: Graphics;
+  elementAura: Graphics;
   sprite: AnimatedSprite;
   flashOverlay: Graphics;
   hpBg: Graphics;
   hpFill: Graphics;
+  shieldFill: Graphics;
   bossCrown: Graphics;
   subLabel: Text;
   baseTint: number;
@@ -57,6 +60,7 @@ interface MonsterVisual {
   recoilX: number;
   squash: number;
   prevHp: number;
+  prevX: number;
 }
 
 interface SummonVisual {
@@ -110,6 +114,8 @@ export class TaskbarRenderer {
   private hostEl: HTMLElement;
 
   private worldLayer = new Container();
+  private trapGfx = new Graphics();
+  private telegraphGfx = new Graphics();
   private lootLayer = new Container();
   private summonLayer = new Container();
   private monsterLayer = new Container();
@@ -117,6 +123,7 @@ export class TaskbarRenderer {
   private textLayer = new Container();
 
   private heroContainer = new Container();
+  private heroWeaponAura = new Graphics();
   private heroRageAura = new Graphics();
   private heroSprite!: AnimatedSprite;
   private heroHpBg = new Graphics();
@@ -140,6 +147,7 @@ export class TaskbarRenderer {
   private slashPool!: ObjectPool<SlashVfxNode>;
 
   private zoneEnvironmentMap = new Map<string, EnvironmentTheme>();
+  private itemRarityMap = new Map<string, ItemRarity>();
   private stageWidth = 1920;
   private stageHeight = 1080;
   private taskbarHeight = 40;
@@ -156,6 +164,13 @@ export class TaskbarRenderer {
     this.zoneEnvironmentMap.clear();
     for (const e of entries) {
       this.zoneEnvironmentMap.set(e.id, e.environment);
+    }
+  }
+
+  setItemRarities(entries: { id: string; rarity: ItemRarity }[]): void {
+    this.itemRarityMap.clear();
+    for (const e of entries) {
+      this.itemRarityMap.set(e.id, e.rarity);
     }
   }
 
@@ -195,8 +210,14 @@ export class TaskbarRenderer {
     );
     this.vfxSystem = new VfxSystem(this.stageWidth, this.stageHeight, this.taskbarHeight);
 
+    this.trapGfx.blendMode = "add";
+    this.telegraphGfx.blendMode = "add";
+    this.heroWeaponAura.blendMode = "add";
+
     this.worldLayer.addChild(
       this.environmentLayer.container,
+      this.trapGfx,
+      this.telegraphGfx,
       this.lootLayer,
       this.summonLayer,
       this.monsterLayer,
@@ -265,6 +286,7 @@ export class TaskbarRenderer {
 
     this.heroHpBg.rect(-15, -38, 30, 4).fill({ color: 0x090b12, alpha: 0.9 });
     this.heroContainer.addChild(
+      this.heroWeaponAura,
       this.heroRageAura,
       this.heroSprite,
       this.heroHpBg,
@@ -483,15 +505,125 @@ export class TaskbarRenderer {
       this.heroRageAura.ellipse(0, -16, 15, 17).fill({ color: 0xfacc15, alpha: pulse });
     }
 
-    // 2. Sync Summons, Monsters, World Boss Bar, Loots
+    // Weapon Rarity Glow on Hero (Rare: blue, Epic: purple, Legendary: radiant orange-gold)
+    this.drawHeroWeaponRarityAura(snapshot, isDead);
+
+    // 2. Sync Summons, Monsters, World Boss Bar, Loots, Ground Traps & Telegraphs
     this.syncSummons(snapshot.summons);
     this.syncMonsters(snapshot.monsters);
     this.syncWorldBossBar(snapshot.monsters);
     this.syncLoots(snapshot.loots);
+    this.drawGroundTraps(snapshot.ground_traps ?? []);
+    this.drawMonsterTelegraphs(snapshot.monsters);
 
     // 3. Process Combat & VFX Events
     for (const ev of snapshot.events) {
       this.handleCombatEvent(ev);
+    }
+  }
+
+  private drawHeroWeaponRarityAura(snapshot: GameSnapshot, isDead: boolean): void {
+    this.heroWeaponAura.clear();
+    if (isDead) return;
+    const weapon = snapshot.player.equipment.weapon;
+    if (!weapon) return;
+    const rarity = this.itemRarityMap.get(weapon.item_id);
+    if (!rarity || rarity === "common" || rarity === "uncommon") return;
+
+    const dir = snapshot.player.facing === "right" ? 1 : -1;
+    const wx = dir * 12;
+    const wy = -16;
+    const pulse = 0.55 + 0.35 * Math.sin(this.elapsedSec * 7);
+
+    if (rarity === "rare") {
+      this.heroWeaponAura
+        .ellipse(wx, wy, 7, 11)
+        .stroke({ color: 0x38bdf8, width: 2, alpha: 0.48 * pulse });
+      this.heroWeaponAura
+        .ellipse(0, -2, 13, 3.5)
+        .stroke({ color: 0x38bdf8, width: 1.5, alpha: 0.38 * pulse });
+    } else if (rarity === "epic") {
+      this.heroWeaponAura
+        .ellipse(wx, wy, 8, 12)
+        .fill({ color: 0xc084fc, alpha: 0.22 * pulse });
+      this.heroWeaponAura
+        .ellipse(wx, wy, 9, 13)
+        .stroke({ color: 0xd8b4fe, width: 2, alpha: 0.62 * pulse });
+      this.heroWeaponAura
+        .ellipse(0, -2, 15, 4)
+        .stroke({ color: 0xc084fc, width: 1.8, alpha: 0.48 * pulse });
+    } else if (rarity === "legendary") {
+      this.heroWeaponAura
+        .ellipse(wx, wy, 9, 14)
+        .fill({ color: 0xf59e0b, alpha: 0.3 * pulse });
+      this.heroWeaponAura
+        .ellipse(wx, wy, 10, 15)
+        .stroke({ color: 0xfef08a, width: 2.2, alpha: 0.78 * pulse });
+      this.heroWeaponAura
+        .ellipse(0, -2, 16, 4.5)
+        .stroke({ color: 0xf59e0b, width: 2, alpha: 0.65 * pulse });
+      // Orbiting golden legendary sparks
+      const ox = Math.cos(this.elapsedSec * 5) * 14;
+      const oy = -15 + Math.sin(this.elapsedSec * 5) * 8;
+      this.heroWeaponAura.rect(ox - 1, oy - 1, 2.5, 2.5).fill({ color: 0xfef08a, alpha: 0.9 });
+    }
+  }
+
+  private drawGroundTraps(traps: GroundTrap[]): void {
+    this.trapGfx.clear();
+    if (traps.length === 0) return;
+    const gy = this.groundY;
+    for (const trap of traps) {
+      const col = parseTint(trap.color);
+      const lifeRatio = Math.max(0.15, trap.remaining_ms / Math.max(1, trap.max_ms));
+      const pulse = 0.5 + 0.3 * Math.sin(this.elapsedSec * 9 + trap.uid);
+      this.trapGfx
+        .ellipse(trap.x, gy - 2, trap.radius, 6)
+        .fill({ color: col, alpha: 0.28 * pulse * lifeRatio });
+      this.trapGfx
+        .ellipse(trap.x, gy - 2, trap.radius, 6)
+        .stroke({ color: col, width: 2, alpha: 0.75 * lifeRatio });
+      // Rising bubbles / embers from trap pool
+      const bx = trap.x + Math.sin(this.elapsedSec * 5 + trap.uid) * (trap.radius * 0.55);
+      const by = gy - 4 - ((this.elapsedSec * 18 + trap.uid * 7) % 14);
+      this.trapGfx.circle(bx, by, 2).fill({ color: 0xffffff, alpha: 0.65 * lifeRatio });
+    }
+  }
+
+  private drawMonsterTelegraphs(monsters: MonsterInstance[]): void {
+    this.telegraphGfx.clear();
+    const gy = this.groundY;
+    for (const m of monsters) {
+      if (m.state !== "casting" || m.casting_remaining_ms <= 0 || m.casting_total_ms <= 0) {
+        continue;
+      }
+      const prog = 1 - m.casting_remaining_ms / m.casting_total_ms;
+      const col = m.casting_color ? parseTint(m.casting_color) : 0xf43f5e;
+      const flash = 0.45 + 0.45 * Math.sin(this.elapsedSec * 28);
+
+      if (m.casting_skill_kind === "beam") {
+        const dir = m.casting_target_x >= m.x ? 1 : -1;
+        this.telegraphGfx
+          .moveTo(m.x, gy - 17)
+          .lineTo(m.x + dir * 210, gy - 17)
+          .stroke({ color: col, width: 2 + prog * 4, alpha: flash * 0.65 });
+      } else if (m.casting_skill_kind === "boss_ultimate") {
+        // Pulsing danger zone on Taskbar + subtle upper red/gold warning bar (alpha <= 0.22)
+        this.telegraphGfx
+          .ellipse(m.casting_target_x, gy - 4, 40 + prog * 140, 8)
+          .stroke({ color: 0xf43f5e, width: 2.5, alpha: flash });
+        this.telegraphGfx
+          .rect(0, 0, this.stageWidth, 10)
+          .fill({ color: 0xf43f5e, alpha: 0.18 * flash });
+      } else if (m.casting_skill_kind !== "shield" && m.casting_skill_kind !== "summon") {
+        const warnR = 26 + prog * 24;
+        this.telegraphGfx
+          .ellipse(m.casting_target_x, gy - 3, warnR, 6)
+          .fill({ color: col, alpha: 0.18 + prog * 0.16 });
+        this.telegraphGfx
+          .ellipse(m.casting_target_x, gy - 3, warnR, 6)
+          .stroke({ color: 0xfacc15, width: 1.8, alpha: flash });
+      }
     }
   }
 
@@ -507,7 +639,8 @@ export class TaskbarRenderer {
     const cx = Math.round(this.stageWidth / 2);
     const barY = Math.round(this.groundY - Math.max(40, this.taskbarHeight) - 16);
 
-    this.bossBarTitle.text = `👑 BOSS THẾ GIỚI: ${boss.name} (${boss.hp}/${boss.max_hp})`;
+    const rageTag = boss.hp * 2 <= boss.max_hp ? " 🔥CUỒNG NỘ" : "";
+    this.bossBarTitle.text = `👑 BOSS: ${boss.name}${rageTag} (${boss.hp}/${boss.max_hp})`;
     this.bossBarTitle.x = cx;
     this.bossBarTitle.y = barY - 4;
 
@@ -597,9 +730,16 @@ export class TaskbarRenderer {
       const hoverWave = m.y_offset > 0 ? Math.sin(this.elapsedSec * 5 + m.uid) * 2.5 : 0;
       visual.container.y = Math.round(gy - m.y_offset + hoverWave);
 
-      // Elite / Treasure Goblin / Boss compact ground aura ring inside Taskbar
+      // Elite / Treasure Goblin / Boss ground aura ring + Casting red/gold telegraph border
       visual.eliteAura.clear();
-      if (m.is_elite && m.elite_trait) {
+      const isCasting = m.state === "casting" && m.casting_remaining_ms > 0;
+      if (isCasting) {
+        const flash = 0.5 + 0.45 * Math.sin(this.elapsedSec * 30);
+        const warnCol = Math.floor(this.elapsedSec * 16) % 2 === 0 ? 0xf43f5e : 0xfacc15;
+        visual.eliteAura
+          .ellipse(0, -16 * relScale, 17 * relScale, 19 * relScale)
+          .stroke({ color: warnCol, width: 2.5, alpha: flash });
+      } else if (m.is_elite && m.elite_trait) {
         const col = ELITE_TRAIT_HEX[m.elite_trait] ?? 0xf97316;
         const pulse = 0.45 + 0.3 * Math.sin(this.elapsedSec * 7 + m.uid);
         visual.eliteAura
@@ -617,13 +757,19 @@ export class TaskbarRenderer {
           .stroke({ color: 0xfacc15, width: 2.5, alpha: pulse });
       }
 
-      // 80ms pure white hit flash
+      // Element & Trait Visual Effects directly on Monster Model
+      this.drawMonsterElementAura(visual, m, relScale);
+      visual.prevX = m.x;
+
+      // 80ms pure white hit flash (or red/gold tint pulse during casting telegraph)
       visual.flashOverlay.clear();
       if (m.hit_flash_ms > 0) {
         visual.sprite.tint = 0xffffff;
         visual.flashOverlay
           .ellipse(0, -16 * relScale, 12 * relScale, 14 * relScale)
           .fill({ color: 0xffffff, alpha: 0.65 });
+      } else if (isCasting) {
+        visual.sprite.tint = Math.floor(this.elapsedSec * 18) % 2 === 0 ? 0xfca5a5 : 0xfef08a;
       } else {
         visual.sprite.tint = visual.baseTint;
       }
@@ -648,8 +794,22 @@ export class TaskbarRenderer {
                 : 0xef4444,
         });
 
-      // Sub-label for Treasure Goblin countdown or Elite trait
-      if (m.behavior === "treasure" && m.escape_remaining_ms !== null) {
+      // Shield HP overlay bar if monster has an active Energy Shield
+      visual.shieldFill.clear();
+      if (m.shield_hp > 0 && m.max_shield_hp > 0) {
+        const sRatio = Math.max(0, Math.min(1, m.shield_hp / m.max_shield_hp));
+        visual.shieldFill
+          .rect(-barW / 2, barY - 3, Math.round(barW * sRatio), 2)
+          .fill({ color: 0x60a5fa, alpha: 0.95 });
+      }
+
+      // Priority Sub-label: 1. Casting Skill Telegraph -> 2. Treasure Goblin Timer -> 3. Elite Trait
+      if (isCasting && m.casting_skill_name) {
+        visual.subLabel.text = `⚠ ${m.casting_skill_name}`;
+        visual.subLabel.style.fill = m.casting_skill_kind === "boss_ultimate" ? 0xf43f5e : 0xfde047;
+        visual.subLabel.y = barY - (m.shield_hp > 0 ? 5 : 2);
+        visual.subLabel.visible = true;
+      } else if (m.behavior === "treasure" && m.escape_remaining_ms !== null) {
         visual.subLabel.text = `💰 ${(m.escape_remaining_ms / 1000).toFixed(1)}s`;
         visual.subLabel.style.fill = 0xfde047;
         visual.subLabel.y = barY - 2;
@@ -663,7 +823,7 @@ export class TaskbarRenderer {
         };
         visual.subLabel.text = tagMap[m.elite_trait];
         visual.subLabel.style.fill = ELITE_TRAIT_HEX[m.elite_trait];
-        visual.subLabel.y = barY - 2;
+        visual.subLabel.y = barY - (m.shield_hp > 0 ? 5 : 2);
         visual.subLabel.visible = true;
       } else {
         visual.subLabel.visible = false;
@@ -679,15 +839,104 @@ export class TaskbarRenderer {
     }
   }
 
+  /**
+   * Draws intuitive visual element & trait effects directly onto each Monster model:
+   * - Fire / Enraged: rising ember sparks
+   * - Ice: orbiting translucent ice shards
+   * - Poison / Vampiric: rising purple/toxic bubbles
+   * - Armored / Active Shield: front energy shield barrier
+   * - Swift: translucent motion afterimage trail while moving
+   * - Sakura: drifting pink petals
+   */
+  private drawMonsterElementAura(mv: MonsterVisual, m: MonsterInstance, relScale: number): void {
+    const g = mv.elementAura;
+    g.clear();
+    const t = this.elapsedSec;
+    const faceDir = m.facing === "right" ? 1 : -1;
+
+    // 1. Armored or active Shield -> glowing front energy shield barrier
+    if (m.shield_hp > 0 || m.elite_trait === "armored") {
+      const sx = faceDir * 13 * relScale;
+      const pulse = 0.55 + 0.3 * Math.sin(t * 6 + m.uid);
+      g.arc(sx, -15 * relScale, 11 * relScale, -Math.PI * 0.42, Math.PI * 0.42).stroke({
+        color: m.shield_hp > 0 ? 0x38bdf8 : 0x60a5fa,
+        width: m.shield_hp > 0 ? 3 : 2,
+        alpha: pulse,
+      });
+    }
+
+    // 2. Swift -> translucent speed afterimage streaks behind monster while moving
+    if (m.elite_trait === "swift" && Math.abs(m.x - mv.prevX) > 0.25) {
+      const trailX = -faceDir * 12 * relScale;
+      g.ellipse(trailX, -15 * relScale, 9 * relScale, 12 * relScale).fill({
+        color: 0x22d3ee,
+        alpha: 0.24,
+      });
+      g.ellipse(trailX * 1.7, -15 * relScale, 6 * relScale, 9 * relScale).fill({
+        color: 0x22d3ee,
+        alpha: 0.14,
+      });
+    }
+
+    // 3. Fire or Enraged -> rising ember sparks
+    if (m.element === "fire" || m.elite_trait === "enraged") {
+      for (let i = 0; i < 3; i++) {
+        const phase = (t * 1.8 + i * 0.37 + m.uid * 0.13) % 1;
+        const ex = Math.sin(t * 4 + i * 2.1 + m.uid) * 10 * relScale;
+        const ey = -4 - phase * 26 * relScale;
+        g.rect(ex - 1, ey - 1, 2.5, 2.5).fill({
+          color: i % 2 === 0 ? 0xf97316 : 0xfef08a,
+          alpha: (1 - phase) * 0.85,
+        });
+      }
+    }
+
+    // 4. Ice -> orbiting translucent cyan ice shards
+    if (m.element === "ice") {
+      for (let i = 0; i < 3; i++) {
+        const ang = t * 2.6 + (i * Math.PI * 2) / 3 + m.uid;
+        const ix = Math.cos(ang) * 15 * relScale;
+        const iy = -15 * relScale + Math.sin(ang) * 5 * relScale;
+        g.poly([ix, iy - 3, ix + 2.5, iy, ix, iy + 3, ix - 2.5, iy]).fill({
+          color: 0xbae6fd,
+          alpha: 0.72,
+        });
+      }
+    }
+
+    // 5. Poison or Vampiric -> rising purple/green venom bubbles
+    if (m.element === "poison" || m.elite_trait === "vampiric") {
+      const bubbleCol = m.elite_trait === "vampiric" ? 0xf43f5e : 0xa855f7;
+      for (let i = 0; i < 2; i++) {
+        const phase = (t * 1.4 + i * 0.5 + m.uid * 0.2) % 1;
+        const bx = Math.cos(t * 3 + i * 3 + m.uid) * 9 * relScale;
+        const by = -6 - phase * 24 * relScale;
+        g.circle(bx, by, 2.2).stroke({ color: bubbleCol, width: 1.2, alpha: (1 - phase) * 0.85 });
+      }
+    }
+
+    // 6. Sakura -> drifting light-pink petals around monster
+    if (m.element === "sakura") {
+      for (let i = 0; i < 2; i++) {
+        const ang = t * 2.0 + i * Math.PI + m.uid;
+        const px = Math.cos(ang) * 14 * relScale;
+        const py = -16 * relScale + Math.sin(ang * 1.3) * 7 * relScale;
+        g.rect(px, py, 3, 2).fill({ color: 0xfbcfe8, alpha: 0.78 });
+      }
+    }
+  }
+
   private createMonsterVisual(m: MonsterInstance): MonsterVisual {
     const container = new Container();
     const eliteAura = new Graphics();
     eliteAura.blendMode = "add";
+    const elementAura = new Graphics();
+    elementAura.blendMode = "add";
 
     const frames = this.sprites.monsters[m.sprite_key] ?? this.sprites.monsters.slime;
     const sprite = new AnimatedSprite(frames);
     sprite.anchor.set(0.5, 1);
-    sprite.animationSpeed = m.sprite_key === "slime" ? 0.16 : 0.22;
+    sprite.animationSpeed = m.sprite_key === "slime" || m.sprite_key === "slime_king" ? 0.16 : 0.22;
     sprite.play();
 
     const baseTint = parseTint(m.tint);
@@ -698,6 +947,7 @@ export class TaskbarRenderer {
 
     const hpBg = new Graphics();
     const hpFill = new Graphics();
+    const shieldFill = new Graphics();
     const bossCrown = new Graphics();
     if (m.is_boss) {
       const relScale = this.monsterDisplayScale(m) / 0.56;
@@ -729,14 +979,26 @@ export class TaskbarRenderer {
       this.callbacks.onMonsterClick(m.uid);
     });
 
-    container.addChild(eliteAura, sprite, flashOverlay, hpBg, hpFill, bossCrown, subLabel);
+    container.addChild(
+      eliteAura,
+      sprite,
+      elementAura,
+      flashOverlay,
+      hpBg,
+      hpFill,
+      shieldFill,
+      bossCrown,
+      subLabel
+    );
     return {
       container,
       eliteAura,
+      elementAura,
       sprite,
       flashOverlay,
       hpBg,
       hpFill,
+      shieldFill,
       bossCrown,
       subLabel,
       baseTint,
@@ -745,6 +1007,7 @@ export class TaskbarRenderer {
       recoilX: 0,
       squash: 0,
       prevHp: m.hp,
+      prevX: m.x,
     };
   }
 
@@ -831,6 +1094,25 @@ export class TaskbarRenderer {
       }
     } else if (ev.type === "monster_attack_vfx") {
       this.vfxSystem.spawnSkill("arcane_bolt", ev.from_x, ev.to_x, false);
+    } else if (ev.type === "monster_skill_cast") {
+      this.vfxSystem.spawnMonsterSkill(
+        ev.kind,
+        ev.color,
+        ev.from_x,
+        ev.target_x,
+        ev.aoe_radius,
+        ev.is_boss_ult
+      );
+      if (ev.is_boss_ult) {
+        this.spawnFloatingText(
+          ev.from_x,
+          yBase - 24,
+          `🔥 ${ev.skill_name} 🔥`,
+          0xf43f5e,
+          13.5,
+          1.25
+        );
+      }
     } else if (ev.type === "loot_picked_up") {
       const color = RARITY_HEX[ev.rarity] ?? 0xfacc15;
       this.spawnFloatingText(ev.x, yBase - 4, ev.label, color, 10.5, 1.0);

@@ -24,14 +24,15 @@ export function isTauriRuntime(): boolean {
 export const tauriBridge = {
   async getGameData(): Promise<GameCatalog> {
     if (!isTauriRuntime()) {
-      const [zones, monsters, items, classes, skills] = await Promise.all([
+      const [zones, monsters, items, classes, skills, monster_skills] = await Promise.all([
         fetch("/data/zones.json").then((r) => r.json()),
         fetch("/data/monsters.json").then((r) => r.json()),
         fetch("/data/items.json").then((r) => r.json()),
         fetch("/data/classes.json").then((r) => r.json()),
         fetch("/data/skills.json").then((r) => r.json()),
+        fetch("/data/monster_skills.json").then((r) => r.json()).catch(() => []),
       ]);
-      return { zones, monsters, items, classes, skills };
+      return { zones, monsters, items, classes, skills, monster_skills };
     }
     return invoke<GameCatalog>("get_game_data");
   },

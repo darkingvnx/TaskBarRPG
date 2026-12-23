@@ -1,4 +1,5 @@
 import { Container, Graphics } from "pixi.js";
+import type { MonsterSkillKind } from "../types";
 import { ObjectPool } from "./objectPool";
 
 interface SparkParticle {
@@ -23,10 +24,28 @@ interface ActiveSkillVfx {
   seed: number;
 }
 
+interface ActiveMonsterSkillVfx {
+  gfx: Graphics;
+  kind: MonsterSkillKind;
+  color: number;
+  fromX: number;
+  targetX: number;
+  aoeRadius: number;
+  isBossUlt: boolean;
+  life: number;
+  maxLife: number;
+  seed: number;
+}
+
+function parseHexColor(hex: string): number {
+  const clean = hex.replace(/^#/, "");
+  const n = Number.parseInt(clean, 16);
+  return Number.isFinite(n) ? n : 0xf43f5e;
+}
+
 /**
- * Full-Screen Translucent Ultimate VFX + Additive Normal Skill VFX + Hit Spark Pool.
- * Uses `blendMode = 'add'` and user-configurable alpha (default 0.35, range 0.10..0.80)
- * so effects shine vividly while keeping all text and desktop windows underneath legible.
+ * Full-Screen Translucent Ultimate VFX + Compact Taskbar Normal & Monster Skill VFX + Hit Spark Pool.
+ * Uses `blendMode = 'add'` so effects shine cleanly while keeping desktop windows underneath readable.
  */
 export class VfxSystem {
   public readonly container = new Container();
@@ -36,11 +55,12 @@ export class VfxSystem {
   private sparkLayer = new Container();
 
   private vfxPool: ObjectPool<ActiveSkillVfx>;
+  private monsterVfxPool: ObjectPool<ActiveMonsterSkillVfx>;
   private sparkPool: ObjectPool<SparkParticle>;
 
   private screenWidth = 1920;
   private screenHeight = 1080;
-  private taskbarHeight = 48;
+  private taskbarHeight = 40;
 
   private fullscreenEnabled = true;
   private vfxOpacity = 0.30;
@@ -68,6 +88,35 @@ export class VfxSystem {
           life: 0,
           maxLife: 0.4,
           isUltimate: false,
+          seed: 1,
+        };
+      },
+      (node) => {
+        node.gfx.clear();
+        node.gfx.visible = false;
+        node.gfx.alpha = 1;
+        node.life = 0;
+      }
+    );
+
+    this.monsterVfxPool = new ObjectPool<ActiveMonsterSkillVfx>(
+      12,
+      36,
+      () => {
+        const gfx = new Graphics();
+        gfx.blendMode = "add";
+        gfx.visible = false;
+        this.normalLayer.addChild(gfx);
+        return {
+          gfx,
+          kind: "melee_slam",
+          color: 0xf43f5e,
+          fromX: 0,
+          targetX: 0,
+          aoeRadius: 60,
+          isBossUlt: false,
+          life: 0,
+          maxLife: 0.5,
           seed: 1,
         };
       },
@@ -165,6 +214,33 @@ export class VfxSystem {
     }
   }
 
+  spawnMonsterSkill(
+    kind: MonsterSkillKind,
+    colorHex: string,
+    fromX: number,
+    targetX: number,
+    aoeRadius: number,
+    isBossUlt: boolean
+  ): void {
+    const node = this.monsterVfxPool.acquire();
+    node.kind = kind;
+    node.color = parseHexColor(colorHex);
+    node.fromX = fromX;
+    node.targetX = targetX;
+    node.aoeRadius = Math.max(24, aoeRadius);
+    node.isBossUlt = isBossUlt;
+    node.life = 0;
+    node.maxLife = isBossUlt ? 1.05 : kind === "beam" || kind === "life_drain" ? 0.58 : 0.46;
+    node.seed = Math.random() * 1000;
+    node.gfx.visible = true;
+    node.gfx.alpha = 1;
+
+    const targetParent = isBossUlt ? this.ultimateLayer : this.normalLayer;
+    if (node.gfx.parent !== targetParent) {
+      targetParent.addChild(node.gfx);
+    }
+  }
+
   update(dt: number): void {
     this.sparkPool.forEachActive((p) => {
       p.life += dt;
@@ -190,10 +266,173 @@ export class VfxSystem {
       }
       return true;
     });
+
+    this.monsterVfxPool.forEachActive((node) => {
+      node.life += dt;
+      if (node.life >= node.maxLife) return false;
+      const t = Math.min(1, node.life / node.maxLife);
+      this.drawMonsterSkill(node, t);
+      return true;
+    });
   }
 
   private get groundY(): number {
     return Math.round(this.screenHeight - 4);
+  }
+
+  // ==========================================================================
+  // MONSTER SKILL VFX (All 10 Archetypes — blendMode = 'add')
+  // Compact around Taskbar; ONLY `boss_ultimate` projects subtle upper-screen warning (alpha <= 0.30).
+  // ==========================================================================
+  private drawMonsterSkill(node: ActiveMonsterSkillVfx, t: number): void {
+    const g = node.gfx;
+    g.clear();
+
+    const gy = this.groundY;
+    const y = gy - 17;
+    const col = node.color;
+    const fade = 1 - t;
+    const dir = node.targetX >= node.fromX ? 1 : -1;
+
+    switch (node.kind) {
+      case "melee_slam": {
+        const r = 14 + t * Math.min(95, node.aoeRadius);
+        g.ellipse(node.fromX, gy - 4, r, 7 + t * 4).stroke({ color: col, width: 4, alpha: fade * 0.8 });
+        g.ellipse(node.fromX, gy - 4, r * 0.65, 4 + t * 2).stroke({ color: 0xffffff, width: 1.6, alpha: fade });
+        // Twin upward shock crests
+        const h = Math.round(24 * fade);
+        g.rect(node.fromX - r, gy - h, 5, h).fill({ color: col, alpha: fade * 0.65 });
+        g.rect(node.fromX + r - 5, gy - h, 5, h).fill({ color: col, alpha: fade * 0.65 });
+        break;
+      }
+
+      case "projectile": {
+        const travel = Math.min(1, t * 1.45);
+        const cx = node.fromX + (node.targetX - node.fromX) * travel;
+        g.moveTo(cx - dir * 24, y)
+          .lineTo(cx, y)
+          .stroke({ color: col, width: 6, alpha: fade * 0.65 });
+        g.circle(cx, y, 7).fill({ color: col, alpha: fade * 0.85 });
+        g.circle(cx, y, 3.5).fill({ color: 0xffffff, alpha: fade });
+        if (travel >= 0.92) {
+          g.circle(node.targetX, y, 10 + t * 16).stroke({ color: col, width: 2.5, alpha: fade });
+        }
+        break;
+      }
+
+      case "beam": {
+        const len = Math.min(240, node.aoeRadius);
+        const endX = node.fromX + dir * len * Math.min(1, t * 3.5);
+        const pulse = 1 + Math.sin(t * 30) * 0.2;
+        g.moveTo(node.fromX, y)
+          .lineTo(endX, y)
+          .stroke({ color: col, width: 12 * pulse, alpha: fade * 0.55 });
+        g.moveTo(node.fromX, y)
+          .lineTo(endX, y)
+          .stroke({ color: 0xffffff, width: 3.5, alpha: fade * 0.95 });
+        g.circle(endX, y, 8 * fade).fill({ color: col, alpha: fade * 0.8 });
+        break;
+      }
+
+      case "dash_knockback": {
+        g.moveTo(node.fromX, y)
+          .lineTo(node.targetX, y)
+          .stroke({ color: col, width: 8, alpha: fade * 0.55 });
+        g.moveTo(node.fromX, y)
+          .lineTo(node.targetX, y)
+          .stroke({ color: 0xffffff, width: 2, alpha: fade * 0.85 });
+        g.ellipse(node.targetX, y, 12 + t * 22, 16 + t * 8).stroke({
+          color: col,
+          width: 3,
+          alpha: fade,
+        });
+        break;
+      }
+
+      case "rain_aoe": {
+        const span = Math.min(130, node.aoeRadius * 1.4);
+        const topY = Math.max(0, gy - 96);
+        for (let i = 0; i < 9; i++) {
+          const dropX = node.targetX - span * 0.5 + ((i * 29 + node.seed) % span);
+          const localT = Math.min(1, Math.max(0, t * 1.5 - (i % 4) * 0.12));
+          const cy = topY + (gy - topY) * localT;
+          g.moveTo(dropX, cy - 14)
+            .lineTo(dropX, cy)
+            .stroke({ color: col, width: 3.5, alpha: fade * 0.8 });
+          g.circle(dropX, cy, 2.5).fill({ color: 0xffffff, alpha: fade });
+          if (localT > 0.9) {
+            g.ellipse(dropX, gy - 3, 8, 3).stroke({ color: col, width: 1.5, alpha: fade });
+          }
+        }
+        break;
+      }
+
+      case "ground_trap": {
+        const r = Math.min(54, node.aoeRadius);
+        g.ellipse(node.targetX, gy - 3, r * (0.4 + t * 0.6), 7).fill({
+          color: col,
+          alpha: fade * 0.42,
+        });
+        g.ellipse(node.targetX, gy - 3, r, 7).stroke({ color: col, width: 2.5, alpha: fade });
+        break;
+      }
+
+      case "summon": {
+        const r = 14 + t * 34;
+        g.ellipse(node.fromX, gy - 4, r, 7).stroke({ color: col, width: 3, alpha: fade });
+        g.rect(node.fromX - 10, gy - 58, 20, 54).fill({ color: col, alpha: fade * 0.25 });
+        break;
+      }
+
+      case "shield": {
+        const r = 16 + t * 16;
+        g.circle(node.fromX, gy - 18, r).stroke({ color: col, width: 4, alpha: fade * 0.85 });
+        g.circle(node.fromX, gy - 18, r * 0.8).fill({ color: col, alpha: fade * 0.25 });
+        break;
+      }
+
+      case "life_drain": {
+        // Pulsing crimson/purple energy tether connecting Hero back to Monster
+        const midX = (node.fromX + node.targetX) * 0.5;
+        const midY = y - 14 - Math.sin(t * Math.PI) * 8;
+        g.moveTo(node.targetX, y)
+          .quadraticCurveTo(midX, midY, node.fromX, y)
+          .stroke({ color: col, width: 5, alpha: fade * 0.75 });
+        g.moveTo(node.targetX, y)
+          .quadraticCurveTo(midX, midY, node.fromX, y)
+          .stroke({ color: 0xffffff, width: 1.6, alpha: fade });
+        // Flowing orbs traveling from Hero -> Monster
+        for (let k = 0; k < 3; k++) {
+          const p = (t * 1.4 + k * 0.28) % 1;
+          const ox = node.targetX + (node.fromX - node.targetX) * p;
+          const oy = y - Math.sin(p * Math.PI) * 14;
+          g.circle(ox, oy, 3.5).fill({ color: 0xffffff, alpha: fade });
+        }
+        break;
+      }
+
+      case "boss_ultimate": {
+        // Subtle translucent upper-screen warning veil (strictly alpha <= 0.30) + Taskbar cataclysm wave
+        const ultAlpha = Math.min(0.28, this.vfxOpacity * 0.9) * (t < 0.2 ? t / 0.2 : fade);
+        if (this.fullscreenEnabled && this.screenHeight > 180) {
+          g.rect(0, 0, this.screenWidth, 56).fill({ color: col, alpha: ultAlpha * 0.55 });
+          g.rect(node.targetX - 38, 0, 76, gy).fill({ color: col, alpha: ultAlpha * 0.45 });
+          g.rect(node.targetX - 10, 0, 20, gy).fill({ color: 0xffffff, alpha: ultAlpha * 0.55 });
+        }
+        const waveR = 32 + t * Math.min(260, node.aoeRadius);
+        g.ellipse(node.targetX, gy - 5, waveR, 12 + t * 14).stroke({
+          color: col,
+          width: 4.5,
+          alpha: fade * 0.9,
+        });
+        g.ellipse(node.targetX, gy - 5, waveR * 0.65, 7 + t * 8).stroke({
+          color: 0xffffff,
+          width: 2,
+          alpha: fade,
+        });
+        break;
+      }
+    }
   }
 
   // ==========================================================================

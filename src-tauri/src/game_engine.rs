@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use crate::models::{
     AffixKind, ClassDef, CombatEvent, DerivedStats, DroppedLoot, EliteTrait, EnvironmentSettings,
-    EquipSlot, Facing, GameCatalog, GameSnapshot, HeroAnimState, HitRect, InventoryItem, ItemAffix,
-    ItemDef, ItemRarity, LootKind, MonsterBehavior, MonsterDef, MonsterInstance, MonsterState,
-    PlayerState, SaveData, ShopOffer, ShopState, SkillDef, SkillLoadout, SummonInstance, TimePhase,
-    VfxSettings, ZoneDef,
+    EquipSlot, Facing, GameCatalog, GameSnapshot, GroundTrap, HeroAnimState, HitRect,
+    InventoryItem, ItemAffix, ItemDef, ItemRarity, LootKind, MonsterBehavior, MonsterDef,
+    MonsterInstance, MonsterSkillDef, MonsterSkillKind, MonsterState, PlayerState, SaveData,
+    ShopOffer, ShopState, SkillDef, SkillLoadout, SummonInstance, TimePhase, VfxSettings, ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../assets/data/zones.json");
@@ -17,6 +17,7 @@ const EMBEDDED_MONSTERS_JSON: &str = include_str!("../../assets/data/monsters.js
 const EMBEDDED_ITEMS_JSON: &str = include_str!("../../assets/data/items.json");
 const EMBEDDED_CLASSES_JSON: &str = include_str!("../../assets/data/classes.json");
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../assets/data/skills.json");
+const EMBEDDED_MONSTER_SKILLS_JSON: &str = include_str!("../../assets/data/monster_skills.json");
 
 const SAVE_VERSION: u32 = 4;
 const BASE_HERO_MOVE_SPEED: f32 = 76.0;
@@ -47,12 +48,14 @@ pub struct GameEngine {
     items_map: HashMap<String, ItemDef>,
     classes_map: HashMap<String, ClassDef>,
     skills_map: HashMap<String, SkillDef>,
+    monster_skills_map: HashMap<String, MonsterSkillDef>,
 
     pub active_zone_id: String,
     pub player: PlayerState,
     pub monsters: Vec<MonsterInstance>,
     pub summons: Vec<SummonInstance>,
     pub loots: Vec<DroppedLoot>,
+    pub ground_traps: Vec<GroundTrap>,
     pub skill_cooldowns: HashMap<String, u32>,
     pub environment: EnvironmentSettings,
     pub vfx_settings: VfxSettings,
@@ -114,6 +117,12 @@ impl GameEngine {
             .cloned()
             .map(|s| (s.id.clone(), s))
             .collect();
+        let monster_skills_map: HashMap<String, MonsterSkillDef> = catalog
+            .monster_skills
+            .iter()
+            .cloned()
+            .map(|s| (s.id.clone(), s))
+            .collect();
 
         let default_zone = catalog
             .zones
@@ -128,11 +137,13 @@ impl GameEngine {
             items_map,
             classes_map,
             skills_map,
+            monster_skills_map,
             active_zone_id: default_zone,
             player: PlayerState::default(),
             monsters: Vec::new(),
             summons: Vec::new(),
             loots: Vec::new(),
+            ground_traps: Vec::new(),
             skill_cooldowns: HashMap::new(),
             environment: EnvironmentSettings::default(),
             vfx_settings: VfxSettings::default(),
@@ -192,6 +203,8 @@ impl GameEngine {
             .unwrap_or_else(|| EMBEDDED_CLASSES_JSON.to_string());
         let skills_str =
             Self::read_data_file("skills.json").unwrap_or_else(|| EMBEDDED_SKILLS_JSON.to_string());
+        let monster_skills_str = Self::read_data_file("monster_skills.json")
+            .unwrap_or_else(|| EMBEDDED_MONSTER_SKILLS_JSON.to_string());
 
         let zones: Vec<ZoneDef> = serde_json::from_str(&zones_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_ZONES_JSON).expect("valid embedded zones.json")
@@ -208,6 +221,11 @@ impl GameEngine {
         let skills: Vec<SkillDef> = serde_json::from_str(&skills_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_SKILLS_JSON).expect("valid embedded skills.json")
         });
+        let monster_skills: Vec<MonsterSkillDef> = serde_json::from_str(&monster_skills_str)
+            .unwrap_or_else(|_| {
+                serde_json::from_str(EMBEDDED_MONSTER_SKILLS_JSON)
+                    .expect("valid embedded monster_skills.json")
+            });
 
         GameCatalog {
             zones,
@@ -215,6 +233,7 @@ impl GameEngine {
             items,
             classes,
             skills,
+            monster_skills,
         }
     }
 
@@ -777,8 +796,11 @@ impl GameEngine {
         // 3. Autonomous Summoner minions
         self.tick_summons(dt_ms, dt_sec);
 
-        // 4. Monster AI (melee, ranged, flying, splitter, treasure goblin, elite, boss)
+        // 4. Monster AI (melee, ranged, flying, splitter, treasure goblin, elite, boss, casting)
         self.tick_monsters(dt_ms, dt_sec);
+
+        // 4b. Active ground traps DoT
+        self.tick_ground_traps(dt_ms);
 
         // 5. Loot auto-pickup
         self.tick_loot_auto_pickup(dt_ms);
@@ -1003,11 +1025,21 @@ impl GameEngine {
             Facing::Right
         };
 
+        let assigned_skills = self.assign_monster_skills(&def, is_elite, is_mini_split, trait_opt);
+        let init_skill_cd = if def.is_boss {
+            rng.gen_range(2600..=3800)
+        } else if is_elite {
+            rng.gen_range(3400..=5000)
+        } else {
+            rng.gen_range(5200..=8000)
+        };
+
         self.monsters.push(MonsterInstance {
             uid,
             def_id: def.id,
             name,
             sprite_key: def.sprite_key,
+            element: def.element,
             behavior: def.behavior,
             tint: def.tint,
             scale,
@@ -1017,6 +1049,8 @@ impl GameEngine {
             facing,
             hp: hp.max(10),
             max_hp: hp.max(10),
+            shield_hp: 0,
+            max_shield_hp: 0,
             atk: atk.max(1),
             def: mdef,
             move_speed: speed,
@@ -1034,9 +1068,175 @@ impl GameEngine {
             elite_trait: trait_opt,
             escape_remaining_ms,
             is_mini_split,
+            skills: assigned_skills,
+            skill_cooldown_ms: init_skill_cd,
+            casting_skill_id: None,
+            casting_skill_name: None,
+            casting_skill_kind: None,
+            casting_color: None,
+            casting_remaining_ms: 0,
+            casting_total_ms: 0,
+            casting_target_x: spawn_x,
         });
 
         spawn_x
+    }
+
+    /// Assigns tiered monster skills from `monster_skills.json`:
+    /// - World Boss: 10 random skills (prioritizing biome element + guaranteed `boss_ultimate`)
+    /// - Elite: 3-4 skills (biome element + EliteTrait affinity)
+    /// - Normal: 1-2 skills (lightweight signature biome skill)
+    fn assign_monster_skills(
+        &self,
+        def: &MonsterDef,
+        is_elite: bool,
+        is_mini_split: bool,
+        trait_opt: Option<EliteTrait>,
+    ) -> Vec<String> {
+        if def.behavior == MonsterBehavior::Treasure || self.catalog.monster_skills.is_empty() {
+            return Vec::new();
+        }
+        let mut rng = rand::thread_rng();
+        let mut chosen: Vec<String> = Vec::new();
+        let mut used: HashSet<String> = HashSet::new();
+
+        let push_unique = |id: &str, out: &mut Vec<String>, set: &mut HashSet<String>| {
+            if set.insert(id.to_string()) {
+                out.push(id.to_string());
+            }
+        };
+
+        let trait_str = trait_opt.map(|t| match t {
+            EliteTrait::Armored => "armored",
+            EliteTrait::Enraged => "enraged",
+            EliteTrait::Vampiric => "vampiric",
+            EliteTrait::Swift => "swift",
+        });
+
+        if def.is_boss {
+            // 1. Guarantee 1 matching-element Boss Ultimate (or any Boss Ultimate)
+            let mut ults: Vec<&MonsterSkillDef> = self
+                .catalog
+                .monster_skills
+                .iter()
+                .filter(|s| s.kind == MonsterSkillKind::BossUltimate && s.element == def.element)
+                .collect();
+            if ults.is_empty() {
+                ults = self
+                    .catalog
+                    .monster_skills
+                    .iter()
+                    .filter(|s| s.kind == MonsterSkillKind::BossUltimate)
+                    .collect();
+            }
+            if !ults.is_empty() {
+                let pick = ults[rng.gen_range(0..ults.len())];
+                push_unique(&pick.id, &mut chosen, &mut used);
+            }
+
+            // 2. Prioritize matching biome element skills
+            let mut same_elem: Vec<&MonsterSkillDef> = self
+                .catalog
+                .monster_skills
+                .iter()
+                .filter(|s| !s.boss_only && s.element == def.element)
+                .collect();
+            while !same_elem.is_empty() && chosen.len() < 10 {
+                let idx = rng.gen_range(0..same_elem.len());
+                let sk = same_elem.swap_remove(idx);
+                push_unique(&sk.id, &mut chosen, &mut used);
+            }
+
+            // 3. Fill remaining slots up to 10 from the wider non-boss_only skill pool
+            let mut others: Vec<&MonsterSkillDef> = self
+                .catalog
+                .monster_skills
+                .iter()
+                .filter(|s| !s.boss_only && !used.contains(&s.id))
+                .collect();
+            while !others.is_empty() && chosen.len() < 10 {
+                let idx = rng.gen_range(0..others.len());
+                let sk = others.swap_remove(idx);
+                push_unique(&sk.id, &mut chosen, &mut used);
+            }
+        } else if is_elite {
+            let target_count = rng.gen_range(3..=4);
+
+            // 1 biome-element skill first
+            let elem_pool: Vec<&MonsterSkillDef> = self
+                .catalog
+                .monster_skills
+                .iter()
+                .filter(|s| !s.boss_only && s.element == def.element)
+                .collect();
+            if !elem_pool.is_empty() {
+                let sk = elem_pool[rng.gen_range(0..elem_pool.len())];
+                push_unique(&sk.id, &mut chosen, &mut used);
+            }
+
+            // 2-3 skills matching Elite trait affinity
+            if let Some(t_name) = trait_str {
+                let mut trait_pool: Vec<&MonsterSkillDef> = self
+                    .catalog
+                    .monster_skills
+                    .iter()
+                    .filter(|s| {
+                        !s.boss_only
+                            && !used.contains(&s.id)
+                            && s.trait_affinity.as_deref() == Some(t_name)
+                    })
+                    .collect();
+                while !trait_pool.is_empty() && chosen.len() < target_count {
+                    let idx = rng.gen_range(0..trait_pool.len());
+                    let sk = trait_pool.swap_remove(idx);
+                    push_unique(&sk.id, &mut chosen, &mut used);
+                }
+            }
+
+            // Fallback fill from element / general pool
+            let mut fallback: Vec<&MonsterSkillDef> = self
+                .catalog
+                .monster_skills
+                .iter()
+                .filter(|s| !s.boss_only && !used.contains(&s.id))
+                .collect();
+            while !fallback.is_empty() && chosen.len() < target_count {
+                let idx = rng.gen_range(0..fallback.len());
+                let sk = fallback.swap_remove(idx);
+                push_unique(&sk.id, &mut chosen, &mut used);
+            }
+        } else {
+            // Normal monster: 1-2 lightweight biome skills (mini-split gets 1)
+            let target_count = if is_mini_split { 1 } else { rng.gen_range(1..=2) };
+            let mut pool: Vec<&MonsterSkillDef> = self
+                .catalog
+                .monster_skills
+                .iter()
+                .filter(|s| {
+                    !s.boss_only
+                        && s.element == def.element
+                        && !matches!(s.kind, MonsterSkillKind::Summon | MonsterSkillKind::BossUltimate)
+                })
+                .collect();
+            if pool.is_empty() {
+                pool = self
+                    .catalog
+                    .monster_skills
+                    .iter()
+                    .filter(|s| {
+                        !s.boss_only
+                            && !matches!(s.kind, MonsterSkillKind::Summon | MonsterSkillKind::BossUltimate)
+                    })
+                    .collect();
+            }
+            while !pool.is_empty() && chosen.len() < target_count {
+                let idx = rng.gen_range(0..pool.len());
+                let sk = pool.swap_remove(idx);
+                push_unique(&sk.id, &mut chosen, &mut used);
+            }
+        }
+
+        chosen
     }
 
     fn tick_hero(&mut self, dt_sec: f32) {
@@ -1560,7 +1760,16 @@ impl GameEngine {
         }
 
         let mx = self.monsters[pos].x;
-        self.monsters[pos].hp -= damage;
+        let mut remaining_dmg = damage;
+        if self.monsters[pos].shield_hp > 0 {
+            let absorbed = remaining_dmg.min(self.monsters[pos].shield_hp);
+            self.monsters[pos].shield_hp -= absorbed;
+            remaining_dmg -= absorbed;
+            if self.monsters[pos].shield_hp == 0 {
+                self.monsters[pos].max_shield_hp = 0;
+            }
+        }
+        self.monsters[pos].hp -= remaining_dmg;
         self.monsters[pos].hit_flash_ms = 80;
 
         // World bosses resist knockback
@@ -1869,6 +2078,7 @@ impl GameEngine {
         let max_x = (self.playfield_width - 48.0).max(160.0);
         let hero_x = self.player.x;
         let hero_stats = self.derived_stats();
+        let total_monsters = self.monsters.len();
 
         struct IncomingHit {
             dmg: i32,
@@ -1878,13 +2088,26 @@ impl GameEngine {
             vampiric: bool,
             color: String,
         }
+        struct CompletedCast {
+            caster_uid: u64,
+            skill_id: String,
+            from_x: f32,
+            target_x: f32,
+            caster_atk: i32,
+            caster_max_hp: i32,
+            is_boss: bool,
+            def_id: String,
+        }
+
         let mut incoming_hits: Vec<IncomingHit> = Vec::new();
+        let mut completed_casts: Vec<CompletedCast> = Vec::new();
         let mut escaped_uids: Vec<(u64, f32)> = Vec::new();
         let mut rng = rand::thread_rng();
 
         for m in &mut self.monsters {
             m.hit_flash_ms = m.hit_flash_ms.saturating_sub(dt_ms);
             m.cooldown_remaining_ms = m.cooldown_remaining_ms.saturating_sub(dt_ms);
+            m.skill_cooldown_ms = m.skill_cooldown_ms.saturating_sub(dt_ms);
 
             // Treasure Goblin flees from hero and escapes after 15s!
             if m.behavior == MonsterBehavior::Treasure {
@@ -1897,7 +2120,6 @@ impl GameEngine {
                 }
                 let away_dir = if m.x >= hero_x { 1.0 } else { -1.0 };
                 let mut next_x = m.x + away_dir * m.move_speed * dt_sec;
-                // Bounce off screen edges so it keeps sprinting around the taskbar
                 if next_x <= min_x + 4.0 {
                     next_x = min_x + 4.0;
                     m.facing = Facing::Right;
@@ -1923,6 +2145,90 @@ impl GameEngine {
                 Facing::Left
             };
 
+            // 1. Handle active Telegraph / Casting phase (0.6s-0.8s warning before release)
+            if m.state == MonsterState::Casting {
+                m.casting_remaining_ms = m.casting_remaining_ms.saturating_sub(dt_ms);
+                if m.casting_remaining_ms == 0 {
+                    if let Some(skill_id) = m.casting_skill_id.take() {
+                        completed_casts.push(CompletedCast {
+                            caster_uid: m.uid,
+                            skill_id,
+                            from_x: m.x,
+                            target_x: m.casting_target_x,
+                            caster_atk: m.atk,
+                            caster_max_hp: m.max_hp,
+                            is_boss: m.is_boss,
+                            def_id: m.def_id.clone(),
+                        });
+                    }
+                    m.casting_skill_name = None;
+                    m.casting_skill_kind = None;
+                    m.casting_color = None;
+                    m.casting_total_ms = 0;
+                    m.state = MonsterState::Chase;
+                    m.skill_cooldown_ms = if m.is_boss {
+                        if m.hp * 2 <= m.max_hp {
+                            rng.gen_range(2100..=3400)
+                        } else {
+                            rng.gen_range(3000..=5000)
+                        }
+                    } else if m.is_elite {
+                        rng.gen_range(3800..=5600)
+                    } else {
+                        rng.gen_range(6500..=9500)
+                    };
+                }
+                continue;
+            }
+
+            // 2. Check if ready to start telegraphing a tiered Monster Skill
+            if m.skill_cooldown_ms == 0 && !m.skills.is_empty() {
+                let boss_enraged = m.is_boss && m.hp * 2 <= m.max_hp;
+                let mut eligible: Vec<&MonsterSkillDef> = Vec::new();
+                for sid in &m.skills {
+                    let Some(sk) = self.monster_skills_map.get(sid) else {
+                        continue;
+                    };
+                    if sk.kind == MonsterSkillKind::BossUltimate && !boss_enraged {
+                        continue;
+                    }
+                    if sk.kind == MonsterSkillKind::Shield && m.shield_hp > 0 {
+                        continue;
+                    }
+                    if sk.kind == MonsterSkillKind::Summon && total_monsters >= 8 {
+                        continue;
+                    }
+                    let req_range = sk.range.max(m.attack_range + 40.0);
+                    if dx.abs() <= req_range {
+                        eligible.push(sk);
+                        // Boost Boss Ultimate weight when enraged below 50% HP
+                        if sk.kind == MonsterSkillKind::BossUltimate {
+                            eligible.push(sk);
+                            eligible.push(sk);
+                        }
+                    }
+                }
+
+                if !eligible.is_empty() {
+                    let chosen = eligible[rng.gen_range(0..eligible.len())];
+                    let tele_ms = if m.is_boss || m.is_elite {
+                        chosen.telegraph_ms.clamp(600, 800)
+                    } else {
+                        chosen.telegraph_ms.clamp(520, 680)
+                    };
+                    m.state = MonsterState::Casting;
+                    m.casting_skill_id = Some(chosen.id.clone());
+                    m.casting_skill_name = Some(chosen.name.clone());
+                    m.casting_skill_kind = Some(chosen.kind);
+                    m.casting_color = Some(chosen.color.clone());
+                    m.casting_remaining_ms = tele_ms;
+                    m.casting_total_ms = tele_ms;
+                    m.casting_target_x = hero_x;
+                    continue;
+                }
+            }
+
+            // 3. Standard Chase & Basic Attack
             if dx.abs() > m.attack_range {
                 m.state = MonsterState::Chase;
                 m.x = (m.x + dx.signum() * m.move_speed * dt_sec).clamp(min_x, max_x);
@@ -1930,7 +2236,6 @@ impl GameEngine {
                 m.state = MonsterState::Attack;
                 if m.cooldown_remaining_ms == 0 {
                     m.cooldown_remaining_ms = m.attack_cooldown_ms;
-                    // Real combat threat: DEF mitigates up to 48%, minimum 20% ATK always gets through
                     let raw = (m.atk as f32 - hero_stats.def as f32 * 0.48)
                         .max(m.atk as f32 * 0.22)
                         .max(1.0);
@@ -1960,11 +2265,6 @@ impl GameEngine {
         }
 
         for hit in incoming_hits {
-            self.in_combat_ms = 5500;
-            self.player.current_hp -= hit.dmg;
-            self.player.rage = (self.player.rage + 6.0 * RAGE_GAIN_MULT).min(100.0);
-            self.hero_hit_flash_ms = 90;
-
             if hit.is_ranged {
                 self.pending_events.push(CombatEvent::MonsterAttackVfx {
                     from_x: hit.attacker_x,
@@ -1979,32 +2279,225 @@ impl GameEngine {
                     attacker.hp = (attacker.hp + heal).min(attacker.max_hp);
                 }
             }
-
-            self.pending_events.push(CombatEvent::Damage {
-                target_uid: None,
-                x: self.player.x,
-                amount: hit.dmg,
-                is_crit: false,
-                is_player_hit: true,
-                from_click: false,
-            });
-
-            if self.player.current_hp <= 0 {
-                // v3.0 Death Penalty: 5s respawn, -2 Threat Levels, lose 5% carried Gold
-                self.player.current_hp = 0;
-                self.player.respawn_remaining_ms = HERO_RESPAWN_DURATION_MS;
-                self.threat_level = self.threat_level.saturating_sub(2);
-                self.threat_timer_ms = THREAT_STEP_INTERVAL_MS;
-                let gold_lost = ((self.player.gold as f64) * 0.05).round() as u64;
-                self.player.gold = self.player.gold.saturating_sub(gold_lost);
-                self.pending_events.push(CombatEvent::HeroDied {
-                    x: self.player.x,
-                    gold_lost,
-                    respawn_ms: HERO_RESPAWN_DURATION_MS,
-                });
+            if self.apply_damage_to_hero(hit.dmg) {
                 break;
             }
         }
+
+        // Execute completed telegraphed Monster Skills
+        for cast in completed_casts {
+            let Some(sk) = self.monster_skills_map.get(&cast.skill_id).cloned() else {
+                continue;
+            };
+            self.execute_monster_skill(
+                cast.caster_uid,
+                &sk,
+                cast.from_x,
+                cast.target_x,
+                cast.caster_atk,
+                cast.caster_max_hp,
+                cast.is_boss,
+                &cast.def_id,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_monster_skill(
+        &mut self,
+        caster_uid: u64,
+        sk: &MonsterSkillDef,
+        from_x: f32,
+        target_x: f32,
+        caster_atk: i32,
+        caster_max_hp: i32,
+        is_boss: bool,
+        def_id: &str,
+    ) {
+        let min_x = 48.0_f32;
+        let max_x = (self.playfield_width - 48.0).max(160.0);
+        let hero_stats = self.derived_stats();
+
+        self.pending_events.push(CombatEvent::MonsterSkillCast {
+            kind: sk.kind,
+            skill_name: sk.name.clone(),
+            element: sk.element.clone(),
+            color: sk.color.clone(),
+            from_x,
+            target_x,
+            aoe_radius: sk.aoe_radius,
+            is_boss_ult: sk.kind == MonsterSkillKind::BossUltimate,
+        });
+
+        let calc_dmg = |mult: f32| -> i32 {
+            let raw_atk = (caster_atk as f32) * mult;
+            let raw = (raw_atk - hero_stats.def as f32 * 0.45)
+                .max(raw_atk * 0.25)
+                .max(1.0);
+            raw.round() as i32
+        };
+
+        match sk.kind {
+            MonsterSkillKind::Shield => {
+                let shield_amt = ((caster_max_hp as f32) * if is_boss { 0.16 } else { 0.28 })
+                    .round()
+                    .max(20.0) as i32;
+                if let Some(m) = self.monsters.iter_mut().find(|m| m.uid == caster_uid) {
+                    m.shield_hp = shield_amt;
+                    m.max_shield_hp = shield_amt;
+                }
+            }
+            MonsterSkillKind::Summon => {
+                if self.monsters.len() < 8 {
+                    let zone_mon_id = self
+                        .zones_map
+                        .get(&self.active_zone_id)
+                        .and_then(|z| z.monster_ids.first().cloned())
+                        .unwrap_or_else(|| def_id.to_string());
+                    if let Some(mdef) = self.monsters_map.get(&zone_mon_id).cloned() {
+                        let count = if is_boss { 2 } else { 1 };
+                        for i in 0..count {
+                            if self.monsters.len() >= 8 {
+                                break;
+                            }
+                            let offset = if i == 0 { -28.0 } else { 28.0 };
+                            let sx = (from_x + offset).clamp(min_x, max_x);
+                            self.spawn_monster_from_def(mdef.clone(), false, true, Some(sx));
+                        }
+                    }
+                }
+            }
+            MonsterSkillKind::GroundTrap => {
+                while self.ground_traps.len() >= 6 {
+                    self.ground_traps.remove(0);
+                }
+                let trap_uid = self.alloc_uid();
+                let dmg_tick = calc_dmg(sk.damage_mult.max(0.35));
+                self.ground_traps.push(GroundTrap {
+                    uid: trap_uid,
+                    x: target_x.clamp(min_x, max_x),
+                    radius: sk.aoe_radius.clamp(30.0, 64.0),
+                    element: sk.element.clone(),
+                    color: sk.color.clone(),
+                    damage_per_tick: dmg_tick,
+                    tick_accum_ms: 400,
+                    remaining_ms: 4500,
+                    max_ms: 4500,
+                });
+            }
+            MonsterSkillKind::DashKnockback => {
+                let dir = if target_x >= from_x { 1.0 } else { -1.0 };
+                if let Some(m) = self.monsters.iter_mut().find(|m| m.uid == caster_uid) {
+                    m.x = (target_x - dir * 18.0).clamp(min_x, max_x);
+                }
+                if (self.player.x - target_x).abs() <= sk.aoe_radius + 48.0 {
+                    self.player.x = (self.player.x + dir * 36.0).clamp(min_x, max_x);
+                    let dmg = calc_dmg(sk.damage_mult);
+                    self.apply_damage_to_hero(dmg);
+                }
+            }
+            MonsterSkillKind::LifeDrain => {
+                if (self.player.x - from_x).abs() <= sk.range + 45.0 {
+                    let dmg = calc_dmg(sk.damage_mult);
+                    self.apply_damage_to_hero(dmg);
+                    if let Some(m) = self.monsters.iter_mut().find(|m| m.uid == caster_uid) {
+                        let heal = ((dmg as f32) * 1.5).round().max(8.0) as i32;
+                        m.hp = (m.hp + heal).min(m.max_hp);
+                    }
+                }
+            }
+            MonsterSkillKind::Beam => {
+                let dir = if target_x >= from_x { 1.0 } else { -1.0 };
+                let hero_rel = (self.player.x - from_x) * dir;
+                if hero_rel >= -18.0 && hero_rel <= sk.range + 20.0 {
+                    let dmg = calc_dmg(sk.damage_mult);
+                    self.apply_damage_to_hero(dmg);
+                }
+            }
+            MonsterSkillKind::MeleeSlam
+            | MonsterSkillKind::Projectile
+            | MonsterSkillKind::RainAoe
+            | MonsterSkillKind::BossUltimate => {
+                let center = if sk.kind == MonsterSkillKind::MeleeSlam {
+                    from_x
+                } else {
+                    target_x
+                };
+                let hit_radius = if sk.kind == MonsterSkillKind::Projectile {
+                    sk.aoe_radius + 40.0
+                } else {
+                    sk.aoe_radius + 24.0
+                };
+                if (self.player.x - center).abs() <= hit_radius {
+                    let dmg = calc_dmg(sk.damage_mult);
+                    self.apply_damage_to_hero(dmg);
+                }
+            }
+        }
+    }
+
+    fn tick_ground_traps(&mut self, dt_ms: u32) {
+        if self.ground_traps.is_empty() {
+            return;
+        }
+        let hero_x = self.player.x;
+        let hero_alive = self.player.respawn_remaining_ms == 0;
+        let mut trap_hits: Vec<i32> = Vec::new();
+
+        for trap in &mut self.ground_traps {
+            trap.remaining_ms = trap.remaining_ms.saturating_sub(dt_ms);
+            trap.tick_accum_ms = trap.tick_accum_ms.saturating_add(dt_ms);
+            if trap.tick_accum_ms >= 750 {
+                trap.tick_accum_ms = 0;
+                if hero_alive && (hero_x - trap.x).abs() <= trap.radius {
+                    trap_hits.push(trap.damage_per_tick);
+                }
+            }
+        }
+        self.ground_traps.retain(|t| t.remaining_ms > 0);
+
+        for dmg in trap_hits {
+            if self.apply_damage_to_hero(dmg) {
+                break;
+            }
+        }
+    }
+
+    /// Applies incoming damage to Hero, triggers rage gain, flash, and death penalty if HP <= 0.
+    /// Returns `true` if Hero died from this hit.
+    fn apply_damage_to_hero(&mut self, dmg: i32) -> bool {
+        if self.player.respawn_remaining_ms > 0 || dmg <= 0 {
+            return false;
+        }
+        self.in_combat_ms = 5500;
+        self.player.current_hp -= dmg;
+        self.player.rage = (self.player.rage + 6.0 * RAGE_GAIN_MULT).min(100.0);
+        self.hero_hit_flash_ms = 90;
+
+        self.pending_events.push(CombatEvent::Damage {
+            target_uid: None,
+            x: self.player.x,
+            amount: dmg,
+            is_crit: false,
+            is_player_hit: true,
+            from_click: false,
+        });
+
+        if self.player.current_hp <= 0 {
+            self.player.current_hp = 0;
+            self.player.respawn_remaining_ms = HERO_RESPAWN_DURATION_MS;
+            self.threat_level = self.threat_level.saturating_sub(2);
+            self.threat_timer_ms = THREAT_STEP_INTERVAL_MS;
+            let gold_lost = ((self.player.gold as f64) * 0.05).round() as u64;
+            self.player.gold = self.player.gold.saturating_sub(gold_lost);
+            self.pending_events.push(CombatEvent::HeroDied {
+                x: self.player.x,
+                gold_lost,
+                respawn_ms: HERO_RESPAWN_DURATION_MS,
+            });
+            return true;
+        }
+        false
     }
 
     fn tick_loot_auto_pickup(&mut self, dt_ms: u32) {
@@ -2423,6 +2916,7 @@ impl GameEngine {
         if self.active_zone_id != zone.id {
             self.active_zone_id = zone.id;
             self.monsters.clear();
+            self.ground_traps.clear();
             self.spawn_timer_ms = 500;
             self.spawn_monster();
             self.spawn_monster();
@@ -2483,6 +2977,7 @@ impl GameEngine {
             monsters: self.monsters.clone(),
             summons: self.summons.clone(),
             loots: self.loots.clone(),
+            ground_traps: self.ground_traps.clone(),
             skill_cooldowns: self.skill_cooldowns.clone(),
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
@@ -2507,6 +3002,7 @@ impl GameEngine {
             monsters: self.monsters.clone(),
             summons: self.summons.clone(),
             loots: self.loots.clone(),
+            ground_traps: self.ground_traps.clone(),
             skill_cooldowns: self.skill_cooldowns.clone(),
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
@@ -2536,6 +3032,22 @@ mod tests {
         assert_eq!(engine.catalog.skills.len(), 25);
         assert!(engine.catalog.monsters.len() >= 31);
         assert!(engine.catalog.items.len() >= 30);
+        assert!(engine.catalog.monster_skills.len() >= 30);
+    }
+
+    #[test]
+    fn boss_spawns_with_10_tiered_skills_and_elite_gets_3_to_4() {
+        let mut engine = GameEngine::new();
+        engine.summon_world_boss().expect("summon world boss");
+        let boss = engine.monsters.iter().find(|m| m.is_boss).expect("boss exists");
+        assert_eq!(boss.skills.len(), 10);
+
+        let def = engine.catalog.monsters[0].clone();
+        let elite_skills = engine.assign_monster_skills(&def, true, false, Some(EliteTrait::Armored));
+        assert!((3..=4).contains(&elite_skills.len()));
+
+        let normal_skills = engine.assign_monster_skills(&def, false, false, None);
+        assert!((1..=2).contains(&normal_skills.len()));
     }
 
     #[test]

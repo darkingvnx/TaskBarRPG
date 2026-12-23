@@ -61,7 +61,40 @@ pub enum MonsterState {
     Patrol,
     Chase,
     Attack,
+    Casting,
     Flee,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonsterSkillKind {
+    MeleeSlam,
+    Projectile,
+    Beam,
+    DashKnockback,
+    RainAoe,
+    GroundTrap,
+    Summon,
+    Shield,
+    LifeDrain,
+    BossUltimate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonsterSkillDef {
+    pub id: String,
+    pub name: String,
+    pub kind: MonsterSkillKind,
+    pub element: String,
+    pub damage_mult: f32,
+    pub range: f32,
+    pub aoe_radius: f32,
+    pub telegraph_ms: u32,
+    pub color: String,
+    #[serde(default)]
+    pub boss_only: bool,
+    #[serde(default)]
+    pub trait_affinity: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +111,10 @@ fn default_behavior() -> MonsterBehavior {
     MonsterBehavior::Melee
 }
 
+fn default_element() -> String {
+    "nature".to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EliteTrait {
@@ -92,6 +129,8 @@ pub struct MonsterDef {
     pub id: String,
     pub name: String,
     pub sprite_key: String,
+    #[serde(default = "default_element")]
+    pub element: String,
     #[serde(default = "default_behavior")]
     pub behavior: MonsterBehavior,
     pub tint: String,
@@ -203,6 +242,8 @@ pub struct GameCatalog {
     pub items: Vec<ItemDef>,
     pub classes: Vec<ClassDef>,
     pub skills: Vec<SkillDef>,
+    #[serde(default)]
+    pub monster_skills: Vec<MonsterSkillDef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -393,6 +434,7 @@ pub struct MonsterInstance {
     pub def_id: String,
     pub name: String,
     pub sprite_key: String,
+    pub element: String,
     pub behavior: MonsterBehavior,
     pub tint: String,
     pub scale: f32,
@@ -402,6 +444,8 @@ pub struct MonsterInstance {
     pub facing: Facing,
     pub hp: i32,
     pub max_hp: i32,
+    pub shield_hp: i32,
+    pub max_shield_hp: i32,
     pub atk: i32,
     pub def: i32,
     pub move_speed: f32,
@@ -415,6 +459,28 @@ pub struct MonsterInstance {
     pub elite_trait: Option<EliteTrait>,
     pub escape_remaining_ms: Option<u32>,
     pub is_mini_split: bool,
+    pub skills: Vec<String>,
+    pub skill_cooldown_ms: u32,
+    pub casting_skill_id: Option<String>,
+    pub casting_skill_name: Option<String>,
+    pub casting_skill_kind: Option<MonsterSkillKind>,
+    pub casting_color: Option<String>,
+    pub casting_remaining_ms: u32,
+    pub casting_total_ms: u32,
+    pub casting_target_x: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroundTrap {
+    pub uid: u64,
+    pub x: f32,
+    pub radius: f32,
+    pub element: String,
+    pub color: String,
+    pub damage_per_tick: i32,
+    pub tick_accum_ms: u32,
+    pub remaining_ms: u32,
+    pub max_ms: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -490,6 +556,16 @@ pub enum CombatEvent {
         from_x: f32,
         to_x: f32,
         color: String,
+    },
+    MonsterSkillCast {
+        kind: MonsterSkillKind,
+        skill_name: String,
+        element: String,
+        color: String,
+        from_x: f32,
+        target_x: f32,
+        aoe_radius: f32,
+        is_boss_ult: bool,
     },
     MonsterDied {
         uid: u64,
@@ -569,6 +645,7 @@ pub struct GameSnapshot {
     pub monsters: Vec<MonsterInstance>,
     pub summons: Vec<SummonInstance>,
     pub loots: Vec<DroppedLoot>,
+    pub ground_traps: Vec<GroundTrap>,
     pub skill_cooldowns: HashMap<String, u32>,
     pub environment: EnvironmentSettings,
     pub vfx_settings: VfxSettings,

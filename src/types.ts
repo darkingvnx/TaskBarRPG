@@ -9,11 +9,36 @@ export type AffixKind =
   | "magic_find";
 export type Facing = "left" | "right";
 export type HeroAnimState = "idle" | "run" | "attack";
-export type MonsterState = "idle" | "patrol" | "chase" | "attack" | "flee";
+export type MonsterState = "idle" | "patrol" | "chase" | "attack" | "casting" | "flee";
+export type MonsterSkillKind =
+  | "melee_slam"
+  | "projectile"
+  | "beam"
+  | "dash_knockback"
+  | "rain_aoe"
+  | "ground_trap"
+  | "summon"
+  | "shield"
+  | "life_drain"
+  | "boss_ultimate";
 export type MonsterBehavior = "melee" | "ranged" | "flying" | "splitter" | "treasure";
 export type EliteTrait = "armored" | "enraged" | "vampiric" | "swift";
 export type ClassId = "knight" | "archer" | "mage" | "assassin" | "summoner";
 export type EnvironmentTheme = "forest" | "cave" | "river" | "sakura" | "desert" | "frost";
+
+export interface MonsterSkillDef {
+  id: string;
+  name: string;
+  kind: MonsterSkillKind;
+  element: string;
+  damage_mult: number;
+  range: number;
+  aoe_radius: number;
+  telegraph_ms: number;
+  color: string;
+  boss_only: boolean;
+  trait_affinity: string | null;
+}
 
 export interface ItemAffix {
   kind: AffixKind;
@@ -24,6 +49,7 @@ export interface MonsterDef {
   id: string;
   name: string;
   sprite_key: string;
+  element: string;
   behavior: MonsterBehavior;
   tint: string;
   scale: number;
@@ -118,6 +144,7 @@ export interface GameCatalog {
   items: ItemDef[];
   classes: ClassDef[];
   skills: SkillDef[];
+  monster_skills?: MonsterSkillDef[];
 }
 
 export interface InventoryItem {
@@ -203,6 +230,7 @@ export interface MonsterInstance {
   def_id: string;
   name: string;
   sprite_key: string;
+  element: string;
   behavior: MonsterBehavior;
   tint: string;
   scale: number;
@@ -212,6 +240,8 @@ export interface MonsterInstance {
   facing: Facing;
   hp: number;
   max_hp: number;
+  shield_hp: number;
+  max_shield_hp: number;
   atk: number;
   def: number;
   move_speed: number;
@@ -225,6 +255,27 @@ export interface MonsterInstance {
   elite_trait: EliteTrait | null;
   escape_remaining_ms: number | null;
   is_mini_split: boolean;
+  skills: string[];
+  skill_cooldown_ms: number;
+  casting_skill_id: string | null;
+  casting_skill_name: string | null;
+  casting_skill_kind: MonsterSkillKind | null;
+  casting_color: string | null;
+  casting_remaining_ms: number;
+  casting_total_ms: number;
+  casting_target_x: number;
+}
+
+export interface GroundTrap {
+  uid: number;
+  x: number;
+  radius: number;
+  element: string;
+  color: string;
+  damage_per_tick: number;
+  tick_accum_ms: number;
+  remaining_ms: number;
+  max_ms: number;
 }
 
 export type LootKind =
@@ -296,6 +347,17 @@ export type CombatEvent =
       color: string;
     }
   | {
+      type: "monster_skill_cast";
+      kind: MonsterSkillKind;
+      skill_name: string;
+      element: string;
+      color: string;
+      from_x: number;
+      target_x: number;
+      aoe_radius: number;
+      is_boss_ult: boolean;
+    }
+  | {
       type: "monster_died";
       uid: number;
       x: number;
@@ -352,6 +414,7 @@ export interface GameSnapshot {
   monsters: MonsterInstance[];
   summons: SummonInstance[];
   loots: DroppedLoot[];
+  ground_traps: GroundTrap[];
   skill_cooldowns: Record<string, number>;
   environment: EnvironmentSettings;
   vfx_settings: VfxSettings;

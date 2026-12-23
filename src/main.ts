@@ -106,8 +106,9 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
       {
         uid: 1,
         def_id: "slime_green",
-        name: "Slime Xanh",
-        sprite_key: "slime",
+        name: "Nấm Rừng Phát Sáng",
+        sprite_key: "mushroom",
+        element: "nature",
         behavior: "melee",
         tint: "#ffffff",
         scale: 1,
@@ -117,6 +118,8 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
         facing: "left",
         hp: 48,
         max_hp: 48,
+        shield_hp: 0,
+        max_shield_hp: 0,
         atk: 7,
         def: 2,
         move_speed: 28,
@@ -130,10 +133,20 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
         elite_trait: null,
         escape_remaining_ms: null,
         is_mini_split: false,
+        skills: ["forest_root_slam"],
+        skill_cooldown_ms: 5000,
+        casting_skill_id: null,
+        casting_skill_name: null,
+        casting_skill_kind: null,
+        casting_color: null,
+        casting_remaining_ms: 0,
+        casting_total_ms: 0,
+        casting_target_x: 420,
       },
     ],
     summons: [],
     loots: [],
+    ground_traps: [],
     skill_cooldowns: {},
     environment: { visible: true, opacity: 0.65, brightness: 1.0 },
     vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.30 },
@@ -405,6 +418,7 @@ async function bootstrap(): Promise<void> {
   renderer.setZoneEnvironments(
     catalog.zones.map((z) => ({ id: z.id, environment: z.environment }))
   );
+  renderer.setItemRarities(catalog.items.map((i) => ({ id: i.id, rarity: i.rarity })));
 
   await renderer.init(
     window.innerWidth || currentMetrics.width,
