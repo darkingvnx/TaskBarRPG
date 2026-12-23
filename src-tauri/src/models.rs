@@ -309,6 +309,8 @@ pub struct PlayerState {
     pub current_hp: i32,
     #[serde(default)]
     pub rage: f32,
+    #[serde(default)]
+    pub ultimate_cooldown_ms: u32,
     #[serde(default = "default_true")]
     pub auto_ultimate: bool,
     pub base_max_hp: i32,
@@ -344,6 +346,7 @@ impl Default for PlayerState {
             gold: 80,
             current_hp: 150,
             rage: 0.0,
+            ultimate_cooldown_ms: 0,
             auto_ultimate: true,
             base_max_hp: 120,
             base_atk: 14,
@@ -546,7 +549,7 @@ impl Default for VfxSettings {
     fn default() -> Self {
         Self {
             fullscreen_enabled: true,
-            vfx_opacity: 0.35,
+            vfx_opacity: 0.30,
         }
     }
 }

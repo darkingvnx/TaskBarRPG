@@ -255,45 +255,45 @@ export class EnvironmentLayer {
       this.activeTheme === "forest" ? 1337 : this.activeTheme === "cave" ? 4242 : 9001;
     const rng = createRng(seedBase);
     const set = this.texBank[this.activeTheme];
-    const groundY = this.screenHeight - 1;
+    const groundY = Math.round(this.screenHeight - 4);
     const isRiver = this.activeTheme === "river";
 
-    // 1. Far backdrop silhouettes
+    // 1. Far backdrop silhouettes — strictly within 40px Taskbar height (<= 34px above groundY)
     let x = 24 + rng() * 90;
     while (x < this.worldSpan - 40) {
       const tex = set.far[Math.floor(rng() * set.far.length)];
       const sp = new Sprite(tex);
       sp.anchor.set(0.5, 1);
-      const scale = isRiver ? 0.75 + rng() * 0.25 : 0.65 + rng() * 0.55;
+      const scale = isRiver ? 0.65 + rng() * 0.2 : 0.42 + rng() * 0.26;
       sp.scale.set(rng() < 0.5 ? scale : -scale, scale);
-      sp.y = isRiver ? groundY - 1 : groundY - 2;
-      sp.alpha = isRiver ? 0.5 : 0.72;
+      sp.y = isRiver ? this.screenHeight - 2 : groundY;
+      sp.alpha = isRiver ? 0.45 : 0.65;
       this.farLayer.addChild(sp);
       this.props.push({ sprite: sp, worldX: x, parallax: 0.16, depth: "far" });
-      x += isRiver ? 170 + rng() * 240 : 95 + rng() * 195;
+      x += isRiver ? 170 + rng() * 240 : 105 + rng() * 195;
     }
 
-    // 2. Midground organic props (extra sparse & compact for River)
+    // 2. Midground organic props — strictly within 40px Taskbar band
     x = 65 + rng() * 110;
     while (x < this.worldSpan - 40) {
       const tex = set.mid[Math.floor(rng() * set.mid.length)];
       const sp = new Sprite(tex);
       sp.anchor.set(0.5, 1);
-      const scale = isRiver ? 0.7 + rng() * 0.25 : 0.55 + rng() * 0.55;
+      const scale = isRiver ? 0.65 + rng() * 0.2 : 0.44 + rng() * 0.24;
       sp.scale.set(rng() < 0.5 ? scale : -scale, scale);
-      sp.y = groundY;
-      sp.alpha = isRiver ? 0.68 : 0.85;
+      sp.y = isRiver ? this.screenHeight - 1 : groundY + 1;
+      sp.alpha = isRiver ? 0.62 : 0.8;
       this.midLayer.addChild(sp);
       this.props.push({ sprite: sp, worldX: x, parallax: 0.42, depth: "mid" });
       x += isRiver
         ? 220 + rng() * 280
         : rng() < 0.25
-          ? 28 + rng() * 34
-          : 130 + rng() * 230;
+          ? 34 + rng() * 36
+          : 135 + rng() * 230;
     }
 
-    // 3. Subtle ambient motes (water foam stays strictly inside bottom 12px for River)
-    const moteCount = isRiver ? 10 : 14;
+    // 3. Subtle ambient motes — strictly inside the 40px Taskbar height (12px for River)
+    const moteCount = isRiver ? 10 : 12;
     for (let i = 0; i < moteCount; i++) {
       const color =
         this.activeTheme === "forest"
@@ -307,8 +307,8 @@ export class EnvironmentLayer {
       this.motes.push({
         x: minX + rng() * Math.max(200, this.screenWidth - minX),
         y: isRiver
-          ? groundY - 2 - rng() * 8
-          : groundY - 8 - rng() * Math.max(24, this.taskbarHeight - 10),
+          ? this.screenHeight - 3 - rng() * 8
+          : groundY - 4 - rng() * 26,
         vx: isRiver ? 10 + rng() * 10 : (rng() - 0.5) * 10,
         phase: rng() * Math.PI * 2,
         color,
@@ -321,11 +321,11 @@ export class EnvironmentLayer {
     g.clear();
     const y = this.screenHeight;
     if (this.activeTheme === "forest") {
-      g.rect(0, y - 6, this.screenWidth, 6).fill({ color: 0x121814, alpha: 0.72 });
-      g.rect(0, y - 8, this.screenWidth, 2).fill({ color: 0x1e3828, alpha: 0.72 });
+      g.rect(0, y - 5, this.screenWidth, 5).fill({ color: 0x121814, alpha: 0.68 });
+      g.rect(0, y - 7, this.screenWidth, 2).fill({ color: 0x1e3828, alpha: 0.68 });
     } else if (this.activeTheme === "cave") {
-      g.rect(0, y - 6, this.screenWidth, 6).fill({ color: 0x11131e, alpha: 0.75 });
-      g.rect(0, y - 8, this.screenWidth, 2).fill({ color: 0x262d42, alpha: 0.72 });
+      g.rect(0, y - 5, this.screenWidth, 5).fill({ color: 0x11131e, alpha: 0.72 });
+      g.rect(0, y - 7, this.screenWidth, 2).fill({ color: 0x262d42, alpha: 0.68 });
     } else {
       // River: slim 12px translucent water strip hugging the very bottom edge (alpha ~0.38)
       g.rect(0, y - 12, this.screenWidth, 12).fill({ color: 0x0c4a6e, alpha: 0.38 });

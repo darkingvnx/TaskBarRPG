@@ -37,6 +37,8 @@ const MAX_THREAT_LEVEL: u32 = 10;
 const BOSS_SPAWN_INTERVAL_MS: u32 = 900_000; // 15 minutes
 const HERO_RESPAWN_DURATION_MS: u32 = 5_000; // 5 seconds
 const TREASURE_GOBLIN_ESCAPE_MS: u32 = 15_000; // 15 seconds
+const ULTIMATE_HARD_COOLDOWN_MS: u32 = 60_000; // 60-second hard cooldown after Ultimate
+const RAGE_GAIN_MULT: f32 = 1.0 / 3.0; // Slowed to 1/3 rage generation rate
 
 pub struct GameEngine {
     pub catalog: GameCatalog,
@@ -373,6 +375,10 @@ impl GameEngine {
         let stats = self.derived_stats();
         self.player.current_hp = self.player.current_hp.clamp(1, stats.max_hp);
         self.player.rage = self.player.rage.clamp(0.0, 100.0);
+        self.player.ultimate_cooldown_ms = self
+            .player
+            .ultimate_cooldown_ms
+            .min(ULTIMATE_HARD_COOLDOWN_MS);
         self.player.respawn_remaining_ms = 0;
         self.player.x = self
             .player
@@ -701,6 +707,8 @@ impl GameEngine {
         self.in_combat_ms = self.in_combat_ms.saturating_sub(dt_ms);
         self.skill_gcd_ms = self.skill_gcd_ms.saturating_sub(dt_ms);
         self.player.buff_remaining_ms = self.player.buff_remaining_ms.saturating_sub(dt_ms);
+        self.player.ultimate_cooldown_ms =
+            self.player.ultimate_cooldown_ms.saturating_sub(dt_ms);
 
         for cd in self.skill_cooldowns.values_mut() {
             *cd = cd.saturating_sub(dt_ms);
@@ -977,7 +985,7 @@ impl GameEngine {
         }
 
         let y_offset = if def.behavior == MonsterBehavior::Flying {
-            20.0
+            18.0
         } else {
             0.0
         };
@@ -1068,7 +1076,11 @@ impl GameEngine {
                 Facing::Left
             };
 
-            if self.player.rage >= 100.0 && self.player.auto_ultimate && self.skill_gcd_ms == 0 {
+            if self.player.rage >= 100.0
+                && self.player.ultimate_cooldown_ms == 0
+                && self.player.auto_ultimate
+                && self.skill_gcd_ms == 0
+            {
                 let _ = self.cast_ultimate();
                 return;
             }
@@ -1210,7 +1222,7 @@ impl GameEngine {
                 .round()
                 .max(850.0) as u32;
             self.skill_cooldowns.insert(skill.id.clone(), scaled_cd);
-            self.player.rage = (self.player.rage + skill.rage_gain).min(100.0);
+            self.player.rage = (self.player.rage + skill.rage_gain * RAGE_GAIN_MULT).min(100.0);
         }
 
         if skill.heal_percent > 0.0 {
@@ -1474,13 +1486,13 @@ impl GameEngine {
 
         if force_click_crit {
             self.player.total_clicks += 1;
-            self.player.rage = (self.player.rage + 10.0).min(100.0);
+            self.player.rage = (self.player.rage + 10.0 * RAGE_GAIN_MULT).min(100.0);
         } else {
             let scaled_cd = ((BASE_HERO_ATTACK_COOLDOWN_MS as f32) / stats.speed)
                 .round()
                 .max(320.0) as u32;
             self.hero_attack_cd_ms = scaled_cd;
-            self.player.rage = (self.player.rage + 8.0).min(100.0);
+            self.player.rage = (self.player.rage + 8.0 * RAGE_GAIN_MULT).min(100.0);
 
             let basic_vfx = match self.player.class_id.as_str() {
                 "archer" => Some("arrow_pierce"),
@@ -1642,7 +1654,8 @@ impl GameEngine {
 
     fn handle_monster_killed(&mut self, monster: MonsterInstance) {
         self.player.total_kills += 1;
-        self.player.rage = (self.player.rage + if monster.is_boss { 40.0 } else { 12.0 }).min(100.0);
+        let kill_rage = if monster.is_boss { 40.0 } else { 12.0 } * RAGE_GAIN_MULT;
+        self.player.rage = (self.player.rage + kill_rage).min(100.0);
 
         // Splitter behavior: spawns 2 mini monsters on death!
         if monster.behavior == MonsterBehavior::Splitter && !monster.is_mini_split {
@@ -1948,7 +1961,7 @@ impl GameEngine {
         for hit in incoming_hits {
             self.in_combat_ms = 5500;
             self.player.current_hp -= hit.dmg;
-            self.player.rage = (self.player.rage + 6.0).min(100.0);
+            self.player.rage = (self.player.rage + 6.0 * RAGE_GAIN_MULT).min(100.0);
             self.hero_hit_flash_ms = 90;
 
             if hit.is_ranged {
@@ -2126,12 +2139,17 @@ impl GameEngine {
         if self.player.respawn_remaining_ms > 0 {
             return Err("Nhân vật đang chờ hồi sinh".to_string());
         }
+        if self.player.ultimate_cooldown_ms > 0 {
+            let secs = self.player.ultimate_cooldown_ms.div_ceil(1000);
+            return Err(format!("Chiêu cuối đang hồi ({secs}s)"));
+        }
         if self.player.rage < 100.0 {
             return Err("Thanh Nộ chưa đầy 100%".to_string());
         }
         let loadout = self.active_loadout();
         let ult_id = loadout.ultimate_skill;
         self.player.rage = 0.0;
+        self.player.ultimate_cooldown_ms = ULTIMATE_HARD_COOLDOWN_MS;
         self.execute_skill(&ult_id, None, true);
         Ok(())
     }
@@ -2411,35 +2429,43 @@ impl GameEngine {
     }
 
     pub fn compute_entity_hitboxes(&self, window_height: f64, taskbar_height: f64) -> Vec<HitRect> {
-        let hero_h = taskbar_height.max(58.0);
-        let hero_top = (window_height - hero_h).max(0.0);
+        let ground_y = (window_height - 4.0).max(40.0);
+        let hero_h = taskbar_height.clamp(38.0, 48.0);
+        let hero_top = (ground_y - hero_h).max(0.0);
         let mut rects = Vec::with_capacity(1 + self.monsters.len() + self.loots.len());
 
         rects.push(HitRect {
-            x: (self.player.x as f64 - 26.0).max(0.0),
+            x: (self.player.x as f64 - 20.0).max(0.0),
             y: hero_top,
-            width: 52.0,
-            height: hero_h,
+            width: 40.0,
+            height: hero_h + 4.0,
         });
 
         for m in &self.monsters {
-            let half_w = 26.0 * (m.scale as f64);
-            let mon_h = (54.0 * (m.scale as f64)).max(taskbar_height);
-            let top = (window_height - mon_h - (m.y_offset as f64)).max(0.0);
+            let eff_scale = if m.is_boss {
+                1.55
+            } else if m.is_elite {
+                1.22
+            } else {
+                (m.scale as f64).min(1.15)
+            };
+            let half_w = 20.0 * eff_scale;
+            let mon_h = (36.0 * eff_scale).clamp(30.0, 56.0);
+            let top = (ground_y - mon_h - (m.y_offset as f64)).max(0.0);
             rects.push(HitRect {
                 x: (m.x as f64 - half_w).max(0.0),
                 y: top,
                 width: half_w * 2.0,
-                height: mon_h,
+                height: mon_h + 4.0,
             });
         }
 
         for l in &self.loots {
             rects.push(HitRect {
-                x: (l.x as f64 - 16.0).max(0.0),
-                y: (window_height - 36.0).max(0.0),
-                width: 32.0,
-                height: 36.0,
+                x: (l.x as f64 - 14.0).max(0.0),
+                y: (ground_y - 28.0).max(0.0),
+                width: 28.0,
+                height: 30.0,
             });
         }
 
@@ -2561,5 +2587,24 @@ mod tests {
 
         engine.summon_world_boss().expect("summon world boss");
         assert!(engine.monsters.iter().any(|m| m.is_boss));
+    }
+
+    #[test]
+    fn ultimate_hard_cooldown_blocks_spam_for_60_seconds() {
+        let mut engine = GameEngine::new();
+        engine.player.rage = 100.0;
+        engine.cast_ultimate().expect("first ultimate succeeds");
+        assert_eq!(engine.player.ultimate_cooldown_ms, ULTIMATE_HARD_COOLDOWN_MS);
+        assert_eq!(engine.player.rage, 0.0);
+
+        // Even if rage is refilled immediately, hard 60s cooldown blocks casting
+        engine.player.rage = 100.0;
+        assert!(engine.cast_ultimate().is_err());
+
+        // After 60 seconds tick down, ultimate can be cast again
+        engine.tick(ULTIMATE_HARD_COOLDOWN_MS);
+        assert_eq!(engine.player.ultimate_cooldown_ms, 0);
+        engine.player.rage = 100.0;
+        engine.cast_ultimate().expect("second ultimate after 60s succeeds");
     }
 }

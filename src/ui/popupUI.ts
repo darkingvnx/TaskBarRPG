@@ -722,7 +722,11 @@ export class PopupUI {
     setWidth("hp-bar", (p.current_hp / Math.max(1, st.max_hp)) * 100);
     setText("exp-text", `${p.exp}/${p.exp_to_next}`);
     setWidth("exp-bar", (p.exp / Math.max(1, p.exp_to_next)) * 100);
-    setText("rage-text", `${Math.round(p.rage)}%`);
+    const ultCdSec = Math.ceil((p.ultimate_cooldown_ms ?? 0) / 1000);
+    setText(
+      "rage-text",
+      ultCdSec > 0 ? `${Math.round(p.rage)}% (${ultCdSec}s)` : `${Math.round(p.rage)}%`
+    );
     setWidth("rage-bar", p.rage);
     setText("atk", `${st.atk}`);
     setText("def", `${st.def}`);
@@ -743,8 +747,9 @@ export class PopupUI {
 
     const ultBtn = this.panelEl.querySelector<HTMLButtonElement>('[data-live="ult-btn"]');
     if (ultBtn) {
-      const ready = p.rage >= 100 && p.respawn_remaining_ms === 0;
+      const ready = p.rage >= 100 && ultCdSec === 0 && p.respawn_remaining_ms === 0;
       ultBtn.disabled = !ready;
+      ultBtn.textContent = ultCdSec > 0 ? `⚡ ${ultCdSec}s` : "⚡ ULTI";
       ultBtn.className = ready
         ? "px-1.5 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[10px] animate-pulse"
         : "px-1.5 py-0.5 rounded bg-slate-800 text-slate-500 text-[10px] cursor-not-allowed";
@@ -1372,17 +1377,27 @@ export class PopupUI {
               <p class="text-[9.5px] text-slate-300 mt-1 leading-snug">${escapeHtml(sk.description)}</p>
               <div class="grid grid-cols-2 gap-1 text-[9.5px] mt-1.5 p-1.5 rounded bg-slate-900/70 border border-rpg-border/60">
                 <div>Sát thương: <b class="text-amber-300">${(sk.damage_mult * 100).toFixed(0)}% ATK</b></div>
-                <div>Hồi chiêu: <b class="text-sky-300">${sk.is_ultimate ? "100% Nộ" : `${(sk.cooldown_ms / 1000).toFixed(1)}s`}</b></div>
+                <div>Hồi chiêu: <b class="text-sky-300">${sk.is_ultimate ? "100% Nộ • 60s" : `${(sk.cooldown_ms / 1000).toFixed(1)}s`}</b></div>
               </div>
             </div>
             <div class="pt-1.5 shrink-0">
               ${
                 sk.is_ultimate
-                  ? `<button data-action="cast-ult" ${snap.player.rage >= 100 ? "" : "disabled"} class="w-full py-1.5 rounded font-bold text-[10.5px] ${
-                      snap.player.rage >= 100
-                        ? "bg-amber-400 hover:bg-amber-300 text-slate-950"
-                        : "bg-slate-800 text-slate-400 cursor-not-allowed"
-                    }">${snap.player.rage >= 100 ? "⚡ Tung Chiêu Cuối!" : `Đang tích Nộ (${Math.round(snap.player.rage)}%)`}</button>`
+                  ? (() => {
+                      const cdSec = Math.ceil((snap.player.ultimate_cooldown_ms ?? 0) / 1000);
+                      const ready = snap.player.rage >= 100 && cdSec === 0;
+                      const label =
+                        cdSec > 0
+                          ? `Đang hồi Chiêu Cuối (${cdSec}s)`
+                          : ready
+                            ? "⚡ Tung Chiêu Cuối!"
+                            : `Đang tích Nộ (${Math.round(snap.player.rage)}%)`;
+                      return `<button data-action="cast-ult" ${ready ? "" : "disabled"} class="w-full py-1.5 rounded font-bold text-[10.5px] ${
+                        ready
+                          ? "bg-amber-400 hover:bg-amber-300 text-slate-950"
+                          : "bg-slate-800 text-slate-400 cursor-not-allowed"
+                      }">${label}</button>`;
+                    })()
                   : `<button data-action="toggle-skill-equip" data-id="${sk.id}" class="w-full py-1.5 rounded font-bold text-[10.5px] ${
                       isEquipped
                         ? "bg-rose-600/90 hover:bg-rose-500 text-white"

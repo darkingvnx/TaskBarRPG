@@ -47,6 +47,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
       gold: 350,
       current_hp: 150,
       rage: 45,
+      ultimate_cooldown_ms: 0,
       auto_ultimate: true,
       base_max_hp: 120,
       base_atk: 14,
@@ -141,7 +142,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
     loots: [],
     skill_cooldowns: {},
     environment: { visible: true, opacity: 0.5 },
-    vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.35 },
+    vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.30 },
     shop: {
       level: 1,
       max_level: 10,
@@ -402,12 +403,18 @@ async function bootstrap(): Promise<void> {
     catalog.zones.map((z) => ({ id: z.id, environment: z.environment }))
   );
 
-  await renderer.init(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
+  await renderer.init(
+    window.innerWidth || currentMetrics.width,
+    window.innerHeight || currentMetrics.height,
+    currentMetrics.taskbar_height
+  );
 
   await tauriBridge.onDockMetricsChanged((metrics) => {
     currentMetrics = metrics;
-    renderer.resize(metrics.width, metrics.height, metrics.taskbar_height);
-    popup.updateMetrics(metrics.width, metrics.height, metrics.taskbar_height);
+    const viewW = window.innerWidth > 200 ? window.innerWidth : metrics.width;
+    const viewH = window.innerHeight > 200 ? window.innerHeight : metrics.height;
+    renderer.resize(viewW, viewH, metrics.taskbar_height);
+    popup.updateMetrics(viewW, viewH, metrics.taskbar_height);
   });
 
   await tauriBridge.onVisibilityChanged((payload) => {
@@ -429,8 +436,8 @@ async function bootstrap(): Promise<void> {
   }
 
   window.addEventListener("resize", () => {
-    const w = window.innerWidth || 1920;
-    const h = window.innerHeight || 1080;
+    const w = window.innerWidth || currentMetrics.width;
+    const h = window.innerHeight || currentMetrics.height;
     renderer.resize(w, h, currentMetrics.taskbar_height);
     popup.updateMetrics(w, h, currentMetrics.taskbar_height);
   });

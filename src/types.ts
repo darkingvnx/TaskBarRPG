@@ -160,6 +160,7 @@ export interface PlayerState {
   gold: number;
   current_hp: number;
   rage: number;
+  ultimate_cooldown_ms: number;
   auto_ultimate: boolean;
   base_max_hp: number;
   base_atk: number;

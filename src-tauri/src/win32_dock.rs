@@ -17,6 +17,7 @@ pub struct DockState {
     pub popup_rect: Mutex<Option<HitRect>>,
     pub entity_hitboxes: Mutex<Vec<HitRect>>,
     pub last_metrics: Mutex<DockMetrics>,
+    pub last_phys_size: Mutex<(i32, i32)>,
 }
 
 impl Default for DockState {
@@ -31,11 +32,12 @@ impl Default for DockState {
             entity_hitboxes: Mutex::new(Vec::new()),
             last_metrics: Mutex::new(DockMetrics {
                 width: 1920.0,
-                height: 1080.0,
-                taskbar_height: 48.0,
+                height: 1079.0,
+                taskbar_height: 40.0,
                 dpi_scale: 1.0,
                 popup_open: false,
             }),
+            last_phys_size: Mutex::new((0, 0)),
         }
     }
 }
@@ -68,15 +70,14 @@ mod imp {
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-        QUNS_RUNNING_D3D_FULL_SCREEN,
+        SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
-        SET_WINDOW_POS_FLAGS, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        FindWindowW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
+        GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
+        SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     fn get_hwnd(window: &WebviewWindow) -> Option<HWND> {
@@ -131,6 +132,15 @@ mod imp {
                 ex &= !(WS_EX_TRANSPARENT.0 as isize);
             }
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+            );
         }
     }
 
@@ -153,9 +163,33 @@ mod imp {
         }
     }
 
-    /// Size the transparent overlay to cover the entire Primary Monitor `(0, 0, SM_CXSCREEN, SM_CYSCREEN)`
-    /// while querying `Shell_TrayWnd` to report the exact Windows Taskbar height (Ground Line) to the Frontend.
-    pub fn sync_fullscreen_geometry(window: &WebviewWindow, dock: &DockState) -> Option<DockMetrics> {
+    /// Lightweight Z-order keep-alive: keeps overlay above Taskbar without moving, resizing,
+    /// calling ShowWindow, or triggering Shell fullscreen transitions.
+    pub fn keep_topmost(window: &WebviewWindow) {
+        let Some(hwnd) = get_hwnd(window) else {
+            return;
+        };
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+
+    /// Size the transparent overlay to `(x = 0, y = 1, width = SM_CXSCREEN, height = SM_CYSCREEN - 1)`.
+    /// Leaving a 1px inset at the top edge prevents Windows Shell from ever misclassifying
+    /// this overlay as a Fullscreen application while keeping its bottom edge flush with the Taskbar.
+    pub fn sync_fullscreen_geometry(
+        window: &WebviewWindow,
+        dock: &DockState,
+        force_apply: bool,
+    ) -> Option<DockMetrics> {
         let hwnd = get_hwnd(window)?;
         let dpi_scale = get_dpi_scale(hwnd);
 
@@ -164,30 +198,53 @@ mod imp {
             let cy = GetSystemMetrics(SM_CYSCREEN).max(480);
             (cx, cy)
         };
+        let win_y = 1;
+        let win_h = (screen_h - 1).max(400);
 
         let tray_h_phys = query_taskbar_rect()
             .map(|r| (r.bottom - r.top).clamp(32, 140))
-            .unwrap_or_else(|| (48.0 * dpi_scale).round() as i32);
+            .unwrap_or_else(|| (40.0 * dpi_scale).round() as i32);
 
         let popup_open = dock.popup_open.load(Ordering::Relaxed);
 
         let metrics = DockMetrics {
             width: screen_w as f64 / dpi_scale,
-            height: screen_h as f64 / dpi_scale,
+            height: win_h as f64 / dpi_scale,
             taskbar_height: (tray_h_phys as f64 / dpi_scale).clamp(36.0, 96.0),
             dpi_scale,
             popup_open,
         };
 
+        let geom_changed = if let Ok(mut phys) = dock.last_phys_size.lock() {
+            let changed = *phys != (screen_w, win_h);
+            if changed {
+                *phys = (screen_w, win_h);
+            }
+            changed
+        } else {
+            true
+        };
+
         unsafe {
-            let flags = SWP_NOACTIVATE
-                | SWP_FRAMECHANGED
-                | if dock.is_effectively_visible() {
-                    SWP_SHOWWINDOW
+            if force_apply || geom_changed {
+                let flags = if force_apply && dock.is_effectively_visible() {
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW
                 } else {
-                    SET_WINDOW_POS_FLAGS(0)
+                    SWP_NOACTIVATE
                 };
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, screen_w, screen_h, flags);
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, win_y, screen_w, win_h, flags);
+            } else if dock.is_effectively_visible() {
+                // Only refresh topmost Z-order gently without resizing or flickering
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
+            }
         }
 
         if let Ok(mut guard) = dock.last_metrics.lock() {
@@ -210,7 +267,7 @@ mod imp {
                     0,
                     0,
                     0,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
                 );
             } else {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -218,16 +275,37 @@ mod imp {
         }
     }
 
-    pub fn is_fullscreen_active() -> bool {
+    /// Strict true-fullscreen detector:
+    /// Only hides overlay when Windows reports `QUNS_RUNNING_D3D_FULL_SCREEN` AND
+    /// the foreground window is neither this overlay nor the Windows Taskbar (`Shell_TrayWnd`).
+    /// Never hides on `QUNS_BUSY` or when the user clicks the Taskbar.
+    pub fn is_fullscreen_active(window: &WebviewWindow) -> bool {
         unsafe {
-            match SHQueryUserNotificationState() {
-                Ok(state) => {
-                    state == QUNS_BUSY
-                        || state == QUNS_RUNNING_D3D_FULL_SCREEN
-                        || state == QUNS_PRESENTATION_MODE
-                }
-                Err(_) => false,
+            let Ok(state) = SHQueryUserNotificationState() else {
+                return false;
+            };
+            if state != QUNS_RUNNING_D3D_FULL_SCREEN {
+                return false;
             }
+
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            if get_hwnd(window) == Some(fg) {
+                return false;
+            }
+            if let Ok(tray_hwnd) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+                if !tray_hwnd.0.is_null() && fg == tray_hwnd {
+                    return false;
+                }
+            }
+            if let Ok(sec_tray) = FindWindowW(w!("Shell_SecondaryTrayWnd"), PCWSTR::null()) {
+                if !sec_tray.0.is_null() && fg == sec_tray {
+                    return false;
+                }
+            }
+            true
         }
     }
 
@@ -311,15 +389,18 @@ mod imp {
         let _ = window.set_ignore_cursor_events(enabled);
     }
 
+    pub fn keep_topmost(_window: &WebviewWindow) {}
+
     pub fn sync_fullscreen_geometry(
         _window: &WebviewWindow,
         dock: &DockState,
+        _force_apply: bool,
     ) -> Option<DockMetrics> {
         let popup_open = dock.popup_open.load(Ordering::Relaxed);
         let metrics = DockMetrics {
             width: 1920.0,
-            height: 1080.0,
-            taskbar_height: 48.0,
+            height: 1079.0,
+            taskbar_height: 40.0,
             dpi_scale: 1.0,
             popup_open,
         };
@@ -337,7 +418,7 @@ mod imp {
         }
     }
 
-    pub fn is_fullscreen_active() -> bool {
+    pub fn is_fullscreen_active(_window: &WebviewWindow) -> bool {
         false
     }
 
@@ -351,7 +432,7 @@ mod imp {
 pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     if let Some(window) = app.get_webview_window("main") {
         imp::configure_window_styles(&window, true);
-        if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock) {
+        if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock, true) {
             let _ = app.emit("dock-metrics-changed", &metrics);
         }
     }
@@ -369,7 +450,8 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
         }
     });
 
-    // 2Hz monitor for resolution/DPI changes, Taskbar height updates, and Fullscreen app hiding
+    // 2Hz monitor for resolution/DPI changes, Taskbar height updates, Z-order keep-alive,
+    // and true D3D Fullscreen detection
     let app_env = app.clone();
     let dock_env = Arc::clone(&dock);
     tauri::async_runtime::spawn(async move {
@@ -382,7 +464,7 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
                 continue;
             };
 
-            let fs_now = imp::is_fullscreen_active();
+            let fs_now = imp::is_fullscreen_active(&window);
             let fs_prev = dock_env
                 .fullscreen_hidden
                 .swap(fs_now, Ordering::Relaxed);
@@ -403,7 +485,7 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
             }
 
             if dock_env.is_effectively_visible() {
-                if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock_env) {
+                if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock_env, false) {
                     let changed = match &last_sent {
                         None => true,
                         Some(prev) => {
@@ -430,7 +512,7 @@ pub fn set_click_through(window: &WebviewWindow, dock: &DockState, enabled: bool
     imp::apply_click_through(window, dock, enabled);
 }
 
-/// Toggle Popup RPG hit-test region without resizing the Full-Screen Transparent Overlay.
+/// Toggle Popup RPG hit-test region without resizing or flickering the overlay.
 pub fn set_popup_mode(
     app: &AppHandle,
     dock: &DockState,
@@ -445,7 +527,11 @@ pub fn set_popup_mode(
     }
 
     let window = app.get_webview_window("main")?;
-    let metrics = imp::sync_fullscreen_geometry(&window, dock)?;
+    imp::keep_topmost(&window);
+    let metrics = dock.last_metrics.lock().ok().map(|mut m| {
+        m.popup_open = open;
+        m.clone()
+    })?;
     let _ = app.emit("dock-metrics-changed", &metrics);
     Some(metrics)
 }
