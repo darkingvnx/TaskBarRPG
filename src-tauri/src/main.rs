@@ -15,7 +15,7 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use game_engine::GameEngine;
-use models::{DockMetrics, EquipSlot, GameCatalog, GameSnapshot, HitRect};
+use models::{DockMetrics, EquipSlot, GameCatalog, GameSnapshot, HitRect, ItemRarity};
 use win32_dock::DockState;
 
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
@@ -214,6 +214,42 @@ fn unequip_slot(state: State<'_, AppState>, slot: EquipSlot) -> Result<GameSnaps
 }
 
 #[tauri::command]
+fn enhance_item(state: State<'_, AppState>, instance_id: String) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.enhance_item(&instance_id)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn enhance_equipped(state: State<'_, AppState>, slot: EquipSlot) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.enhance_equipped(slot)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn toggle_lock_item(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.toggle_lock_item(&instance_id)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
 fn sell_item(state: State<'_, AppState>, instance_id: String) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
@@ -225,25 +261,101 @@ fn sell_item(state: State<'_, AppState>, instance_id: String) -> Result<GameSnap
 }
 
 #[tauri::command]
-fn sell_common_items(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+fn sell_by_rarity(state: State<'_, AppState>, rarity: ItemRarity) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
-    engine.sell_common_items();
+    engine.sell_by_rarity(rarity);
     let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
 }
 
 #[tauri::command]
-fn buy_item(state: State<'_, AppState>, item_id: String) -> Result<GameSnapshot, String> {
+fn sell_selected_items(
+    state: State<'_, AppState>,
+    instance_ids: Vec<String>,
+) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
         .lock()
         .map_err(|_| "Engine lock poisoned".to_string())?;
-    engine.buy_item(&item_id)?;
+    engine.sell_selected_items(&instance_ids);
     let _ = engine.save_to_disk();
     Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn expand_inventory(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.expand_inventory()?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_shop_offer(state: State<'_, AppState>, offer_id: String) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.buy_shop_offer(&offer_id)?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn refresh_shop(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.refresh_shop()?;
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn upgrade_shop(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.upgrade_shop()?;
+    let _ = engine.save_to_disk();
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_potion(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.buy_potion()?;
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn buy_buff(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.buy_buff()?;
+    Ok(engine.peek_snapshot())
+}
+
+#[tauri::command]
+fn summon_world_boss(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    let mut engine = state
+        .engine
+        .lock()
+        .map_err(|_| "Engine lock poisoned".to_string())?;
+    engine.summon_world_boss()?;
+    Ok(engine.take_snapshot())
 }
 
 #[tauri::command]
@@ -313,7 +425,7 @@ fn setup_system_tray(
         .or_else(|| app.default_window_icon().cloned());
 
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG v2.0 — Chuột phải để mở menu")
+        .tooltip("Taskbar RPG v3.0 — Chuột phải để mở menu")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
@@ -395,8 +507,8 @@ fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<D
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or(DockMetrics {
-                    width: 1280.0,
-                    height: 48.0,
+                    width: 1920.0,
+                    height: 1080.0,
                     taskbar_height: 48.0,
                     dpi_scale: 1.0,
                     popup_open: false,
@@ -474,9 +586,19 @@ fn main() {
             set_vfx_settings,
             equip_item,
             unequip_slot,
+            enhance_item,
+            enhance_equipped,
+            toggle_lock_item,
             sell_item,
-            sell_common_items,
-            buy_item,
+            sell_by_rarity,
+            sell_selected_items,
+            expand_inventory,
+            buy_shop_offer,
+            refresh_shop,
+            upgrade_shop,
+            buy_potion,
+            buy_buff,
+            summon_world_boss,
             select_zone,
             set_paused,
             save_now

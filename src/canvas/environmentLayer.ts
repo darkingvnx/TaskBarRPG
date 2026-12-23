@@ -128,33 +128,36 @@ function makeCrystalTexture(variant: number, far: boolean): Texture {
 }
 
 function makeRiverTexture(variant: number, far: boolean): Texture {
-  const [c, ctx] = makeCanvas(44, 48);
+  // Compact 12px-16px decorations for River so Windows Taskbar icons stay 100% clear
+  const [c, ctx] = makeCanvas(28, 18);
   if (far) {
-    // Muted distant hill / misty reeds
-    rect(ctx, 4, 24, 36, 24, "rgba(20, 29, 48, 0.48)");
-    rect(ctx, 12, 18, 20, 12, "rgba(28, 40, 64, 0.42)");
+    // Subtle dark ripple crest
+    rect(ctx, 4, 13, 18, 2, "rgba(56, 148, 196, 0.32)");
+    rect(ctx, 9, 11, 8, 2, "rgba(125, 211, 252, 0.25)");
   } else if (variant === 0) {
-    // Weathered wooden bridge post with subtle warm lantern
-    rect(ctx, 19, 18, 5, 30, "#291c15");
-    rect(ctx, 20, 18, 2, 28, "#3e2b20");
-    rect(ctx, 19, 14, 5, 4, "#856228");
-    rect(ctx, 20, 15, 3, 2, "#c9a452");
+    // Mini floating lotus leaf + pink blossom bud (compact 14x10)
+    rect(ctx, 6, 12, 16, 4, "#144935");
+    rect(ctx, 8, 11, 12, 3, "#1f6a4d");
+    rect(ctx, 12, 8, 4, 3, "#d98cb3");
+    rect(ctx, 13, 7, 2, 2, "#f5d0e6");
   } else if (variant === 1) {
-    // Dark marsh reeds
-    rect(ctx, 14, 24, 2, 24, "#1a3335");
-    rect(ctx, 19, 20, 2, 28, "#224244");
-    rect(ctx, 24, 26, 2, 22, "#1a3335");
+    // Mini low wooden bridge pier (compact 16px tall)
+    rect(ctx, 6, 8, 16, 3, "#3b291e");
+    rect(ctx, 7, 8, 14, 1, "#573d2d");
+    rect(ctx, 8, 10, 3, 8, "#291c15");
+    rect(ctx, 17, 10, 3, 8, "#291c15");
   } else {
-    // Low mossy river stone
-    rect(ctx, 10, 36, 22, 12, "#1c2836");
-    rect(ctx, 13, 35, 14, 5, "#2b3b4e");
+    // Gentle white water foam patch
+    rect(ctx, 6, 13, 10, 2, "rgba(186, 230, 253, 0.42)");
+    rect(ctx, 14, 15, 7, 2, "rgba(125, 211, 252, 0.32)");
   }
   return nearestTex(c);
 }
 
 /**
- * Natural, procedurally scattered Parallax Taskbar Environment with a dark muted palette
- * (so it never visually competes with Windows icons or glowing RPG characters/VFX).
+ * Natural, procedurally scattered Parallax Taskbar Environment with a dark muted palette.
+ * River mode keeps a slim 12px translucent water strip (alpha ~0.38) hugging the bottom edge
+ * and avoids the left pinned Taskbar icon area completely.
  */
 export class EnvironmentLayer {
   public readonly container = new Container();
@@ -213,7 +216,10 @@ export class EnvironmentLayer {
 
   setSettings(visible: boolean, opacity: number): void {
     this.container.visible = visible && opacity > 0.01;
-    this.container.alpha = Math.max(0, Math.min(1, opacity));
+    // Keep River extra translucent so Windows Taskbar icons always stay crystal clear
+    const effOpacity =
+      this.activeTheme === "river" ? Math.min(opacity, 0.45) : opacity;
+    this.container.alpha = Math.max(0, Math.min(1, effOpacity));
   }
 
   resize(screenWidth: number, screenHeight: number, taskbarHeight: number): void {
@@ -235,6 +241,10 @@ export class EnvironmentLayer {
     this.redrawGroundStrip();
   }
 
+  private get riverSafeLeft(): number {
+    return Math.max(360, Math.round(this.screenWidth * 0.28));
+  }
+
   private rebuildScatter(): void {
     this.farLayer.removeChildren().forEach((c) => c.destroy());
     this.midLayer.removeChildren().forEach((c) => c.destroy());
@@ -245,41 +255,45 @@ export class EnvironmentLayer {
       this.activeTheme === "forest" ? 1337 : this.activeTheme === "cave" ? 4242 : 9001;
     const rng = createRng(seedBase);
     const set = this.texBank[this.activeTheme];
-    const groundY = this.screenHeight - 2;
+    const groundY = this.screenHeight - 1;
+    const isRiver = this.activeTheme === "river";
 
-    // 1. Far muted backdrop silhouettes — irregular spacing & varied sizes
-    let x = 20 + rng() * 90;
+    // 1. Far backdrop silhouettes
+    let x = 24 + rng() * 90;
     while (x < this.worldSpan - 40) {
       const tex = set.far[Math.floor(rng() * set.far.length)];
       const sp = new Sprite(tex);
       sp.anchor.set(0.5, 1);
-      const scale = 0.65 + rng() * 0.55; // small, medium, large variety
+      const scale = isRiver ? 0.75 + rng() * 0.25 : 0.65 + rng() * 0.55;
       sp.scale.set(rng() < 0.5 ? scale : -scale, scale);
-      sp.y = groundY - 2;
-      sp.alpha = 0.72;
+      sp.y = isRiver ? groundY - 1 : groundY - 2;
+      sp.alpha = isRiver ? 0.5 : 0.72;
       this.farLayer.addChild(sp);
       this.props.push({ sprite: sp, worldX: x, parallax: 0.16, depth: "far" });
-      x += 95 + rng() * 195; // organic gaps — never evenly tiled!
+      x += isRiver ? 170 + rng() * 240 : 95 + rng() * 195;
     }
 
-    // 2. Midground organic props — clustered loosely with clear breathing room for Taskbar icons
-    x = 55 + rng() * 110;
+    // 2. Midground organic props (extra sparse & compact for River)
+    x = 65 + rng() * 110;
     while (x < this.worldSpan - 40) {
       const tex = set.mid[Math.floor(rng() * set.mid.length)];
       const sp = new Sprite(tex);
       sp.anchor.set(0.5, 1);
-      const scale = 0.55 + rng() * 0.55;
+      const scale = isRiver ? 0.7 + rng() * 0.25 : 0.55 + rng() * 0.55;
       sp.scale.set(rng() < 0.5 ? scale : -scale, scale);
       sp.y = groundY;
-      sp.alpha = 0.85;
+      sp.alpha = isRiver ? 0.68 : 0.85;
       this.midLayer.addChild(sp);
       this.props.push({ sprite: sp, worldX: x, parallax: 0.42, depth: "mid" });
-      // Occasional natural pair cluster, otherwise wide open breathing gap
-      x += rng() < 0.25 ? 28 + rng() * 34 : 130 + rng() * 230;
+      x += isRiver
+        ? 220 + rng() * 280
+        : rng() < 0.25
+          ? 28 + rng() * 34
+          : 130 + rng() * 230;
     }
 
-    // 3. Subtle low-contrast ambient motes (dim fireflies / soft crystal glints / water foam)
-    const moteCount = 14;
+    // 3. Subtle ambient motes (water foam stays strictly inside bottom 12px for River)
+    const moteCount = isRiver ? 10 : 14;
     for (let i = 0; i < moteCount; i++) {
       const color =
         this.activeTheme === "forest"
@@ -288,14 +302,14 @@ export class EnvironmentLayer {
             ? i % 2 === 0
               ? 0x4b8ea8
               : 0x8661ab
-            : 0x6ba5c4;
+            : 0x93c5fd;
+      const minX = isRiver ? this.riverSafeLeft : 0;
       this.motes.push({
-        x: rng() * this.screenWidth,
-        y:
-          this.activeTheme === "river"
-            ? groundY - 2 - rng() * 7
-            : groundY - 8 - rng() * Math.max(24, this.taskbarHeight - 10),
-        vx: this.activeTheme === "river" ? 10 + rng() * 12 : (rng() - 0.5) * 10,
+        x: minX + rng() * Math.max(200, this.screenWidth - minX),
+        y: isRiver
+          ? groundY - 2 - rng() * 8
+          : groundY - 8 - rng() * Math.max(24, this.taskbarHeight - 10),
+        vx: isRiver ? 10 + rng() * 10 : (rng() - 0.5) * 10,
         phase: rng() * Math.PI * 2,
         color,
       });
@@ -313,8 +327,9 @@ export class EnvironmentLayer {
       g.rect(0, y - 6, this.screenWidth, 6).fill({ color: 0x11131e, alpha: 0.75 });
       g.rect(0, y - 8, this.screenWidth, 2).fill({ color: 0x262d42, alpha: 0.72 });
     } else {
-      g.rect(0, y - 8, this.screenWidth, 8).fill({ color: 0x0d2638, alpha: 0.72 });
-      g.rect(0, y - 9, this.screenWidth, 2).fill({ color: 0x1c4a66, alpha: 0.68 });
+      // River: slim 12px translucent water strip hugging the very bottom edge (alpha ~0.38)
+      g.rect(0, y - 12, this.screenWidth, 12).fill({ color: 0x0c4a6e, alpha: 0.38 });
+      g.rect(0, y - 12, this.screenWidth, 2).fill({ color: 0x38bdf8, alpha: 0.35 });
     }
   }
 
@@ -325,7 +340,9 @@ export class EnvironmentLayer {
     const dx = heroX - this.lastHeroX;
     this.lastHeroX = heroX;
 
-    const drift = this.activeTheme === "river" ? 10 * dt : 1.5 * dt;
+    const isRiver = this.activeTheme === "river";
+    const safeLeft = isRiver ? this.riverSafeLeft : -60;
+    const drift = isRiver ? 9 * dt : 1.5 * dt;
     this.cameraOffset += dx + drift;
 
     const span = this.worldSpan;
@@ -334,15 +351,16 @@ export class EnvironmentLayer {
       if (sx < -60) sx += span;
       if (sx > span - 60) sx -= span;
       p.sprite.x = Math.round(sx);
+      // Avoid placing River decorative props over pinned Windows Taskbar icons on the left
+      p.sprite.visible = !isRiver || sx >= safeLeft;
     }
 
-    // Subtle ambient particles
     this.moteGfx.clear();
     for (const m of this.motes) {
       m.x += m.vx * dt;
-      if (m.x < 0) m.x += this.screenWidth;
-      if (m.x > this.screenWidth) m.x -= this.screenWidth;
-      const pulse = 0.2 + 0.45 * Math.abs(Math.sin(this.time * 2.2 + m.phase));
+      if (m.x < (isRiver ? safeLeft : 0)) m.x = this.screenWidth - 4;
+      if (m.x > this.screenWidth) m.x = isRiver ? safeLeft : 0;
+      const pulse = 0.2 + 0.4 * Math.abs(Math.sin(this.time * 2.2 + m.phase));
       const py =
         this.activeTheme === "forest"
           ? m.y + Math.sin(this.time * 1.8 + m.phase) * 3

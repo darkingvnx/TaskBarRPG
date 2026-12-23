@@ -12,6 +12,7 @@ import type {
   ClassId,
   CombatEvent,
   DroppedLoot,
+  EliteTrait,
   EnvironmentTheme,
   GameSnapshot,
   HeroAnimState,
@@ -42,13 +43,16 @@ interface SlashVfxNode {
 
 interface MonsterVisual {
   container: Container;
+  eliteAura: Graphics;
   sprite: AnimatedSprite;
   flashOverlay: Graphics;
   hpBg: Graphics;
   hpFill: Graphics;
   bossCrown: Graphics;
+  subLabel: Text;
   baseTint: number;
   scale: number;
+  yOffset: number;
   recoilX: number;
   squash: number;
   prevHp: number;
@@ -84,6 +88,13 @@ const RARITY_HEX: Record<ItemRarity, number> = {
   legendary: 0xfacc15,
 };
 
+const ELITE_TRAIT_HEX: Record<EliteTrait, number> = {
+  armored: 0x60a5fa,
+  enraged: 0xf97316,
+  vampiric: 0xf43f5e,
+  swift: 0x22d3ee,
+};
+
 function parseTint(hex: string): number {
   const clean = hex.replace(/^#/, "");
   const parsed = Number.parseInt(clean, 16);
@@ -110,9 +121,16 @@ export class TaskbarRenderer {
   private heroSprite!: AnimatedSprite;
   private heroHpBg = new Graphics();
   private heroHpFill = new Graphics();
+  private heroStatusText!: Text;
   private heroClassId: ClassId = "knight";
   private heroAnim: HeroAnimState = "idle";
   private heroSquash = 0;
+
+  // Dedicated World Boss HP Bar Banner floating cleanly above Taskbar
+  private bossBarContainer = new Container();
+  private bossBarBg = new Graphics();
+  private bossBarFill = new Graphics();
+  private bossBarTitle!: Text;
 
   private monsterVisuals = new Map<number, MonsterVisual>();
   private summonVisuals = new Map<number, SummonVisual>();
@@ -181,11 +199,13 @@ export class TaskbarRenderer {
       this.monsterLayer,
       this.heroLayer,
       this.vfxSystem.container,
-      this.textLayer
+      this.textLayer,
+      this.bossBarContainer
     );
     this.app.stage.addChild(this.worldLayer);
 
     this.setupHero();
+    this.setupBossBar();
     this.setupPools();
 
     this.app.ticker.add((ticker) => {
@@ -209,6 +229,20 @@ export class TaskbarRenderer {
     this.heroSprite.animationSpeed = 0.18;
     this.heroSprite.play();
 
+    this.heroStatusText = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 10,
+        fontWeight: "bold",
+        fill: 0xf87171,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.heroStatusText.anchor.set(0.5, 1);
+    this.heroStatusText.y = -62;
+    this.heroStatusText.visible = false;
+
     this.heroContainer.eventMode = "static";
     this.heroContainer.cursor = "pointer";
     this.heroContainer.on("pointerover", () => this.adjustHover(1));
@@ -223,10 +257,27 @@ export class TaskbarRenderer {
       this.heroRageAura,
       this.heroSprite,
       this.heroHpBg,
-      this.heroHpFill
+      this.heroHpFill,
+      this.heroStatusText
     );
     this.heroContainer.y = this.groundY;
     this.heroLayer.addChild(this.heroContainer);
+  }
+
+  private setupBossBar(): void {
+    this.bossBarTitle = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 11,
+        fontWeight: "bold",
+        fill: 0xfde047,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.bossBarTitle.anchor.set(0.5, 1);
+    this.bossBarContainer.addChild(this.bossBarBg, this.bossBarFill, this.bossBarTitle);
+    this.bossBarContainer.visible = false;
   }
 
   private setupPools(): void {
@@ -300,7 +351,7 @@ export class TaskbarRenderer {
 
     const gy = this.groundY;
     this.heroContainer.y = gy;
-    for (const mv of this.monsterVisuals.values()) mv.container.y = gy;
+    for (const mv of this.monsterVisuals.values()) mv.container.y = gy - mv.yOffset;
     for (const sv of this.summonVisuals.values()) sv.container.y = gy;
     for (const lv of this.lootVisuals.values()) {
       lv.baseY = gy - 4;
@@ -330,11 +381,24 @@ export class TaskbarRenderer {
       snapshot.vfx_settings.vfx_opacity
     );
 
-    // 1. Update Hero (64x64 3-tone shaded class sprites)
+    // 1. Update Hero (including 5s death/respawn feedback)
     const hero = snapshot.player;
     this.heroContainer.x = Math.round(hero.x);
     this.heroContainer.y = this.groundY;
-    this.heroSprite.tint = snapshot.hero_hit_flash_ms > 0 ? 0xff9494 : 0xffffff;
+
+    const isDead = hero.respawn_remaining_ms > 0;
+    this.heroSprite.alpha = isDead ? 0.35 : 1.0;
+    this.heroSprite.tint = isDead
+      ? 0x94a3b8
+      : snapshot.hero_hit_flash_ms > 0
+        ? 0xff9494
+        : 0xffffff;
+    if (isDead) {
+      this.heroStatusText.text = `☠ Hồi sinh ${(hero.respawn_remaining_ms / 1000).toFixed(1)}s`;
+      this.heroStatusText.visible = true;
+    } else {
+      this.heroStatusText.visible = false;
+    }
 
     if (this.heroClassId !== hero.class_id || this.heroAnim !== hero.anim_state) {
       if (hero.anim_state === "attack") {
@@ -359,23 +423,52 @@ export class TaskbarRenderer {
       .rect(-16, -57, Math.round(32 * hpRatio), 2)
       .fill({ color: hpRatio > 0.35 ? 0x22c55e : 0xef4444 });
 
-    // Glowing gold Rage aura at 100%
     this.heroRageAura.clear();
-    if (hero.rage >= 99.5) {
+    if (!isDead && hero.rage >= 99.5) {
       const pulse = 0.26 + 0.18 * Math.sin(this.elapsedSec * 9);
       this.heroRageAura.blendMode = "add";
       this.heroRageAura.ellipse(0, -24, 22, 26).fill({ color: 0xfacc15, alpha: pulse });
     }
 
-    // 2. Sync Summons, Monsters, Loots
+    // 2. Sync Summons, Monsters, World Boss Bar, Loots
     this.syncSummons(snapshot.summons);
     this.syncMonsters(snapshot.monsters);
+    this.syncWorldBossBar(snapshot.monsters);
     this.syncLoots(snapshot.loots);
 
-    // 3. Process Combat & Full-Screen VFX Events
+    // 3. Process Combat & VFX Events
     for (const ev of snapshot.events) {
       this.handleCombatEvent(ev);
     }
+  }
+
+  private syncWorldBossBar(monsters: MonsterInstance[]): void {
+    const boss = monsters.find((m) => m.is_boss);
+    if (!boss) {
+      this.bossBarContainer.visible = false;
+      return;
+    }
+
+    this.bossBarContainer.visible = true;
+    const barW = Math.min(380, this.stageWidth - 80);
+    const cx = Math.round(this.stageWidth / 2);
+    const barY = Math.round(this.groundY - this.taskbarHeight - 18);
+
+    this.bossBarTitle.text = `👑 BOSS THẾ GIỚI: ${boss.name} (${boss.hp}/${boss.max_hp})`;
+    this.bossBarTitle.x = cx;
+    this.bossBarTitle.y = barY - 4;
+
+    const ratio = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.max_hp)));
+    this.bossBarBg.clear();
+    this.bossBarBg
+      .roundRect(cx - barW / 2 - 2, barY, barW + 4, 10, 3)
+      .fill({ color: 0x090b12, alpha: 0.85 })
+      .stroke({ color: 0xfacc15, width: 1.5, alpha: 0.9 });
+
+    this.bossBarFill.clear();
+    this.bossBarFill
+      .roundRect(cx - barW / 2, barY + 2, Math.max(2, Math.round(barW * ratio)), 6, 2)
+      .fill({ color: 0xe11d48 });
   }
 
   private syncSummons(summons: SummonInstance[]): void {
@@ -400,13 +493,13 @@ export class TaskbarRenderer {
         this.summonVisuals.set(s.uid, visual);
       }
 
-      const scale = s.kind === "golem" ? 0.92 : 0.72;
+      const scale = s.kind === "golem" ? 0.95 : 0.72;
       visual.container.x = Math.round(s.x);
       visual.container.y = gy;
       visual.sprite.scale.set(s.facing === "right" ? scale : -scale, scale);
 
       const lifeRatio = Math.max(0, Math.min(1, s.remaining_life_ms / Math.max(1, s.max_life_ms)));
-      const barY = s.kind === "golem" ? -56 : -44;
+      const barY = s.kind === "golem" ? -58 : -44;
       visual.lifeBg.clear().rect(-12, barY, 24, 3).fill({ color: 0x090b12, alpha: 0.8 });
       visual.lifeFill
         .clear()
@@ -437,17 +530,38 @@ export class TaskbarRenderer {
         this.monsterLayer.addChild(visual.container);
       }
 
-      // Trigger snappy recoil & squash whenever HP drops
       if (m.hp < visual.prevHp) {
-        visual.recoilX = m.x >= heroX ? 8 : -8;
+        visual.recoilX = m.is_boss ? 0 : m.x >= heroX ? 8 : -8;
         visual.squash = 1;
       }
       visual.prevHp = m.hp;
+      visual.yOffset = m.y_offset;
 
       visual.container.x = Math.round(m.x + visual.recoilX);
-      visual.container.y = gy;
+      const hoverWave = m.y_offset > 0 ? Math.sin(this.elapsedSec * 5 + m.uid) * 3 : 0;
+      visual.container.y = Math.round(gy - m.y_offset + hoverWave);
 
-      // Crisp 80ms pure white hit flash overlay + tint
+      // Elite / Treasure Goblin / Boss ground aura ring
+      visual.eliteAura.clear();
+      if (m.is_elite && m.elite_trait) {
+        const col = ELITE_TRAIT_HEX[m.elite_trait] ?? 0xf97316;
+        const pulse = 0.45 + 0.3 * Math.sin(this.elapsedSec * 7 + m.uid);
+        visual.eliteAura
+          .ellipse(0, -2, 22 * m.scale, 6)
+          .stroke({ color: col, width: 2.5, alpha: pulse });
+      } else if (m.behavior === "treasure") {
+        const pulse = 0.55 + 0.35 * Math.sin(this.elapsedSec * 10);
+        visual.eliteAura
+          .ellipse(0, -3, 20, 6)
+          .stroke({ color: 0xfacc15, width: 2.5, alpha: pulse });
+      } else if (m.is_boss) {
+        const pulse = 0.4 + 0.25 * Math.sin(this.elapsedSec * 5);
+        visual.eliteAura
+          .ellipse(0, -4, 42, 10)
+          .stroke({ color: 0xfacc15, width: 3, alpha: pulse });
+      }
+
+      // 80ms pure white hit flash
       visual.flashOverlay.clear();
       if (m.hit_flash_ms > 0) {
         visual.sprite.tint = 0xffffff;
@@ -459,12 +573,45 @@ export class TaskbarRenderer {
       }
 
       const hpRatio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.max_hp)));
-      const barY = Math.round(-56 * m.scale);
-      visual.hpBg.clear().rect(-15, barY, 30, 4).fill({ color: 0x090b12, alpha: 0.88 });
+      const barY = Math.round(-54 * m.scale);
+      const barW = m.is_boss ? 56 : m.is_elite ? 38 : 30;
+      visual.hpBg
+        .clear()
+        .rect(-barW / 2, barY, barW, 4)
+        .fill({ color: 0x090b12, alpha: 0.88 });
       visual.hpFill
         .clear()
-        .rect(-14, barY + 1, Math.round(28 * hpRatio), 2)
-        .fill({ color: m.is_boss ? 0xfacc15 : 0xef4444 });
+        .rect(-barW / 2 + 1, barY + 1, Math.round((barW - 2) * hpRatio), 2)
+        .fill({
+          color: m.is_boss
+            ? 0xfacc15
+            : m.behavior === "treasure"
+              ? 0xfde047
+              : m.is_elite
+                ? 0xf97316
+                : 0xef4444,
+        });
+
+      // Sub-label for Treasure Goblin countdown or Elite trait
+      if (m.behavior === "treasure" && m.escape_remaining_ms !== null) {
+        visual.subLabel.text = `💰 ${(m.escape_remaining_ms / 1000).toFixed(1)}s`;
+        visual.subLabel.style.fill = 0xfde047;
+        visual.subLabel.y = barY - 2;
+        visual.subLabel.visible = true;
+      } else if (m.is_elite && m.elite_trait) {
+        const tagMap: Record<EliteTrait, string> = {
+          armored: "★ Giáp Sắt",
+          enraged: "★ Cuồng Nộ",
+          vampiric: "★ Hút Máu",
+          swift: "★ Thần Tốc",
+        };
+        visual.subLabel.text = tagMap[m.elite_trait];
+        visual.subLabel.style.fill = ELITE_TRAIT_HEX[m.elite_trait];
+        visual.subLabel.y = barY - 2;
+        visual.subLabel.visible = true;
+      } else {
+        visual.subLabel.visible = false;
+      }
     }
 
     for (const [uid, visual] of this.monsterVisuals.entries()) {
@@ -478,10 +625,13 @@ export class TaskbarRenderer {
 
   private createMonsterVisual(m: MonsterInstance): MonsterVisual {
     const container = new Container();
+    const eliteAura = new Graphics();
+    eliteAura.blendMode = "add";
+
     const frames = this.sprites.monsters[m.sprite_key] ?? this.sprites.monsters.slime;
     const sprite = new AnimatedSprite(frames);
     sprite.anchor.set(0.5, 1);
-    sprite.animationSpeed = m.sprite_key === "slime" ? 0.16 : 0.2;
+    sprite.animationSpeed = m.sprite_key === "slime" ? 0.16 : 0.22;
     sprite.play();
 
     const baseTint = parseTint(m.tint);
@@ -494,14 +644,27 @@ export class TaskbarRenderer {
     const hpFill = new Graphics();
     const bossCrown = new Graphics();
     if (m.is_boss) {
-      const cy = Math.round(-62 * m.scale);
+      const cy = Math.round(-60 * m.scale);
       bossCrown
-        .rect(-6, cy, 12, 3)
-        .rect(-6, cy - 3, 2, 3)
-        .rect(-1, cy - 4, 2, 4)
-        .rect(4, cy - 3, 2, 3)
+        .rect(-8, cy, 16, 4)
+        .rect(-8, cy - 4, 3, 4)
+        .rect(-1.5, cy - 6, 3, 6)
+        .rect(5, cy - 4, 3, 4)
         .fill({ color: 0xfacc15 });
     }
+
+    const subLabel = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 9,
+        fontWeight: "bold",
+        fill: 0xfde047,
+        stroke: { color: 0x07090f, width: 2.5 },
+      }),
+    });
+    subLabel.anchor.set(0.5, 1);
+    subLabel.visible = false;
 
     container.eventMode = "static";
     container.cursor = "crosshair";
@@ -511,16 +674,19 @@ export class TaskbarRenderer {
       this.callbacks.onMonsterClick(m.uid);
     });
 
-    container.addChild(sprite, flashOverlay, hpBg, hpFill, bossCrown);
+    container.addChild(eliteAura, sprite, flashOverlay, hpBg, hpFill, bossCrown, subLabel);
     return {
       container,
+      eliteAura,
       sprite,
       flashOverlay,
       hpBg,
       hpFill,
       bossCrown,
+      subLabel,
       baseTint,
       scale: m.scale,
+      yOffset: m.y_offset,
       recoilX: 0,
       squash: 0,
       prevHp: m.hp,
@@ -561,7 +727,7 @@ export class TaskbarRenderer {
     const aura = new Graphics();
     aura.blendMode = "add";
     const rarityColor = RARITY_HEX[loot.rarity] ?? 0xfacc15;
-    aura.circle(0, -10, 11).fill({ color: rarityColor, alpha: 0.3 });
+    aura.circle(0, -10, 11).fill({ color: rarityColor, alpha: 0.32 });
 
     const tex = this.sprites.items[loot.sprite_key] ?? this.sprites.items.coin;
     const sprite = new Sprite(tex);
@@ -584,8 +750,7 @@ export class TaskbarRenderer {
   }
 
   private handleCombatEvent(ev: CombatEvent): void {
-    // Open sky above the Taskbar -> damage numbers & skill callouts float cleanly without clipping!
-    const yBase = this.groundY - 52;
+    const yBase = this.groundY - 54;
 
     if (ev.type === "damage") {
       if (!ev.is_player_hit) {
@@ -604,20 +769,35 @@ export class TaskbarRenderer {
       if (ev.label) {
         this.spawnFloatingText(
           ev.caster_x,
-          yBase - (ev.is_ultimate ? 22 : 12),
+          yBase - (ev.is_ultimate ? 24 : 12),
           ev.is_ultimate ? `★ ${ev.label.toUpperCase()} ★` : ev.label,
           ev.is_ultimate ? 0xfde047 : 0x7dd3fc,
           ev.is_ultimate ? 14 : 10,
           ev.is_ultimate ? 1.25 : 1.0
         );
       }
+    } else if (ev.type === "monster_attack_vfx") {
+      this.vfxSystem.spawnSkill("arcane_bolt", ev.from_x, ev.to_x, false);
     } else if (ev.type === "loot_picked_up") {
       const color = RARITY_HEX[ev.rarity] ?? 0xfacc15;
       this.spawnFloatingText(ev.x, yBase - 4, ev.label, color, 11, 1.0);
     } else if (ev.type === "level_up") {
       this.spawnFloatingText(ev.x, yBase - 18, `LEVEL UP! LV.${ev.new_level}`, 0x38bdf8, 15, 1.3);
+    } else if (ev.type === "hero_died") {
+      this.spawnFloatingText(
+        ev.x,
+        yBase - 14,
+        `☠ TỬ VONG (-${ev.gold_lost}🪙, -2 Threat)`,
+        0xf43f5e,
+        13,
+        1.25
+      );
     } else if (ev.type === "hero_respawned") {
-      this.spawnFloatingText(ev.x, yBase - 10, "HỒI SINH!", 0x4ade80, 13, 1.15);
+      this.spawnFloatingText(ev.x, yBase - 10, "HỒI SINH AN TOÀN!", 0x4ade80, 13, 1.15);
+    } else if (ev.type === "boss_spawned") {
+      this.spawnFloatingText(ev.x, yBase - 36, `👑 ${ev.name.toUpperCase()} XUẤT HIỆN!`, 0xfacc15, 15, 1.35);
+    } else if (ev.type === "goblin_escaped") {
+      this.spawnFloatingText(ev.x, yBase - 8, "Goblin Kho Báu đã trốn thoát!", 0xfbbf24, 11, 1.0);
     }
   }
 
@@ -674,7 +854,6 @@ export class TaskbarRenderer {
   }
 
   private updateVisualAnimations(dt: number): void {
-    // 1. Hero smooth breathing + attack squash & stretch
     if (this.lastSnapshot) {
       this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
       const breath = this.heroAnim === "idle" ? Math.sin(this.elapsedSec * 4.2) * 0.028 : 0;
@@ -684,7 +863,6 @@ export class TaskbarRenderer {
       this.heroSprite.scale.set(facing * sx, sy);
     }
 
-    // 2. Monster recoil spring-back & hit squash/stretch
     const monstersByUid = new Map<number, MonsterInstance>();
     if (this.lastSnapshot) {
       for (const m of this.lastSnapshot.monsters) monstersByUid.set(m.uid, m);
@@ -705,14 +883,12 @@ export class TaskbarRenderer {
       }
     }
 
-    // 3. Loot bobbing
     let idx = 0;
     for (const lv of this.lootVisuals.values()) {
       lv.container.y = Math.round(lv.baseY + Math.sin(this.elapsedSec * 5 + idx) * 2.5);
       idx += 1;
     }
 
-    // 4. Pooled unclipped floating combat texts
     this.textPool.forEachActive((node) => {
       node.life += dt;
       if (node.life >= node.maxLife) return false;
@@ -726,7 +902,6 @@ export class TaskbarRenderer {
       return true;
     });
 
-    // 5. Pooled additive hit slash arcs
     this.slashPool.forEachActive((node) => {
       node.life += dt;
       if (node.life >= node.maxLife) return false;

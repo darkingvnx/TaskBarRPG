@@ -578,9 +578,81 @@ function drawItemSprite(kind: "sword" | "armor" | "ring" | "chest" | "coin"): Te
   return toNearest(canvas);
 }
 
+function drawExtraMonster64(
+  kind: "wisp" | "bat" | "dragon" | "leviathan",
+  frame: number
+): Texture {
+  const [canvas, ctx] = createCanvas(64, 64);
+  const flap = frame === 1 || frame === 2 ? -5 : 4;
+
+  if (kind === "wisp") {
+    const floatY = 18 + Math.round(Math.sin((frame / 4) * Math.PI * 2) * 4);
+    px(ctx, 20, floatY, 24, 24, "#10b981");
+    px(ctx, 23, floatY + 3, 18, 18, "#6ee7b7");
+    px(ctx, 27, floatY + 7, 10, 10, "#ecfdf5");
+    // Glowing wings
+    px(ctx, 10, floatY + 6 + flap, 10, 8, "#34d399");
+    px(ctx, 44, floatY + 6 + flap, 10, 8, "#34d399");
+    px(ctx, 26, floatY + 10, 3, 3, "#0f172a");
+    px(ctx, 35, floatY + 10, 3, 3, "#0f172a");
+    return toNearest(finalizePixelArt64(canvas, 10, 60));
+  } else if (kind === "bat") {
+    const by = 20 + (frame % 2 === 0 ? -2 : 2);
+    // Crystalline flapping wings
+    px(ctx, 6, by + 2 + flap, 18, 12, "#0284c7");
+    px(ctx, 9, by + 4 + flap, 13, 6, "#7dd3fc");
+    px(ctx, 40, by + 2 + flap, 18, 12, "#0284c7");
+    px(ctx, 42, by + 4 + flap, 13, 6, "#7dd3fc");
+    // Body & pointed ears
+    px(ctx, 24, by + 4, 16, 16, "#1e293b");
+    px(ctx, 26, by + 6, 12, 10, "#334155");
+    px(ctx, 24, by - 2, 4, 6, "#38bdf8");
+    px(ctx, 36, by - 2, 4, 6, "#38bdf8");
+    px(ctx, 27, by + 10, 3, 3, "#f43f5e");
+    px(ctx, 34, by + 10, 3, 3, "#f43f5e");
+    return toNearest(finalizePixelArt64(canvas, 11, 60));
+  } else if (kind === "dragon") {
+    // Winged Crystal Dragon World Boss (64x64)
+    const by = 12 + (frame % 2 === 0 ? -2 : 2);
+    // Massive crystalline wings
+    px(ctx, 4, by + 6 + flap, 20, 22, "#0369a1");
+    px(ctx, 7, by + 8 + flap, 14, 14, "#38bdf8");
+    px(ctx, 40, by + 6 + flap, 20, 22, "#0369a1");
+    px(ctx, 43, by + 8 + flap, 14, 14, "#7dd3fc");
+    // Armored torso & tail
+    px(ctx, 20, by + 18, 24, 24, "#0284c7");
+    px(ctx, 23, by + 20, 14, 16, "#7dd3fc");
+    px(ctx, 28, by + 25, 8, 8, "#f0f9ff"); // glowing heart
+    // Horned dragon head
+    px(ctx, 22, by + 2, 20, 16, "#0369a1");
+    px(ctx, 24, by + 4, 14, 10, "#38bdf8");
+    px(ctx, 20, by - 5, 5, 8, "#facc15");
+    px(ctx, 39, by - 5, 5, 8, "#facc15");
+    px(ctx, 26, by + 9, 4, 4, "#fef08a");
+    px(ctx, 34, by + 9, 4, 4, "#fef08a");
+    return toNearest(finalizePixelArt64(canvas, 20, 60));
+  } else {
+    // Coiled Abyssal Leviathan World Boss (64x64)
+    const wave = frame % 2 === 0 ? -2 : 2;
+    px(ctx, 10, 34 + wave, 44, 18, "#0e7490");
+    px(ctx, 14, 36 + wave, 36, 10, "#22d3ee");
+    px(ctx, 20, 14, 24, 24, "#155e75");
+    px(ctx, 23, 16, 16, 18, "#06b6d4");
+    // Radiant aquatic fins
+    px(ctx, 10, 14 + flap, 10, 16, "#67e8f9");
+    px(ctx, 44, 14 + flap, 10, 16, "#67e8f9");
+    // Glowing abyssal eyes & fangs
+    px(ctx, 25, 20, 4, 4, "#facc15");
+    px(ctx, 35, 20, 4, 4, "#facc15");
+    px(ctx, 24, 29, 3, 5, "#ffffff");
+    px(ctx, 37, 29, 3, 5, "#ffffff");
+    return toNearest(finalizePixelArt64(canvas, 22, 60));
+  }
+}
+
 /**
  * Generates high-detail 64x64 procedural Pixel Art sprites with crisp 1px black outlines,
- * 3-tone shading, and grounded oval shadows for all 5 Classes, 3 Summons, and 3 Monsters.
+ * 3-tone shading, and grounded oval shadows for all 5 Classes, 3 Summons, and 7 Monster/Boss archetypes.
  */
 export function buildPlaceholderSpriteBank(): SpriteBank {
   const classes: ClassId[] = ["knight", "archer", "mage", "assassin", "summoner"];
@@ -605,6 +677,10 @@ export function buildPlaceholderSpriteBank(): SpriteBank {
       slime: [0, 1, 2, 3].map((f) => drawMonster64("slime", f)),
       goblin: [0, 1, 2, 3].map((f) => drawMonster64("goblin", f)),
       skeleton: [0, 1, 2, 3].map((f) => drawMonster64("skeleton", f)),
+      wisp: [0, 1, 2, 3].map((f) => drawExtraMonster64("wisp", f)),
+      bat: [0, 1, 2, 3].map((f) => drawExtraMonster64("bat", f)),
+      dragon: [0, 1, 2, 3].map((f) => drawExtraMonster64("dragon", f)),
+      leviathan: [0, 1, 2, 3].map((f) => drawExtraMonster64("leviathan", f)),
     },
     items: {
       sword: drawItemSprite("sword"),

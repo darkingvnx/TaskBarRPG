@@ -44,7 +44,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
       level: 1,
       exp: 24,
       exp_to_next: 100,
-      gold: 120,
+      gold: 350,
       current_hp: 150,
       rage: 45,
       auto_ultimate: true,
@@ -57,26 +57,54 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
       facing: "right",
       anim_state: "run",
       equipment: {
-        weapon: { instance_id: "itm_1", item_id: "wooden_sword" },
+        weapon: {
+          instance_id: "itm_1",
+          item_id: "wooden_sword",
+          enhance_level: 0,
+          affixes: [],
+          locked: false,
+        },
         armor: null,
+        helmet: null,
+        boots: null,
         ring: null,
+        amulet: null,
       },
       inventory: [
-        { instance_id: "itm_2", item_id: "cloth_tunic" },
-        { instance_id: "itm_3", item_id: "iron_shortsword" },
+        {
+          instance_id: "itm_2",
+          item_id: "cloth_tunic",
+          enhance_level: 0,
+          affixes: [],
+          locked: false,
+        },
+        {
+          instance_id: "itm_3",
+          item_id: "steel_longsword",
+          enhance_level: 0,
+          affixes: [{ kind: "lifesteal", value: 0.025 }],
+          locked: false,
+        },
       ],
+      inventory_capacity: 20,
       class_loadouts: loadouts,
+      buff_remaining_ms: 0,
+      respawn_remaining_ms: 0,
       total_kills: 3,
       total_clicks: 0,
     },
     derived_stats: {
       max_hp: 150,
-      atk: 18,
+      atk: 19,
       def: 5,
       crit_rate: 0.16,
       crit_damage: 1.85,
       speed: 1.0,
       attack_range: 42,
+      lifesteal: 0,
+      gold_find: 0,
+      magic_find: 0,
+      cdr: 0,
     },
     active_zone_id: catalog.zones[0]?.id ?? "slime_forest",
     monsters: [
@@ -85,29 +113,51 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
         def_id: "slime_green",
         name: "Slime Xanh",
         sprite_key: "slime",
+        behavior: "melee",
         tint: "#ffffff",
         scale: 1,
+        y_offset: 0,
         level: 1,
         x: 420,
         facing: "left",
-        hp: 42,
-        max_hp: 42,
-        atk: 5,
-        def: 1,
-        move_speed: 24,
-        attack_range: 28,
-        attack_cooldown_ms: 1400,
+        hp: 48,
+        max_hp: 48,
+        atk: 7,
+        def: 2,
+        move_speed: 28,
+        attack_range: 30,
+        attack_cooldown_ms: 1350,
         cooldown_remaining_ms: 700,
         hit_flash_ms: 0,
         state: "chase",
         is_boss: false,
+        is_elite: false,
+        elite_trait: null,
+        escape_remaining_ms: null,
+        is_mini_split: false,
       },
     ],
     summons: [],
     loots: [],
     skill_cooldowns: {},
-    environment: { visible: true, opacity: 0.55 },
+    environment: { visible: true, opacity: 0.5 },
     vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.35 },
+    shop: {
+      level: 1,
+      max_level: 10,
+      offers: [],
+      refresh_remaining_ms: 600000,
+      refresh_cost: 55,
+      upgrade_cost: 260,
+      sell_bonus_pct: 0,
+      potion_cost: 33,
+      buff_cost: 117,
+    },
+    threat_level: 0,
+    threat_next_ms: 300000,
+    time_phase: { id: "dawn", name: "Bình Minh", bonus_desc: "+20% EXP", hour: 9 },
+    boss_spawn_remaining_ms: 900000,
+    inventory_expand_cost: 150,
     events: [],
     paused: false,
     playfield_width: window.innerWidth || 1920,
@@ -251,17 +301,57 @@ async function bootstrap(): Promise<void> {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.unequipSlot(slot));
     },
+    onEnhanceItem: async (instanceId) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.enhanceItem(instanceId));
+    },
+    onEnhanceEquipped: async (slot) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.enhanceEquipped(slot));
+    },
+    onToggleLockItem: async (instanceId) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.toggleLockItem(instanceId));
+    },
     onSell: async (instanceId) => {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.sellItem(instanceId));
     },
-    onSellCommon: async () => {
+    onSellByRarity: async (rarity) => {
       if (!isTauriRuntime()) return;
-      applyAll(await tauriBridge.sellCommonItems());
+      applyAll(await tauriBridge.sellByRarity(rarity));
     },
-    onBuy: async (itemId) => {
+    onSellSelected: async (instanceIds) => {
       if (!isTauriRuntime()) return;
-      applyAll(await tauriBridge.buyItem(itemId));
+      applyAll(await tauriBridge.sellSelectedItems(instanceIds));
+    },
+    onExpandInventory: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.expandInventory());
+    },
+    onBuyShopOffer: async (offerId) => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.buyShopOffer(offerId));
+    },
+    onRefreshShop: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.refreshShop());
+    },
+    onUpgradeShop: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.upgradeShop());
+    },
+    onBuyPotion: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.buyPotion());
+    },
+    onBuyBuff: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.buyBuff());
+    },
+    onSummonBoss: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.summonWorldBoss());
     },
     onSelectZone: async (zoneId) => {
       if (!isTauriRuntime()) return;
@@ -288,11 +378,8 @@ async function bootstrap(): Promise<void> {
 
   renderer = new TaskbarRenderer(stageEl, {
     onHeroClick: (heroX) => {
-      if (popup.opened) {
-        closePopup();
-      } else {
-        openPopupAt(heroX);
-      }
+      if (popup.opened) closePopup();
+      else openPopupAt(heroX);
     },
     onMonsterClick: (monsterUid) => {
       if (previewMock) {
@@ -325,15 +412,11 @@ async function bootstrap(): Promise<void> {
 
   await tauriBridge.onVisibilityChanged((payload) => {
     renderer.setRenderingActive(payload.visible);
-    if (!payload.visible && popup.opened) {
-      closePopup();
-    }
+    if (!payload.visible && popup.opened) closePopup();
   });
 
   await tauriBridge.onTrayOpenPopup(() => {
-    if (!popup.opened) {
-      openPopupAt(lastHeroX);
-    }
+    if (!popup.opened) openPopupAt(lastHeroX);
   });
 
   await tauriBridge.onGameTick(applyAll);
@@ -342,9 +425,7 @@ async function bootstrap(): Promise<void> {
     applyAll(await tauriBridge.getGameState());
   } else if (previewMock) {
     applyAll(previewMock.getSnapshot());
-    window.setInterval(() => {
-      applyAll(previewMock.tick(33));
-    }, 33);
+    window.setInterval(() => applyAll(previewMock.tick(33)), 33);
   }
 
   window.addEventListener("resize", () => {

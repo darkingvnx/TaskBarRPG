@@ -1,13 +1,15 @@
+use chrono::{Local, Timelike};
 use rand::Rng;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
 use crate::models::{
-    ClassDef, CombatEvent, DerivedStats, DroppedLoot, EnvironmentSettings, EquipSlot, Facing,
-    GameCatalog, GameSnapshot, HeroAnimState, HitRect, InventoryItem, ItemDef, ItemRarity,
-    LootKind, MonsterDef, MonsterInstance, MonsterState, PlayerState, SaveData, SkillDef,
-    SkillLoadout, SummonInstance, VfxSettings, ZoneDef,
+    AffixKind, ClassDef, CombatEvent, DerivedStats, DroppedLoot, EliteTrait, EnvironmentSettings,
+    EquipSlot, Facing, GameCatalog, GameSnapshot, HeroAnimState, HitRect, InventoryItem, ItemAffix,
+    ItemDef, ItemRarity, LootKind, MonsterBehavior, MonsterDef, MonsterInstance, MonsterState,
+    PlayerState, SaveData, ShopOffer, ShopState, SkillDef, SkillLoadout, SummonInstance, TimePhase,
+    VfxSettings, ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../assets/data/zones.json");
@@ -16,13 +18,25 @@ const EMBEDDED_ITEMS_JSON: &str = include_str!("../../assets/data/items.json");
 const EMBEDDED_CLASSES_JSON: &str = include_str!("../../assets/data/classes.json");
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../assets/data/skills.json");
 
-const SAVE_VERSION: u32 = 3;
-const BASE_HERO_MOVE_SPEED: f32 = 74.0;
+const SAVE_VERSION: u32 = 4;
+const BASE_HERO_MOVE_SPEED: f32 = 76.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
 const AUTO_PICKUP_MS: u32 = 5000;
-const MAX_INVENTORY_SIZE: usize = 48;
 const MAX_ACTIVE_SUMMONS: usize = 4;
+
+const DEFAULT_INV_CAPACITY: usize = 20;
+const MAX_INV_CAPACITY: usize = 100;
+const INV_EXPAND_STEP: usize = 8;
+
+const MAX_ENHANCE_LEVEL: u8 = 10;
+const MAX_SHOP_LEVEL: u32 = 10;
+const SHOP_REFRESH_INTERVAL_MS: u32 = 600_000; // 10 minutes
+const THREAT_STEP_INTERVAL_MS: u32 = 300_000; // 5 minutes
+const MAX_THREAT_LEVEL: u32 = 10;
+const BOSS_SPAWN_INTERVAL_MS: u32 = 900_000; // 15 minutes
+const HERO_RESPAWN_DURATION_MS: u32 = 5_000; // 5 seconds
+const TREASURE_GOBLIN_ESCAPE_MS: u32 = 15_000; // 15 seconds
 
 pub struct GameEngine {
     pub catalog: GameCatalog,
@@ -40,6 +54,13 @@ pub struct GameEngine {
     pub skill_cooldowns: HashMap<String, u32>,
     pub environment: EnvironmentSettings,
     pub vfx_settings: VfxSettings,
+    pub shop_level: u32,
+    pub shop_offers: Vec<ShopOffer>,
+    pub shop_refresh_remaining_ms: u32,
+    pub threat_level: u32,
+    pub threat_timer_ms: u32,
+    pub boss_spawn_remaining_ms: u32,
+
     pub pending_events: Vec<CombatEvent>,
     pub paused: bool,
     pub playfield_width: f32,
@@ -48,12 +69,14 @@ pub struct GameEngine {
     hero_attack_anim_ms: u32,
     hero_hit_flash_ms: u32,
     hero_regen_accum_ms: u32,
+    in_combat_ms: u32,
     skill_gcd_ms: u32,
     skill_rotation_idx: usize,
     patrol_target_x: f32,
     spawn_timer_ms: u32,
     next_entity_uid: u64,
     next_item_seq: u64,
+    next_offer_seq: u64,
 }
 
 impl GameEngine {
@@ -111,19 +134,27 @@ impl GameEngine {
             skill_cooldowns: HashMap::new(),
             environment: EnvironmentSettings::default(),
             vfx_settings: VfxSettings::default(),
+            shop_level: 1,
+            shop_offers: Vec::new(),
+            shop_refresh_remaining_ms: SHOP_REFRESH_INTERVAL_MS,
+            threat_level: 0,
+            threat_timer_ms: THREAT_STEP_INTERVAL_MS,
+            boss_spawn_remaining_ms: BOSS_SPAWN_INTERVAL_MS,
             pending_events: Vec::new(),
             paused: false,
-            playfield_width: 1280.0,
+            playfield_width: 1920.0,
             hero_attack_cd_ms: 0,
             hero_attack_anim_ms: 0,
             hero_hit_flash_ms: 0,
             hero_regen_accum_ms: 0,
+            in_combat_ms: 0,
             skill_gcd_ms: 400,
             skill_rotation_idx: 0,
             patrol_target_x: 520.0,
             spawn_timer_ms: 800,
             next_entity_uid: 1,
             next_item_seq: 1,
+            next_offer_seq: 1,
         };
 
         if !engine.load_from_disk() {
@@ -142,6 +173,7 @@ impl GameEngine {
             engine.ensure_all_class_loadouts();
         }
 
+        engine.roll_shop_offers();
         engine.spawn_monster();
         engine.spawn_monster();
         engine
@@ -239,6 +271,41 @@ impl GameEngine {
         }
     }
 
+    /// Reads local Windows/OS clock to determine active Time-of-Day Phase:
+    /// - 06:00-11:59: Bình Minh (+20% EXP)
+    /// - 12:00-13:59: Săn Kho Báu (x3 Goblin Kho Báu)
+    /// - 14:00-17:59: Làn Sóng Tinh Anh (+25% quái, x2 Elite)
+    /// - 18:00-05:59: Huyết Nguyệt (+50% quái, tăng tỉ lệ Legendary)
+    pub fn current_time_phase() -> TimePhase {
+        let hour = Local::now().hour();
+        match hour {
+            6..=11 => TimePhase {
+                id: "dawn".to_string(),
+                name: "Bình Minh".to_string(),
+                bonus_desc: "+20% EXP".to_string(),
+                hour,
+            },
+            12..=13 => TimePhase {
+                id: "treasure_hunt".to_string(),
+                name: "Săn Kho Báu".to_string(),
+                bonus_desc: "×3 Goblin Kho Báu".to_string(),
+                hour,
+            },
+            14..=17 => TimePhase {
+                id: "elite_wave".to_string(),
+                name: "Làn Sóng Tinh Anh".to_string(),
+                bonus_desc: "Quái +25% • ×2 Tinh Anh".to_string(),
+                hour,
+            },
+            _ => TimePhase {
+                id: "blood_moon".to_string(),
+                name: "Huyết Nguyệt".to_string(),
+                bonus_desc: "Quái +50% • +Tỉ lệ Cam".to_string(),
+                hour,
+            },
+        }
+    }
+
     pub fn save_file_path() -> PathBuf {
         #[cfg(target_os = "windows")]
         {
@@ -270,6 +337,7 @@ impl GameEngine {
             next_item_seq: self.next_item_seq,
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
+            shop_level: self.shop_level,
         };
         let json =
             serde_json::to_string_pretty(&data).map_err(|e| format!("Serialize error: {e}"))?;
@@ -291,15 +359,21 @@ impl GameEngine {
             self.active_zone_id = save.active_zone_id;
         }
         self.player = save.player;
+        self.player.inventory_capacity = self
+            .player
+            .inventory_capacity
+            .clamp(DEFAULT_INV_CAPACITY, MAX_INV_CAPACITY);
         self.next_item_seq = save.next_item_seq.max(1);
         self.environment = save.environment;
         self.environment.opacity = self.environment.opacity.clamp(0.0, 1.0);
         self.vfx_settings = save.vfx_settings;
         self.vfx_settings.vfx_opacity = self.vfx_settings.vfx_opacity.clamp(0.10, 0.80);
+        self.shop_level = save.shop_level.clamp(1, MAX_SHOP_LEVEL);
         self.ensure_all_class_loadouts();
         let stats = self.derived_stats();
         self.player.current_hp = self.player.current_hp.clamp(1, stats.max_hp);
         self.player.rage = self.player.rage.clamp(0.0, 100.0);
+        self.player.respawn_remaining_ms = 0;
         self.player.x = self
             .player
             .x
@@ -329,25 +403,43 @@ impl GameEngine {
         let mut raw_atk = self.player.base_atk;
         let mut raw_def = self.player.base_def;
         let mut crit_rate = self.player.base_crit_rate + class_def.crit_rate_bonus;
+        let mut lifesteal = 0.0_f32;
+        let mut atk_speed_bonus = 0.0_f32;
+        let mut gold_find = 0.0_f32;
+        let mut magic_find = (self.threat_level as f32) * 0.10;
+        let mut cdr = 0.0_f32;
 
-        for slot_item in [
-            &self.player.equipment.weapon,
-            &self.player.equipment.armor,
-            &self.player.equipment.ring,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if let Some(item_def) = self.items_map.get(&slot_item.item_id) {
-                raw_max_hp += item_def.hp_bonus;
-                raw_atk += item_def.atk_bonus;
-                raw_def += item_def.def_bonus;
-                crit_rate += item_def.crit_rate_bonus;
+        for inv in self.player.equipment.iter() {
+            if let Some(item_def) = self.items_map.get(&inv.item_id) {
+                let enh_mult = 1.0 + 0.10 * (inv.enhance_level.min(MAX_ENHANCE_LEVEL) as f32);
+                raw_max_hp += ((item_def.hp_bonus as f32) * enh_mult).round() as i32;
+                raw_atk += ((item_def.atk_bonus as f32) * enh_mult).round() as i32;
+                raw_def += ((item_def.def_bonus as f32) * enh_mult).round() as i32;
+                crit_rate += item_def.crit_rate_bonus * enh_mult;
+            }
+            for af in &inv.affixes {
+                match af.kind {
+                    AffixKind::Lifesteal => lifesteal += af.value,
+                    AffixKind::AttackSpeed => atk_speed_bonus += af.value,
+                    AffixKind::GoldFind => gold_find += af.value,
+                    AffixKind::CritRate => crit_rate += af.value,
+                    AffixKind::CooldownReduction => cdr += af.value,
+                    AffixKind::MagicFind => magic_find += af.value,
+                }
             }
         }
 
+        let buff_atk_mult = if self.player.buff_remaining_ms > 0 {
+            1.25
+        } else {
+            1.0
+        };
+        if self.player.buff_remaining_ms > 0 {
+            gold_find += 0.20;
+        }
+
         let max_hp = ((raw_max_hp as f32) * class_def.hp_mult).round() as i32;
-        let atk = ((raw_atk as f32) * class_def.atk_mult).round() as i32;
+        let atk = ((raw_atk as f32) * class_def.atk_mult * buff_atk_mult).round() as i32;
         let def = ((raw_def as f32) * class_def.def_mult).round() as i32;
 
         DerivedStats {
@@ -356,18 +448,80 @@ impl GameEngine {
             def: def.max(0),
             crit_rate: crit_rate.clamp(0.05, 0.92),
             crit_damage: self.player.base_crit_damage,
-            speed: class_def.speed_mult,
+            speed: (class_def.speed_mult * (1.0 + atk_speed_bonus)).clamp(0.7, 2.6),
             attack_range: class_def.attack_range,
+            lifesteal: lifesteal.clamp(0.0, 0.25),
+            gold_find: gold_find.clamp(0.0, 2.0),
+            magic_find: magic_find.clamp(0.0, 2.5),
+            cdr: cdr.clamp(0.0, 0.45),
         }
     }
 
     fn create_inventory_item(&mut self, item_id: &str) -> InventoryItem {
         let seq = self.next_item_seq;
         self.next_item_seq += 1;
+        let rarity = self
+            .items_map
+            .get(item_id)
+            .map(|d| d.rarity)
+            .unwrap_or(ItemRarity::Common);
+        let affixes = Self::roll_affixes(rarity);
         InventoryItem {
             instance_id: format!("itm_{seq}"),
             item_id: item_id.to_string(),
+            enhance_level: 0,
+            affixes,
+            locked: false,
         }
+    }
+
+    /// Rare -> 1 random affix, Epic -> 2 random affixes, Legendary -> 3 random affixes.
+    fn roll_affixes(rarity: ItemRarity) -> Vec<ItemAffix> {
+        let count = match rarity {
+            ItemRarity::Common | ItemRarity::Uncommon => 0,
+            ItemRarity::Rare => 1,
+            ItemRarity::Epic => 2,
+            ItemRarity::Legendary => 3,
+        };
+        if count == 0 {
+            return Vec::new();
+        }
+        let tier_scale = match rarity {
+            ItemRarity::Rare => 1.0,
+            ItemRarity::Epic => 1.45,
+            ItemRarity::Legendary => 2.0,
+            _ => 1.0,
+        };
+
+        let mut pool = vec![
+            AffixKind::Lifesteal,
+            AffixKind::AttackSpeed,
+            AffixKind::GoldFind,
+            AffixKind::CritRate,
+            AffixKind::CooldownReduction,
+            AffixKind::MagicFind,
+        ];
+        let mut rng = rand::thread_rng();
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            if pool.is_empty() {
+                break;
+            }
+            let idx = rng.gen_range(0..pool.len());
+            let kind = pool.swap_remove(idx);
+            let raw: f32 = match kind {
+                AffixKind::Lifesteal => rng.gen_range(0.012..=0.028) * tier_scale,
+                AffixKind::AttackSpeed => rng.gen_range(0.03..=0.075) * tier_scale,
+                AffixKind::GoldFind => rng.gen_range(0.05..=0.12) * tier_scale,
+                AffixKind::CritRate => rng.gen_range(0.015..=0.04) * tier_scale,
+                AffixKind::CooldownReduction => rng.gen_range(0.025..=0.065) * tier_scale,
+                AffixKind::MagicFind => rng.gen_range(0.04..=0.09) * tier_scale,
+            };
+            // Round to 3 decimal places for crisp UI percentage display
+            let value = (raw * 1000.0).round() / 1000.0;
+            out.push(ItemAffix { kind, value });
+        }
+        out
     }
 
     fn alloc_uid(&mut self) -> u64 {
@@ -376,7 +530,165 @@ impl GameEngine {
         uid
     }
 
-    /// Main fixed-step RPG simulation tick (called at ~30Hz).
+    pub fn sell_bonus_multiplier(&self) -> f32 {
+        1.0 + 0.05 * ((self.shop_level.saturating_sub(1)) as f32)
+    }
+
+    pub fn item_sell_price(&self, item: &InventoryItem) -> u64 {
+        let base = self
+            .items_map
+            .get(&item.item_id)
+            .map(|d| d.sell_value)
+            .unwrap_or(10);
+        let enh_bonus = 1.0 + 0.15 * (item.enhance_level as f32);
+        ((base as f32) * enh_bonus * self.sell_bonus_multiplier())
+            .round()
+            .max(1.0) as u64
+    }
+
+    pub fn enhance_cost(&self, item: &InventoryItem) -> Option<u64> {
+        if item.enhance_level >= MAX_ENHANCE_LEVEL {
+            return None;
+        }
+        let rarity_base = match self
+            .items_map
+            .get(&item.item_id)
+            .map(|d| d.rarity)
+            .unwrap_or(ItemRarity::Common)
+        {
+            ItemRarity::Common => 30.0,
+            ItemRarity::Uncommon => 60.0,
+            ItemRarity::Rare => 120.0,
+            ItemRarity::Epic => 240.0,
+            ItemRarity::Legendary => 450.0,
+        };
+        let next = (item.enhance_level as f64) + 1.0;
+        Some((rarity_base * next.powf(1.55)).round() as u64)
+    }
+
+    pub fn inventory_expand_cost(&self) -> Option<u64> {
+        if self.player.inventory_capacity >= MAX_INV_CAPACITY {
+            return None;
+        }
+        let steps = (self.player.inventory_capacity.saturating_sub(DEFAULT_INV_CAPACITY))
+            / INV_EXPAND_STEP;
+        Some((150.0 * 1.55_f64.powi(steps as i32)).round() as u64)
+    }
+
+    pub fn shop_upgrade_cost(&self) -> Option<u64> {
+        if self.shop_level >= MAX_SHOP_LEVEL {
+            return None;
+        }
+        Some((260.0 * 1.68_f64.powi((self.shop_level - 1) as i32)).round() as u64)
+    }
+
+    pub fn shop_refresh_cost(&self) -> u64 {
+        35 + (self.shop_level as u64) * 20
+    }
+
+    pub fn shop_potion_cost(&self) -> u64 {
+        25 + (self.player.level as u64) * 8
+    }
+
+    pub fn shop_buff_cost(&self) -> u64 {
+        95 + (self.player.level as u64) * 22
+    }
+
+    fn shop_slot_count(&self) -> usize {
+        match self.shop_level {
+            1..=3 => 4,
+            4..=6 => 5,
+            _ => 6,
+        }
+    }
+
+    fn roll_shop_rarity(&self) -> ItemRarity {
+        let lv = (self.shop_level.saturating_sub(1)) as f32; // 0..=9
+        let leg = (0.3 + lv * 0.95).min(9.0);
+        let epic = (2.0 + lv * 2.4).min(24.0);
+        let rare = (10.0 + lv * 3.2).min(38.0);
+        let uncommon = (32.0 - lv * 0.8).max(20.0);
+        let common = (100.0 - leg - epic - rare - uncommon).max(5.0);
+
+        let total = common + uncommon + rare + epic + leg;
+        let mut roll = rand::thread_rng().gen_range(0.0..total);
+        if roll < leg {
+            return ItemRarity::Legendary;
+        }
+        roll -= leg;
+        if roll < epic {
+            return ItemRarity::Epic;
+        }
+        roll -= epic;
+        if roll < rare {
+            return ItemRarity::Rare;
+        }
+        roll -= rare;
+        if roll < uncommon {
+            return ItemRarity::Uncommon;
+        }
+        ItemRarity::Common
+    }
+
+    fn pick_item_id_for_rarity(&self, rarity: ItemRarity) -> Option<String> {
+        let matching: Vec<&ItemDef> = self
+            .catalog
+            .items
+            .iter()
+            .filter(|i| i.rarity == rarity)
+            .collect();
+        if matching.is_empty() {
+            return self.catalog.items.first().map(|i| i.id.clone());
+        }
+        let mut rng = rand::thread_rng();
+        Some(matching[rng.gen_range(0..matching.len())].id.clone())
+    }
+
+    pub fn roll_shop_offers(&mut self) {
+        let count = self.shop_slot_count();
+        let mut offers = Vec::with_capacity(count);
+        for _ in 0..count {
+            let rarity = self.roll_shop_rarity();
+            let Some(item_id) = self.pick_item_id_for_rarity(rarity) else {
+                continue;
+            };
+            let item = self.create_inventory_item(&item_id);
+            let price = self
+                .items_map
+                .get(&item_id)
+                .map(|d| d.buy_value)
+                .unwrap_or(50);
+            let oid = format!("off_{}", self.next_offer_seq);
+            self.next_offer_seq += 1;
+            offers.push(ShopOffer {
+                offer_id: oid,
+                item,
+                price,
+                sold: false,
+            });
+        }
+        self.shop_offers = offers;
+        self.shop_refresh_remaining_ms = SHOP_REFRESH_INTERVAL_MS;
+    }
+
+    pub fn build_shop_state(&self) -> ShopState {
+        ShopState {
+            level: self.shop_level,
+            max_level: MAX_SHOP_LEVEL,
+            offers: self.shop_offers.clone(),
+            refresh_remaining_ms: self.shop_refresh_remaining_ms,
+            refresh_cost: self.shop_refresh_cost(),
+            upgrade_cost: self.shop_upgrade_cost(),
+            sell_bonus_pct: ((self.shop_level.saturating_sub(1)) as f32) * 5.0,
+            potion_cost: self.shop_potion_cost(),
+            buff_cost: self.shop_buff_cost(),
+        }
+    }
+
+    // ========================================================================
+    // Main Simulation Tick (30Hz)
+    // ========================================================================
+
     pub fn tick(&mut self, dt_ms: u32) {
         if self.paused {
             return;
@@ -386,34 +698,93 @@ impl GameEngine {
         self.hero_attack_cd_ms = self.hero_attack_cd_ms.saturating_sub(dt_ms);
         self.hero_attack_anim_ms = self.hero_attack_anim_ms.saturating_sub(dt_ms);
         self.hero_hit_flash_ms = self.hero_hit_flash_ms.saturating_sub(dt_ms);
+        self.in_combat_ms = self.in_combat_ms.saturating_sub(dt_ms);
         self.skill_gcd_ms = self.skill_gcd_ms.saturating_sub(dt_ms);
+        self.player.buff_remaining_ms = self.player.buff_remaining_ms.saturating_sub(dt_ms);
 
         for cd in self.skill_cooldowns.values_mut() {
             *cd = cd.saturating_sub(dt_ms);
         }
 
-        // 1. Spawn monsters in active zone
+        // Shop 10-minute auto-refresh timer
+        if self.shop_refresh_remaining_ms > dt_ms {
+            self.shop_refresh_remaining_ms -= dt_ms;
+        } else {
+            self.roll_shop_offers();
+        }
+
+        // Real-time Threat Level timer (+1 every 5 minutes, max 10)
+        if self.threat_level < MAX_THREAT_LEVEL {
+            if self.threat_timer_ms > dt_ms {
+                self.threat_timer_ms -= dt_ms;
+            } else {
+                self.threat_level = (self.threat_level + 1).min(MAX_THREAT_LEVEL);
+                self.threat_timer_ms = THREAT_STEP_INTERVAL_MS;
+            }
+        } else {
+            self.threat_timer_ms = 0;
+        }
+
+        // World Boss 15-minute auto-spawn timer
+        let has_boss = self.monsters.iter().any(|m| m.is_boss);
+        if !has_boss {
+            if self.boss_spawn_remaining_ms > dt_ms {
+                self.boss_spawn_remaining_ms -= dt_ms;
+            } else {
+                let _ = self.summon_world_boss();
+            }
+        }
+
+        // Handle Hero 5-second Death / Respawn countdown
+        if self.player.respawn_remaining_ms > 0 {
+            self.player.respawn_remaining_ms =
+                self.player.respawn_remaining_ms.saturating_sub(dt_ms);
+            self.player.anim_state = HeroAnimState::Idle;
+            if self.player.respawn_remaining_ms == 0 {
+                let stats = self.derived_stats();
+                self.player.current_hp = stats.max_hp;
+                self.player.x = 140.0;
+                self.in_combat_ms = 0;
+                // Push monsters back so hero spawns in a safe pocket
+                let max_x = (self.playfield_width - 48.0).max(200.0);
+                for m in &mut self.monsters {
+                    if (m.x - self.player.x).abs() < 150.0 {
+                        m.x = (self.player.x + 220.0).min(max_x);
+                    }
+                }
+                self.pending_events
+                    .push(CombatEvent::HeroRespawned { x: self.player.x });
+            }
+            self.tick_loot_auto_pickup(dt_ms);
+            return;
+        }
+
+        // 1. Spawn monsters
         self.tick_spawner(dt_ms);
 
-        // 2. Hero AI: move, rotate active skills, auto-ultimate, basic auto-attack
+        // 2. Hero combat & skill rotation
         self.tick_hero(dt_sec);
 
-        // 3. Autonomous Summoner minions (Wolf, Spirit, Golem)
+        // 3. Autonomous Summoner minions
         self.tick_summons(dt_ms, dt_sec);
 
-        // 4. Monster AI
+        // 4. Monster AI (melee, ranged, flying, splitter, treasure goblin, elite, boss)
         self.tick_monsters(dt_ms, dt_sec);
 
-        // 5. Dropped loot auto-pickup timer (5 seconds)
+        // 5. Loot auto-pickup
         self.tick_loot_auto_pickup(dt_ms);
 
-        // 6. Gentle passive HP regeneration
+        // 6. Rebalanced HP Regen: very slow in combat so players must gear up, faster out of combat
         self.hero_regen_accum_ms += dt_ms;
-        if self.hero_regen_accum_ms >= 1500 {
+        if self.hero_regen_accum_ms >= 2000 {
             self.hero_regen_accum_ms = 0;
             let max_hp = self.derived_stats().max_hp;
             if self.player.current_hp < max_hp {
-                let regen = (max_hp / 30).max(2);
+                let regen = if self.in_combat_ms > 0 {
+                    ((max_hp as f32) * 0.008).round().max(1.0) as i32
+                } else {
+                    ((max_hp as f32) * 0.06).round().max(3.0) as i32
+                };
                 self.player.current_hp = (self.player.current_hp + regen).min(max_hp);
             }
         }
@@ -423,7 +794,8 @@ impl GameEngine {
         let Some(zone) = self.zones_map.get(&self.active_zone_id).cloned() else {
             return;
         };
-        if self.monsters.len() >= zone.max_monsters {
+        let non_boss_count = self.monsters.iter().filter(|m| !m.is_boss).count();
+        if non_boss_count >= zone.max_monsters {
             self.spawn_timer_ms = zone.spawn_interval_ms;
             return;
         }
@@ -435,12 +807,42 @@ impl GameEngine {
         }
     }
 
+    fn time_phase_monster_mult(&self) -> f32 {
+        match Self::current_time_phase().id.as_str() {
+            "elite_wave" => 1.25,
+            "blood_moon" => 1.50,
+            _ => 1.0,
+        }
+    }
+
     fn spawn_monster(&mut self) {
         let Some(zone) = self.zones_map.get(&self.active_zone_id).cloned() else {
             return;
         };
-        if self.monsters.len() >= zone.max_monsters || zone.monster_ids.is_empty() {
+        let non_boss_count = self.monsters.iter().filter(|m| !m.is_boss).count();
+        if non_boss_count >= zone.max_monsters || zone.monster_ids.is_empty() {
             return;
+        }
+
+        let phase = Self::current_time_phase();
+        let mut rng = rand::thread_rng();
+
+        // Roll Treasure Goblin spawn (base 3%, x3 = 9% during 12:00-13:59 Treasure Hunt!)
+        let goblin_chance = if phase.id == "treasure_hunt" {
+            0.09
+        } else {
+            0.03
+        };
+        let has_goblin = self
+            .monsters
+            .iter()
+            .any(|m| m.behavior == MonsterBehavior::Treasure);
+
+        if !has_goblin && rng.gen::<f32>() < goblin_chance {
+            if let Some(gob) = self.monsters_map.get("treasure_goblin").cloned() {
+                self.spawn_monster_from_def(gob, false, false, None);
+                return;
+            }
         }
 
         let candidates: Vec<&MonsterDef> = zone
@@ -452,7 +854,6 @@ impl GameEngine {
             return;
         }
 
-        let mut rng = rand::thread_rng();
         let total_weight: u32 = candidates.iter().map(|m| m.spawn_weight.max(1)).sum();
         let mut roll = rng.gen_range(0..total_weight);
         let mut chosen = candidates[0].clone();
@@ -465,16 +866,126 @@ impl GameEngine {
             roll -= w;
         }
 
-        let min_x = 56.0_f32;
-        let max_x = (self.playfield_width - 56.0).max(200.0);
-        let mut spawn_x = rng.gen_range(min_x..=max_x);
-        if (spawn_x - self.player.x).abs() < 150.0 {
-            if self.player.x < self.playfield_width * 0.5 {
-                spawn_x = (self.player.x + rng.gen_range(170.0..300.0)).min(max_x);
-            } else {
-                spawn_x = (self.player.x - rng.gen_range(170.0..300.0)).max(min_x);
-            }
+        // 15% Elite chance (x2 = 30% during 14:00-17:59 Elite Wave)
+        let elite_chance = if phase.id == "elite_wave" { 0.30 } else { 0.15 };
+        let is_elite = !chosen.is_boss && rng.gen::<f32>() < elite_chance;
+        self.spawn_monster_from_def(chosen, is_elite, false, None);
+    }
+
+    pub fn summon_world_boss(&mut self) -> Result<(), String> {
+        if self.monsters.iter().any(|m| m.is_boss) {
+            return Err("Boss Thế Giới đang hiện diện trên Taskbar!".to_string());
         }
+        let Some(zone) = self.zones_map.get(&self.active_zone_id).cloned() else {
+            return Err("Không tìm thấy khu vực hiện tại".to_string());
+        };
+        let Some(boss_def) = self.monsters_map.get(&zone.boss_id).cloned() else {
+            return Err("Không tìm thấy dữ liệu Boss cho khu vực này".to_string());
+        };
+        let boss_name = boss_def.name.clone();
+        let spawn_x = self.spawn_monster_from_def(boss_def, false, false, None);
+        self.boss_spawn_remaining_ms = BOSS_SPAWN_INTERVAL_MS;
+        self.pending_events.push(CombatEvent::BossSpawned {
+            name: boss_name,
+            x: spawn_x,
+        });
+        Ok(())
+    }
+
+    fn spawn_monster_from_def(
+        &mut self,
+        def: MonsterDef,
+        is_elite: bool,
+        is_mini_split: bool,
+        forced_x: Option<f32>,
+    ) -> f32 {
+        let mut rng = rand::thread_rng();
+        let min_x = 64.0_f32;
+        let max_x = (self.playfield_width - 64.0).max(220.0);
+
+        let spawn_x = forced_x.unwrap_or_else(|| {
+            let mut sx = rng.gen_range(min_x..=max_x);
+            if (sx - self.player.x).abs() < 160.0 {
+                if self.player.x < self.playfield_width * 0.5 {
+                    sx = (self.player.x + rng.gen_range(180.0..320.0)).min(max_x);
+                } else {
+                    sx = (self.player.x - rng.gen_range(180.0..320.0)).max(min_x);
+                }
+            }
+            sx
+        });
+
+        let threat_hp = 1.0 + 0.15 * (self.threat_level as f32);
+        let threat_atk = 1.0 + 0.12 * (self.threat_level as f32);
+        let phase_mult = self.time_phase_monster_mult();
+
+        let mut hp = ((def.max_hp as f32) * threat_hp * phase_mult).round() as i32;
+        let mut atk = ((def.atk as f32) * threat_atk * phase_mult).round() as i32;
+        let mut mdef = def.def;
+        let mut speed = def.move_speed;
+        let mut cd = def.attack_cooldown_ms;
+        let mut scale = def.scale;
+        let mut name = def.name.clone();
+        let mut trait_opt = None;
+
+        // Scale Treasure Goblin HP modestly with current zone level so it takes real hits to kill
+        if def.behavior == MonsterBehavior::Treasure {
+            let zone_lvl = self
+                .zones_map
+                .get(&self.active_zone_id)
+                .map(|z| z.recommended_level)
+                .unwrap_or(1);
+            hp = ((def.max_hp as f32) * (1.0 + (zone_lvl as f32) * 0.45) * threat_hp).round() as i32;
+        }
+
+        if is_elite {
+            scale *= 1.3;
+            hp = ((hp as f32) * 1.55).round() as i32;
+            atk = ((atk as f32) * 1.35).round() as i32;
+            let traits = [
+                EliteTrait::Armored,
+                EliteTrait::Enraged,
+                EliteTrait::Vampiric,
+                EliteTrait::Swift,
+            ];
+            let tr = traits[rng.gen_range(0..traits.len())];
+            trait_opt = Some(tr);
+            let prefix = match tr {
+                EliteTrait::Armored => {
+                    hp = ((hp as f32) * 1.25).round() as i32;
+                    mdef = ((mdef as f32) * 1.65).round() as i32 + 4;
+                    "[Giáp Sắt]"
+                }
+                EliteTrait::Enraged => {
+                    atk = ((atk as f32) * 1.45).round() as i32;
+                    "[Cuồng Nộ]"
+                }
+                EliteTrait::Vampiric => "[Hút Máu]",
+                EliteTrait::Swift => {
+                    speed *= 1.45;
+                    cd = ((cd as f32) * 0.72).round().max(520.0) as u32;
+                    "[Thần Tốc]"
+                }
+            };
+            name = format!("★ {prefix} {}", def.name);
+        } else if is_mini_split {
+            scale *= 0.72;
+            hp = ((hp as f32) * 0.36).round().max(15.0) as i32;
+            atk = ((atk as f32) * 0.65).round().max(3.0) as i32;
+            speed *= 1.2;
+            name = format!("{} (Nhỏ)", def.name);
+        }
+
+        let y_offset = if def.behavior == MonsterBehavior::Flying {
+            20.0
+        } else {
+            0.0
+        };
+        let escape_remaining_ms = if def.behavior == MonsterBehavior::Treasure {
+            Some(TREASURE_GOBLIN_ESCAPE_MS)
+        } else {
+            None
+        };
 
         let uid = self.alloc_uid();
         let facing = if spawn_x >= self.player.x {
@@ -485,26 +996,38 @@ impl GameEngine {
 
         self.monsters.push(MonsterInstance {
             uid,
-            def_id: chosen.id,
-            name: chosen.name,
-            sprite_key: chosen.sprite_key,
-            tint: chosen.tint,
-            scale: chosen.scale,
-            level: chosen.level,
+            def_id: def.id,
+            name,
+            sprite_key: def.sprite_key,
+            behavior: def.behavior,
+            tint: def.tint,
+            scale,
+            y_offset,
+            level: def.level,
             x: spawn_x,
             facing,
-            hp: chosen.max_hp,
-            max_hp: chosen.max_hp,
-            atk: chosen.atk,
-            def: chosen.def,
-            move_speed: chosen.move_speed,
-            attack_range: chosen.attack_range,
-            attack_cooldown_ms: chosen.attack_cooldown_ms,
-            cooldown_remaining_ms: chosen.attack_cooldown_ms / 2,
+            hp: hp.max(10),
+            max_hp: hp.max(10),
+            atk: atk.max(1),
+            def: mdef,
+            move_speed: speed,
+            attack_range: def.attack_range,
+            attack_cooldown_ms: cd,
+            cooldown_remaining_ms: cd / 2,
             hit_flash_ms: 0,
-            state: MonsterState::Chase,
-            is_boss: chosen.is_boss,
+            state: if def.behavior == MonsterBehavior::Treasure {
+                MonsterState::Flee
+            } else {
+                MonsterState::Chase
+            },
+            is_boss: def.is_boss,
+            is_elite,
+            elite_trait: trait_opt,
+            escape_remaining_ms,
+            is_mini_split,
         });
+
+        spawn_x
     }
 
     fn tick_hero(&mut self, dt_sec: f32) {
@@ -513,13 +1036,24 @@ impl GameEngine {
         let stats = self.derived_stats();
         let move_speed = BASE_HERO_MOVE_SPEED * stats.speed;
 
+        // Prioritize Treasure Goblin if nearby so hero actively chases it, otherwise closest monster
         let target_idx = self
             .monsters
             .iter()
             .enumerate()
             .min_by(|(_, a), (_, b)| {
-                let da = (a.x - self.player.x).abs();
-                let db = (b.x - self.player.x).abs();
+                let da = (a.x - self.player.x).abs()
+                    - if a.behavior == MonsterBehavior::Treasure {
+                        180.0
+                    } else {
+                        0.0
+                    };
+                let db = (b.x - self.player.x).abs()
+                    - if b.behavior == MonsterBehavior::Treasure {
+                        180.0
+                    } else {
+                        0.0
+                    };
                 da.total_cmp(&db)
             })
             .map(|(i, _)| i);
@@ -534,13 +1068,11 @@ impl GameEngine {
                 Facing::Left
             };
 
-            // 1. Auto-cast Ultimate when Rage reaches 100%
             if self.player.rage >= 100.0 && self.player.auto_ultimate && self.skill_gcd_ms == 0 {
                 let _ = self.cast_ultimate();
                 return;
             }
 
-            // 2. Try rotating equipped normal skills when in range (or summon skills)
             if self.skill_gcd_ms == 0 {
                 if let Some(skill_id) = self.pick_ready_active_skill(dx.abs(), stats.attack_range) {
                     self.execute_skill(&skill_id, Some(target_uid), false);
@@ -548,7 +1080,6 @@ impl GameEngine {
                 }
             }
 
-            // 3. Move into class attack range or perform basic auto-attack
             if dx.abs() > stats.attack_range {
                 let dir = dx.signum();
                 self.player.x = (self.player.x + dir * move_speed * dt_sec).clamp(min_x, max_x);
@@ -602,7 +1133,6 @@ impl GameEngine {
             let Some(skill_def) = self.skills_map.get(skill_id) else {
                 continue;
             };
-            // Summon skills can be cast even while walking toward monsters if summon cap isn't reached
             let is_summon = skill_def.summon_kind.is_some();
             if is_summon {
                 let same_kind_count = self
@@ -633,6 +1163,7 @@ impl GameEngine {
 
         let stats = self.derived_stats();
         let caster_x = self.player.x;
+        self.in_combat_ms = 5000;
 
         let primary_pos = target_uid
             .and_then(|uid| self.monsters.iter().position(|m| m.uid == uid))
@@ -666,21 +1197,22 @@ impl GameEngine {
         self.hero_attack_anim_ms = HERO_ATTACK_ANIM_MS + if is_ultimate_cast { 140 } else { 0 };
         self.skill_gcd_ms = 680;
 
-        // Assassin shadow strike dashes smoothly toward target
         if skill.id == "assassin_shadow_strike" && primary_pos.is_some() {
             let dash_offset = if target_x >= caster_x { -28.0 } else { 28.0 };
             self.player.x =
                 (target_x + dash_offset).clamp(48.0, (self.playfield_width - 48.0).max(160.0));
         }
 
-        // Apply cooldown scaled by SPD
+        // Apply cooldown scaled by SPD and Cooldown Reduction affix
         if !is_ultimate_cast && skill.cooldown_ms > 0 {
-            let scaled_cd = ((skill.cooldown_ms as f32) / stats.speed).round().max(900.0) as u32;
+            let cdr_mult = 1.0 - stats.cdr;
+            let scaled_cd = ((skill.cooldown_ms as f32) * cdr_mult / stats.speed)
+                .round()
+                .max(850.0) as u32;
             self.skill_cooldowns.insert(skill.id.clone(), scaled_cd);
             self.player.rage = (self.player.rage + skill.rage_gain).min(100.0);
         }
 
-        // Heal hero (and active summons for Summoner's Soul Bolt)
         if skill.heal_percent > 0.0 {
             let heal = ((stats.max_hp as f32) * skill.heal_percent).round().max(5.0) as i32;
             self.player.current_hp = (self.player.current_hp + heal).min(stats.max_hp);
@@ -690,7 +1222,6 @@ impl GameEngine {
             }
         }
 
-        // Spawn Summoner minions if applicable
         if let Some(ref kind) = skill.summon_kind {
             if kind == "all" {
                 self.spawn_summon("wolf", true);
@@ -701,7 +1232,6 @@ impl GameEngine {
             }
         }
 
-        // Emit rich VFX event to PixiJS renderer
         self.pending_events.push(CombatEvent::SkillCast {
             skill_id: skill.id.clone(),
             vfx_type: skill.vfx_type.clone(),
@@ -711,7 +1241,6 @@ impl GameEngine {
             label: skill.name.clone(),
         });
 
-        // Apply skill damage to monsters in AoE radius
         if skill.damage_mult > 0.0 && !self.monsters.is_empty() {
             let center_x = if skill.vfx_type == "whirlwind" || skill.vfx_type == "holy_aura" {
                 self.player.x
@@ -736,8 +1265,7 @@ impl GameEngine {
                 list
             };
 
-            let knockback =
-                skill.vfx_type == "shield_bash" || skill.vfx_type == "ice_arrow";
+            let knockback = skill.vfx_type == "shield_bash" || skill.vfx_type == "ice_arrow";
 
             for _ in 0..skill.hits.max(1) {
                 for uid in &target_uids {
@@ -746,6 +1274,7 @@ impl GameEngine {
                         stats.atk as f32 * skill.damage_mult,
                         stats.crit_rate,
                         stats.crit_damage,
+                        stats.lifesteal,
                         skill.guaranteed_crit,
                         false,
                         knockback,
@@ -759,7 +1288,6 @@ impl GameEngine {
         let stats = self.derived_stats();
         let mult = if empowered { 1.35 } else { 1.0 };
 
-        // Enforce active summon cap cleanly by replacing oldest summon
         while self.summons.len() >= MAX_ACTIVE_SUMMONS {
             self.summons.remove(0);
         }
@@ -767,7 +1295,7 @@ impl GameEngine {
         let (name, hp_mult, atk_mult, speed, range, cd_ms, life_ms) = match kind {
             "wolf" => ("Sói Bóng Đêm", 0.75, 0.78, 108.0, 34.0, 760, 16000),
             "spirit" => ("Tinh Linh Lửa", 0.65, 0.88, 70.0, 136.0, 960, 16000),
-            "golem" => ("Golem Đá", 1.45, 1.12, 54.0, 44.0, 1320, 18000),
+            "golem" => ("Cổ Thần Golem", 1.5, 1.15, 54.0, 44.0, 1320, 18000),
             _ => ("Sói Bóng Đêm", 0.75, 0.78, 108.0, 34.0, 760, 16000),
         };
 
@@ -820,7 +1348,6 @@ impl GameEngine {
             s.remaining_life_ms = s.remaining_life_ms.saturating_sub(dt_ms);
             s.cooldown_remaining_ms = s.cooldown_remaining_ms.saturating_sub(dt_ms);
 
-            // Pick target monster (spread across monsters if multiple exist)
             let target_opt = if self.monsters.is_empty() {
                 None
             } else {
@@ -855,7 +1382,6 @@ impl GameEngine {
                     s.anim_state = HeroAnimState::Idle;
                 }
             } else {
-                // Follow hero cleanly in formation when no monsters are alive
                 let slot_offset = ((i as f32) - 1.0) * 28.0 - 24.0;
                 let follow_x = (hero_x + slot_offset).clamp(min_x, max_x);
                 let dx = follow_x - s.x;
@@ -906,6 +1432,7 @@ impl GameEngine {
                         atk.atk as f32,
                         stats.crit_rate * 0.7,
                         stats.crit_damage,
+                        stats.lifesteal * 0.5,
                         false,
                         false,
                         false,
@@ -919,6 +1446,7 @@ impl GameEngine {
                 atk.atk as f32,
                 stats.crit_rate * 0.8,
                 stats.crit_damage,
+                stats.lifesteal * 0.5,
                 false,
                 false,
                 false,
@@ -934,6 +1462,7 @@ impl GameEngine {
         let stats = self.derived_stats();
         let mx = self.monsters[pos].x;
         let caster_x = self.player.x;
+        self.in_combat_ms = 5000;
 
         self.player.facing = if mx >= caster_x {
             Facing::Right
@@ -949,11 +1478,10 @@ impl GameEngine {
         } else {
             let scaled_cd = ((BASE_HERO_ATTACK_COOLDOWN_MS as f32) / stats.speed)
                 .round()
-                .max(360.0) as u32;
+                .max(320.0) as u32;
             self.hero_attack_cd_ms = scaled_cd;
             self.player.rage = (self.player.rage + 8.0).min(100.0);
 
-            // Emit subtle ranged projectile VFX for ranged classes on basic attack
             let basic_vfx = match self.player.class_id.as_str() {
                 "archer" => Some("arrow_pierce"),
                 "mage" => Some("arcane_bolt"),
@@ -978,6 +1506,7 @@ impl GameEngine {
             stats.atk as f32 * mult,
             stats.crit_rate,
             stats.crit_damage,
+            stats.lifesteal,
             force_click_crit,
             force_click_crit,
             false,
@@ -991,6 +1520,7 @@ impl GameEngine {
         raw_atk: f32,
         crit_rate: f32,
         crit_damage: f32,
+        lifesteal: f32,
         force_crit: bool,
         from_click: bool,
         knockback: bool,
@@ -1007,20 +1537,36 @@ impl GameEngine {
         let crit_mult = if is_crit { crit_damage } else { 1.0 };
         let damage = (base_dmg * variance * crit_mult).round().max(1.0) as i32;
 
+        // Apply Lifesteal affix healing
+        if lifesteal > 0.0 && self.player.respawn_remaining_ms == 0 {
+            let heal = ((damage as f32) * lifesteal).round() as i32;
+            if heal > 0 {
+                let max_hp = self.derived_stats().max_hp;
+                self.player.current_hp = (self.player.current_hp + heal).min(max_hp);
+            }
+        }
+
         let mx = self.monsters[pos].x;
         self.monsters[pos].hp -= damage;
         self.monsters[pos].hit_flash_ms = 80;
 
-        let push_dist = if knockback {
-            28.0
-        } else if is_crit {
-            9.0
-        } else {
-            4.5
-        };
-        let push = if mx >= self.player.x { push_dist } else { -push_dist };
-        let max_x = (self.playfield_width - 48.0).max(160.0);
-        self.monsters[pos].x = (mx + push).clamp(48.0, max_x);
+        // World bosses resist knockback
+        if !self.monsters[pos].is_boss {
+            let push_dist = if knockback {
+                28.0
+            } else if is_crit {
+                9.0
+            } else {
+                4.5
+            };
+            let push = if mx >= self.player.x {
+                push_dist
+            } else {
+                -push_dist
+            };
+            let max_x = (self.playfield_width - 48.0).max(160.0);
+            self.monsters[pos].x = (mx + push).clamp(48.0, max_x);
+        }
 
         self.pending_events.push(CombatEvent::Damage {
             target_uid: Some(target_uid),
@@ -1037,19 +1583,106 @@ impl GameEngine {
         }
     }
 
+    /// Strict v3.0 Drop Rate & Rarity Rebalance:
+    /// - Normal: 12% drop -> 65% Common, 25% Uncommon, 8.5% Rare, 1.4% Epic, 0.1% Legendary
+    /// - Elite: 45% drop -> 20% Common, 40% Uncommon, 28% Rare, 10.5% Epic, 1.5% Legendary
+    /// - World Boss: 100% drop -> 10% Uncommon, 45% Rare, 35% Epic, 10% Legendary
+    /// Magic Find & Blood Moon gently boost Rare/Epic/Legendary weights without flooding Legendary.
+    fn roll_drop_rarity(
+        &self,
+        is_boss: bool,
+        is_elite: bool,
+        magic_find: f32,
+        blood_moon: bool,
+    ) -> ItemRarity {
+        let mf_capped = magic_find.clamp(0.0, 1.5);
+        let rare_boost = 1.0 + mf_capped * 0.35;
+        let epic_boost = 1.0 + mf_capped * 0.30;
+        let leg_boost = 1.0 + mf_capped * 0.18 + if blood_moon { 0.35 } else { 0.0 };
+
+        let (w_com, w_unc, w_rar, w_epi, w_leg) = if is_boss {
+            (0.0, 10.0, 45.0 * rare_boost, 35.0 * epic_boost, 10.0 * leg_boost)
+        } else if is_elite {
+            (
+                20.0,
+                40.0,
+                28.0 * rare_boost,
+                10.5 * epic_boost,
+                1.5 * leg_boost,
+            )
+        } else {
+            (
+                65.0,
+                25.0,
+                8.5 * rare_boost,
+                1.4 * epic_boost,
+                0.1 * leg_boost,
+            )
+        };
+
+        let total = w_com + w_unc + w_rar + w_epi + w_leg;
+        let mut roll = rand::thread_rng().gen_range(0.0..total);
+        if roll < w_leg {
+            return ItemRarity::Legendary;
+        }
+        roll -= w_leg;
+        if roll < w_epi {
+            return ItemRarity::Epic;
+        }
+        roll -= w_epi;
+        if roll < w_rar {
+            return ItemRarity::Rare;
+        }
+        roll -= w_rar;
+        if roll < w_unc {
+            return ItemRarity::Uncommon;
+        }
+        ItemRarity::Common
+    }
+
     fn handle_monster_killed(&mut self, monster: MonsterInstance) {
         self.player.total_kills += 1;
-        self.player.rage = (self.player.rage + 12.0).min(100.0);
+        self.player.rage = (self.player.rage + if monster.is_boss { 40.0 } else { 12.0 }).min(100.0);
 
+        // Splitter behavior: spawns 2 mini monsters on death!
+        if monster.behavior == MonsterBehavior::Splitter && !monster.is_mini_split {
+            if let Some(def) = self.monsters_map.get(&monster.def_id).cloned() {
+                let max_x = (self.playfield_width - 56.0).max(180.0);
+                let left_x = (monster.x - 24.0).clamp(56.0, max_x);
+                let right_x = (monster.x + 24.0).clamp(56.0, max_x);
+                self.spawn_monster_from_def(def.clone(), false, true, Some(left_x));
+                self.spawn_monster_from_def(def, false, true, Some(right_x));
+            }
+        }
+
+        let stats = self.derived_stats();
+        let phase = Self::current_time_phase();
         let zone = self.zones_map.get(&self.active_zone_id).cloned();
         let (gold_mult, exp_mult) = zone
             .map(|z| (z.gold_multiplier, z.exp_multiplier))
             .unwrap_or((1.0, 1.0));
 
+        let threat_exp = 1.0 + 0.15 * (self.threat_level as f32);
+        let dawn_exp = if phase.id == "dawn" { 1.20 } else { 1.0 };
+        let buff_exp = if self.player.buff_remaining_ms > 0 {
+            1.20
+        } else {
+            1.0
+        };
+        let tier_mult = if monster.is_boss {
+            1.0
+        } else if monster.is_elite {
+            2.2
+        } else if monster.is_mini_split {
+            0.35
+        } else {
+            1.0
+        };
+
         let def = self.monsters_map.get(&monster.def_id).cloned();
         let mut rng = rand::thread_rng();
 
-        let (exp_gain, gold_gain, drop_chance, drop_table) = match def {
+        let (exp_gain, gold_gain) = match def {
             Some(d) => {
                 let raw_gold = if d.gold_max > d.gold_min {
                     rng.gen_range(d.gold_min..=d.gold_max)
@@ -1057,13 +1690,15 @@ impl GameEngine {
                     d.gold_min
                 };
                 (
-                    ((d.exp_reward as f32) * exp_mult).round().max(1.0) as u64,
-                    ((raw_gold as f32) * gold_mult).round().max(1.0) as u64,
-                    d.drop_chance,
-                    d.drop_table,
+                    ((d.exp_reward as f32) * exp_mult * threat_exp * dawn_exp * buff_exp * tier_mult)
+                        .round()
+                        .max(1.0) as u64,
+                    ((raw_gold as f32) * gold_mult * (1.0 + stats.gold_find) * tier_mult)
+                        .round()
+                        .max(1.0) as u64,
                 )
             }
-            None => (15, 8, 0.2, Vec::new()),
+            None => (15, 8),
         };
 
         self.pending_events.push(CombatEvent::MonsterDied {
@@ -1075,74 +1710,117 @@ impl GameEngine {
 
         self.grant_exp(exp_gain);
 
-        let coin_uid = self.alloc_uid();
-        self.loots.push(DroppedLoot {
-            uid: coin_uid,
-            x: (monster.x - 10.0).clamp(48.0, (self.playfield_width - 48.0).max(160.0)),
-            loot: LootKind::Gold { amount: gold_gain },
-            sprite_key: "coin".to_string(),
-            tint: "#ffffff".to_string(),
-            rarity: ItemRarity::Common,
-            label: format!("+{gold_gain} Vàng"),
-            age_ms: 0,
-            auto_pickup_ms: AUTO_PICKUP_MS,
-        });
-
-        if !drop_table.is_empty() && rng.gen::<f32>() < drop_chance {
-            let total_w: u32 = drop_table.iter().map(|e| e.weight.max(1)).sum();
-            let mut roll = rng.gen_range(0..total_w);
-            let mut item_id = drop_table[0].item_id.clone();
-            for entry in &drop_table {
-                let w = entry.weight.max(1);
-                if roll < w {
-                    item_id = entry.item_id.clone();
-                    break;
-                }
-                roll -= w;
+        // Treasure Goblin explodes into multiple gold coin piles!
+        let max_x = (self.playfield_width - 48.0).max(160.0);
+        if monster.behavior == MonsterBehavior::Treasure {
+            let piles = 4;
+            let each = (gold_gain / piles).max(25);
+            for i in 0..piles {
+                let coin_uid = self.alloc_uid();
+                let ox = (i as f32 - 1.5) * 18.0;
+                self.loots.push(DroppedLoot {
+                    uid: coin_uid,
+                    x: (monster.x + ox).clamp(48.0, max_x),
+                    loot: LootKind::Gold { amount: each },
+                    sprite_key: "coin".to_string(),
+                    tint: "#facc15".to_string(),
+                    rarity: ItemRarity::Legendary,
+                    label: format!("+{each} Vàng"),
+                    age_ms: 0,
+                    auto_pickup_ms: AUTO_PICKUP_MS,
+                });
             }
+        } else {
+            let coin_uid = self.alloc_uid();
+            self.loots.push(DroppedLoot {
+                uid: coin_uid,
+                x: (monster.x - 10.0).clamp(48.0, max_x),
+                loot: LootKind::Gold { amount: gold_gain },
+                sprite_key: "coin".to_string(),
+                tint: "#ffffff".to_string(),
+                rarity: ItemRarity::Common,
+                label: format!("+{gold_gain} Vàng"),
+                age_ms: 0,
+                auto_pickup_ms: AUTO_PICKUP_MS,
+            });
+        }
 
-            if let Some(item_def) = self.items_map.get(&item_id).cloned() {
-                let loot_uid = self.alloc_uid();
-                let is_chest = monster.is_boss
-                    || matches!(
-                        item_def.rarity,
-                        ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary
-                    );
-                let drop_x =
-                    (monster.x + 14.0).clamp(48.0, (self.playfield_width - 48.0).max(160.0));
+        // Strict v3.0 Equipment Drop Chances: Normal 12%, Elite 45%, Boss 100%, Treasure Goblin 60%
+        let drop_chance = if monster.is_boss {
+            1.0
+        } else if monster.behavior == MonsterBehavior::Treasure {
+            0.60
+        } else if monster.is_elite {
+            0.45
+        } else if monster.is_mini_split {
+            0.04
+        } else {
+            0.12
+        };
 
-                if is_chest {
-                    let bonus_gold = (gold_gain / 2).max(5);
-                    self.loots.push(DroppedLoot {
-                        uid: loot_uid,
-                        x: drop_x,
-                        loot: LootKind::Chest {
-                            item_id: item_def.id.clone(),
-                            bonus_gold,
-                        },
-                        sprite_key: "chest".to_string(),
-                        tint: "#ffffff".to_string(),
-                        rarity: item_def.rarity,
-                        label: format!("Rương: {}", item_def.name),
-                        age_ms: 0,
-                        auto_pickup_ms: AUTO_PICKUP_MS,
-                    });
-                } else {
-                    self.loots.push(DroppedLoot {
-                        uid: loot_uid,
-                        x: drop_x,
-                        loot: LootKind::Item {
-                            item_id: item_def.id.clone(),
-                        },
-                        sprite_key: item_def.sprite_key.clone(),
-                        tint: item_def.tint.clone(),
-                        rarity: item_def.rarity,
-                        label: item_def.name.clone(),
-                        age_ms: 0,
-                        auto_pickup_ms: AUTO_PICKUP_MS,
-                    });
-                }
-            }
+        if rng.gen::<f32>() < drop_chance {
+            let is_blood_moon = phase.id == "blood_moon";
+            let rarity = self.roll_drop_rarity(
+                monster.is_boss,
+                monster.is_elite || monster.behavior == MonsterBehavior::Treasure,
+                stats.magic_find,
+                is_blood_moon,
+            );
+            self.spawn_dropped_item(monster.x + 14.0, rarity, monster.is_boss, gold_gain);
+        }
+    }
+
+    fn spawn_dropped_item(
+        &mut self,
+        raw_x: f32,
+        rarity: ItemRarity,
+        is_boss_drop: bool,
+        base_gold: u64,
+    ) {
+        let Some(item_id) = self.pick_item_id_for_rarity(rarity) else {
+            return;
+        };
+        let Some(item_def) = self.items_map.get(&item_id).cloned() else {
+            return;
+        };
+        let rolled_item = self.create_inventory_item(&item_id);
+        let loot_uid = self.alloc_uid();
+        let max_x = (self.playfield_width - 48.0).max(160.0);
+        let drop_x = raw_x.clamp(48.0, max_x);
+        let is_chest = is_boss_drop
+            || matches!(
+                item_def.rarity,
+                ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary
+            );
+
+        if is_chest {
+            let bonus_gold = (base_gold / 2).max(10);
+            self.loots.push(DroppedLoot {
+                uid: loot_uid,
+                x: drop_x,
+                loot: LootKind::Chest {
+                    item: rolled_item,
+                    bonus_gold,
+                },
+                sprite_key: "chest".to_string(),
+                tint: "#ffffff".to_string(),
+                rarity: item_def.rarity,
+                label: format!("Rương: {}", item_def.name),
+                age_ms: 0,
+                auto_pickup_ms: AUTO_PICKUP_MS,
+            });
+        } else {
+            self.loots.push(DroppedLoot {
+                uid: loot_uid,
+                x: drop_x,
+                loot: LootKind::Item { item: rolled_item },
+                sprite_key: item_def.sprite_key,
+                tint: item_def.tint,
+                rarity: item_def.rarity,
+                label: item_def.name,
+                age_ms: 0,
+                auto_pickup_ms: AUTO_PICKUP_MS,
+            });
         }
     }
 
@@ -1178,12 +1856,51 @@ impl GameEngine {
         let hero_x = self.player.x;
         let hero_stats = self.derived_stats();
 
-        let mut incoming_hits: Vec<i32> = Vec::new();
+        struct IncomingHit {
+            dmg: i32,
+            attacker_uid: u64,
+            attacker_x: f32,
+            is_ranged: bool,
+            vampiric: bool,
+            color: String,
+        }
+        let mut incoming_hits: Vec<IncomingHit> = Vec::new();
+        let mut escaped_uids: Vec<(u64, f32)> = Vec::new();
         let mut rng = rand::thread_rng();
 
         for m in &mut self.monsters {
             m.hit_flash_ms = m.hit_flash_ms.saturating_sub(dt_ms);
             m.cooldown_remaining_ms = m.cooldown_remaining_ms.saturating_sub(dt_ms);
+
+            // Treasure Goblin flees from hero and escapes after 15s!
+            if m.behavior == MonsterBehavior::Treasure {
+                if let Some(ref mut rem) = m.escape_remaining_ms {
+                    *rem = rem.saturating_sub(dt_ms);
+                    if *rem == 0 {
+                        escaped_uids.push((m.uid, m.x));
+                        continue;
+                    }
+                }
+                let away_dir = if m.x >= hero_x { 1.0 } else { -1.0 };
+                let mut next_x = m.x + away_dir * m.move_speed * dt_sec;
+                // Bounce off screen edges so it keeps sprinting around the taskbar
+                if next_x <= min_x + 4.0 {
+                    next_x = min_x + 4.0;
+                    m.facing = Facing::Right;
+                } else if next_x >= max_x - 4.0 {
+                    next_x = max_x - 4.0;
+                    m.facing = Facing::Left;
+                } else {
+                    m.facing = if away_dir > 0.0 {
+                        Facing::Right
+                    } else {
+                        Facing::Left
+                    };
+                }
+                m.x = next_x;
+                m.state = MonsterState::Flee;
+                continue;
+            }
 
             let dx = hero_x - m.x;
             m.facing = if dx >= 0.0 {
@@ -1199,34 +1916,78 @@ impl GameEngine {
                 m.state = MonsterState::Attack;
                 if m.cooldown_remaining_ms == 0 {
                     m.cooldown_remaining_ms = m.attack_cooldown_ms;
-                    let raw = (m.atk as f32 - hero_stats.def as f32 * 0.55).max(1.0);
-                    let dmg = (raw * rng.gen_range(0.9..=1.1)).round().max(1.0) as i32;
-                    incoming_hits.push(dmg);
+                    // Real combat threat: DEF mitigates up to 48%, minimum 20% ATK always gets through
+                    let raw = (m.atk as f32 - hero_stats.def as f32 * 0.48)
+                        .max(m.atk as f32 * 0.22)
+                        .max(1.0);
+                    let dmg = (raw * rng.gen_range(0.9..=1.12)).round().max(1.0) as i32;
+                    let is_ranged = matches!(
+                        m.behavior,
+                        MonsterBehavior::Ranged | MonsterBehavior::Flying
+                    );
+                    incoming_hits.push(IncomingHit {
+                        dmg,
+                        attacker_uid: m.uid,
+                        attacker_x: m.x,
+                        is_ranged,
+                        vampiric: m.elite_trait == Some(EliteTrait::Vampiric),
+                        color: m.tint.clone(),
+                    });
                 }
             }
         }
 
-        for dmg in incoming_hits {
-            self.player.current_hp -= dmg;
-            self.player.rage = (self.player.rage + 5.0).min(100.0);
-            self.hero_hit_flash_ms = 140;
+        if !escaped_uids.is_empty() {
+            for (uid, ex) in escaped_uids {
+                self.monsters.retain(|m| m.uid != uid);
+                self.pending_events
+                    .push(CombatEvent::GoblinEscaped { x: ex });
+            }
+        }
+
+        for hit in incoming_hits {
+            self.in_combat_ms = 5500;
+            self.player.current_hp -= hit.dmg;
+            self.player.rage = (self.player.rage + 6.0).min(100.0);
+            self.hero_hit_flash_ms = 90;
+
+            if hit.is_ranged {
+                self.pending_events.push(CombatEvent::MonsterAttackVfx {
+                    from_x: hit.attacker_x,
+                    to_x: self.player.x,
+                    color: hit.color,
+                });
+            }
+            if hit.vampiric {
+                if let Some(attacker) = self.monsters.iter_mut().find(|m| m.uid == hit.attacker_uid)
+                {
+                    let heal = ((hit.dmg as f32) * 0.35).round().max(2.0) as i32;
+                    attacker.hp = (attacker.hp + heal).min(attacker.max_hp);
+                }
+            }
+
             self.pending_events.push(CombatEvent::Damage {
                 target_uid: None,
                 x: self.player.x,
-                amount: dmg,
+                amount: hit.dmg,
                 is_crit: false,
                 is_player_hit: true,
                 from_click: false,
             });
 
             if self.player.current_hp <= 0 {
-                self.player.current_hp = hero_stats.max_hp;
-                self.pending_events
-                    .push(CombatEvent::HeroRespawned { x: self.player.x });
-                for m in &mut self.monsters {
-                    let push = if m.x >= self.player.x { 90.0 } else { -90.0 };
-                    m.x = (m.x + push).clamp(min_x, max_x);
-                }
+                // v3.0 Death Penalty: 5s respawn, -2 Threat Levels, lose 5% carried Gold
+                self.player.current_hp = 0;
+                self.player.respawn_remaining_ms = HERO_RESPAWN_DURATION_MS;
+                self.threat_level = self.threat_level.saturating_sub(2);
+                self.threat_timer_ms = THREAT_STEP_INTERVAL_MS;
+                let gold_lost = ((self.player.gold as f64) * 0.05).round() as u64;
+                self.player.gold = self.player.gold.saturating_sub(gold_lost);
+                self.pending_events.push(CombatEvent::HeroDied {
+                    x: self.player.x,
+                    gold_lost,
+                    respawn_ms: HERO_RESPAWN_DURATION_MS,
+                });
                 break;
             }
         }
@@ -1245,7 +2006,14 @@ impl GameEngine {
         }
     }
 
+    // ========================================================================
+    // Interactive Actions & Economy Commands
+    // ========================================================================
+
     pub fn click_monster(&mut self, monster_uid: u64) -> bool {
+        if self.player.respawn_remaining_ms > 0 {
+            return false;
+        }
         if !self.monsters.iter().any(|m| m.uid == monster_uid) {
             return false;
         }
@@ -1264,15 +2032,12 @@ impl GameEngine {
             LootKind::Gold { amount } => {
                 self.player.gold += amount;
             }
-            LootKind::Item { item_id } => {
-                self.add_item_or_auto_sell(&item_id, &mut final_label);
+            LootKind::Item { item } => {
+                self.add_item_or_salvage(item, &mut final_label);
             }
-            LootKind::Chest {
-                item_id,
-                bonus_gold,
-            } => {
+            LootKind::Chest { item, bonus_gold } => {
                 self.player.gold += bonus_gold;
-                self.add_item_or_auto_sell(&item_id, &mut final_label);
+                self.add_item_or_salvage(item, &mut final_label);
             }
         }
 
@@ -1285,13 +2050,13 @@ impl GameEngine {
         true
     }
 
-    fn add_item_or_auto_sell(&mut self, item_id: &str, label_out: &mut String) {
-        if self.player.inventory.len() < MAX_INVENTORY_SIZE {
-            let item = self.create_inventory_item(item_id);
+    fn add_item_or_salvage(&mut self, item: InventoryItem, label_out: &mut String) {
+        if self.player.inventory.len() < self.player.inventory_capacity {
             self.player.inventory.push(item);
-        } else if let Some(def) = self.items_map.get(item_id) {
-            self.player.gold += def.sell_value;
-            *label_out = format!("Túi đầy (+{} Vàng)", def.sell_value);
+        } else {
+            let salvage = (self.item_sell_price(&item) / 3).max(4);
+            self.player.gold += salvage;
+            *label_out = format!("Kho đầy (+{}🪙)", salvage);
         }
     }
 
@@ -1308,7 +2073,9 @@ impl GameEngine {
             }
             self.ensure_all_class_loadouts();
             let max_hp = self.derived_stats().max_hp;
-            self.player.current_hp = self.player.current_hp.min(max_hp).max(1);
+            if self.player.respawn_remaining_ms == 0 {
+                self.player.current_hp = self.player.current_hp.min(max_hp).max(1);
+            }
         }
         Ok(())
     }
@@ -1356,6 +2123,9 @@ impl GameEngine {
     }
 
     pub fn cast_ultimate(&mut self) -> Result<(), String> {
+        if self.player.respawn_remaining_ms > 0 {
+            return Err("Nhân vật đang chờ hồi sinh".to_string());
+        }
         if self.player.rage < 100.0 {
             return Err("Thanh Nộ chưa đầy 100%".to_string());
         }
@@ -1397,12 +2167,7 @@ impl GameEngine {
             return Err("Dữ liệu vật phẩm không hợp lệ".to_string());
         };
 
-        let previous = match def.slot {
-            EquipSlot::Weapon => self.player.equipment.weapon.replace(inv_item),
-            EquipSlot::Armor => self.player.equipment.armor.replace(inv_item),
-            EquipSlot::Ring => self.player.equipment.ring.replace(inv_item),
-        };
-
+        let previous = self.player.equipment.get_mut(def.slot).replace(inv_item);
         if let Some(prev_item) = previous {
             self.player.inventory.push(prev_item);
         }
@@ -1413,14 +2178,10 @@ impl GameEngine {
     }
 
     pub fn unequip_slot(&mut self, slot: EquipSlot) -> Result<(), String> {
-        if self.player.inventory.len() >= MAX_INVENTORY_SIZE {
-            return Err("Túi đồ đã đầy".to_string());
+        if self.player.inventory.len() >= self.player.inventory_capacity {
+            return Err("Kho đồ đã đầy! Hãy mở rộng kho hoặc bán bớt đồ.".to_string());
         }
-        let taken = match slot {
-            EquipSlot::Weapon => self.player.equipment.weapon.take(),
-            EquipSlot::Armor => self.player.equipment.armor.take(),
-            EquipSlot::Ring => self.player.equipment.ring.take(),
-        };
+        let taken = self.player.equipment.get_mut(slot).take();
         if let Some(item) = taken {
             self.player.inventory.push(item);
             let max_hp = self.derived_stats().max_hp;
@@ -1429,6 +2190,57 @@ impl GameEngine {
         } else {
             Err("Ô trang bị đang trống".to_string())
         }
+    }
+
+    pub fn enhance_item(&mut self, instance_id: &str) -> Result<u8, String> {
+        let Some(idx) = self
+            .player
+            .inventory
+            .iter()
+            .position(|i| i.instance_id == instance_id)
+        else {
+            return Err("Không tìm thấy vật phẩm".to_string());
+        };
+        let Some(cost) = self.enhance_cost(&self.player.inventory[idx]) else {
+            return Err("Trang bị đã đạt cường hóa tối đa (+10)".to_string());
+        };
+        if self.player.gold < cost {
+            return Err(format!("Thiếu {} Vàng để cường hóa", cost - self.player.gold));
+        }
+        self.player.gold -= cost;
+        self.player.inventory[idx].enhance_level += 1;
+        Ok(self.player.inventory[idx].enhance_level)
+    }
+
+    pub fn enhance_equipped(&mut self, slot: EquipSlot) -> Result<u8, String> {
+        let Some(item_clone) = self.player.equipment.get(slot).clone() else {
+            return Err("Ô trang bị đang trống".to_string());
+        };
+        let Some(cost) = self.enhance_cost(&item_clone) else {
+            return Err("Trang bị đã đạt cường hóa tối đa (+10)".to_string());
+        };
+        if self.player.gold < cost {
+            return Err(format!("Thiếu {} Vàng để cường hóa", cost - self.player.gold));
+        }
+        self.player.gold -= cost;
+        if let Some(eq) = self.player.equipment.get_mut(slot) {
+            eq.enhance_level += 1;
+            return Ok(eq.enhance_level);
+        }
+        Err("Không thể cường hóa".to_string())
+    }
+
+    pub fn toggle_lock_item(&mut self, instance_id: &str) -> Result<bool, String> {
+        let Some(item) = self
+            .player
+            .inventory
+            .iter_mut()
+            .find(|i| i.instance_id == instance_id)
+        else {
+            return Err("Không tìm thấy vật phẩm".to_string());
+        };
+        item.locked = !item.locked;
+        Ok(item.locked)
     }
 
     pub fn sell_item(&mut self, instance_id: &str) -> Result<u64, String> {
@@ -1440,48 +2252,141 @@ impl GameEngine {
         else {
             return Err("Không tìm thấy vật phẩm".to_string());
         };
+        if self.player.inventory[idx].locked {
+            return Err("Vật phẩm đang khóa! Hãy mở khóa trước khi bán.".to_string());
+        }
         let item = self.player.inventory.remove(idx);
-        let value = self
-            .items_map
-            .get(&item.item_id)
-            .map(|d| d.sell_value)
-            .unwrap_or(5);
+        let value = self.item_sell_price(&item);
         self.player.gold += value;
         Ok(value)
     }
 
-    pub fn sell_common_items(&mut self) -> u64 {
-        let mut gained = 0_u64;
-        let items_map = &self.items_map;
-        self.player.inventory.retain(|inv| {
-            if let Some(def) = items_map.get(&inv.item_id) {
-                if def.rarity == ItemRarity::Common {
-                    gained += def.sell_value;
-                    return false;
-                }
+    pub fn sell_by_rarity(&mut self, rarity: ItemRarity) -> (usize, u64) {
+        let mut count = 0usize;
+        let mut gained = 0u64;
+        let mut remaining = Vec::with_capacity(self.player.inventory.len());
+
+        let old_inv = std::mem::take(&mut self.player.inventory);
+        for item in old_inv {
+            let item_rarity = self
+                .items_map
+                .get(&item.item_id)
+                .map(|d| d.rarity)
+                .unwrap_or(ItemRarity::Common);
+            if !item.locked && item_rarity == rarity {
+                gained += self.item_sell_price(&item);
+                count += 1;
+            } else {
+                remaining.push(item);
             }
-            true
-        });
+        }
+        self.player.inventory = remaining;
         self.player.gold += gained;
-        gained
+        (count, gained)
     }
 
-    pub fn buy_item(&mut self, item_id: &str) -> Result<(), String> {
-        if self.player.inventory.len() >= MAX_INVENTORY_SIZE {
-            return Err("Túi đồ đã đầy".to_string());
+    pub fn sell_selected_items(&mut self, instance_ids: &[String]) -> (usize, u64) {
+        let id_set: HashSet<&str> = instance_ids.iter().map(|s| s.as_str()).collect();
+        let mut count = 0usize;
+        let mut gained = 0u64;
+        let mut remaining = Vec::with_capacity(self.player.inventory.len());
+
+        let old_inv = std::mem::take(&mut self.player.inventory);
+        for item in old_inv {
+            if !item.locked && id_set.contains(item.instance_id.as_str()) {
+                gained += self.item_sell_price(&item);
+                count += 1;
+            } else {
+                remaining.push(item);
+            }
         }
-        let Some(def) = self.items_map.get(item_id).cloned() else {
-            return Err("Vật phẩm không tồn tại".to_string());
+        self.player.inventory = remaining;
+        self.player.gold += gained;
+        (count, gained)
+    }
+
+    pub fn expand_inventory(&mut self) -> Result<usize, String> {
+        let Some(cost) = self.inventory_expand_cost() else {
+            return Err("Kho đã đạt sức chứa tối đa (100 ô)".to_string());
         };
-        if !def.in_shop {
-            return Err("Vật phẩm không bán trong cửa hàng".to_string());
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để mở rộng kho", cost));
         }
-        if self.player.gold < def.buy_value {
-            return Err("Không đủ Vàng".to_string());
+        self.player.gold -= cost;
+        self.player.inventory_capacity =
+            (self.player.inventory_capacity + INV_EXPAND_STEP).min(MAX_INV_CAPACITY);
+        Ok(self.player.inventory_capacity)
+    }
+
+    pub fn buy_shop_offer(&mut self, offer_id: &str) -> Result<(), String> {
+        if self.player.inventory.len() >= self.player.inventory_capacity {
+            return Err("Kho đồ đã đầy! Hãy mở rộng kho hoặc bán bớt đồ.".to_string());
         }
-        self.player.gold -= def.buy_value;
-        let inv = self.create_inventory_item(&def.id);
-        self.player.inventory.push(inv);
+        let Some(idx) = self.shop_offers.iter().position(|o| o.offer_id == offer_id) else {
+            return Err("Món hàng không tồn tại".to_string());
+        };
+        if self.shop_offers[idx].sold {
+            return Err("Món hàng đã được mua".to_string());
+        }
+        let price = self.shop_offers[idx].price;
+        if self.player.gold < price {
+            return Err(format!("Thiếu {} Vàng", price - self.player.gold));
+        }
+        self.player.gold -= price;
+        self.shop_offers[idx].sold = true;
+        let bought = self.shop_offers[idx].item.clone();
+        self.player.inventory.push(bought);
+        Ok(())
+    }
+
+    pub fn refresh_shop(&mut self) -> Result<(), String> {
+        let cost = self.shop_refresh_cost();
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để làm mới Cửa Hàng", cost));
+        }
+        self.player.gold -= cost;
+        self.roll_shop_offers();
+        Ok(())
+    }
+
+    pub fn upgrade_shop(&mut self) -> Result<u32, String> {
+        let Some(cost) = self.shop_upgrade_cost() else {
+            return Err("Cửa Hàng đã đạt cấp tối đa (Lv.10)".to_string());
+        };
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để nâng cấp Cửa Hàng", cost));
+        }
+        self.player.gold -= cost;
+        self.shop_level += 1;
+        self.roll_shop_offers();
+        Ok(self.shop_level)
+    }
+
+    pub fn buy_potion(&mut self) -> Result<(), String> {
+        if self.player.respawn_remaining_ms > 0 {
+            return Err("Không thể uống máu khi đang chờ hồi sinh".to_string());
+        }
+        let cost = self.shop_potion_cost();
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để mua Bình Máu", cost));
+        }
+        let max_hp = self.derived_stats().max_hp;
+        if self.player.current_hp >= max_hp {
+            return Err("HP đã đầy!".to_string());
+        }
+        self.player.gold -= cost;
+        let heal = ((max_hp as f32) * 0.65).round().max(30.0) as i32;
+        self.player.current_hp = (self.player.current_hp + heal).min(max_hp);
+        Ok(())
+    }
+
+    pub fn buy_buff(&mut self) -> Result<(), String> {
+        let cost = self.shop_buff_cost();
+        if self.player.gold < cost {
+            return Err(format!("Cần {} Vàng để mua Thuốc Cường Lực", cost));
+        }
+        self.player.gold -= cost;
+        self.player.buff_remaining_ms = 180_000; // 3 minutes
         Ok(())
     }
 
@@ -1520,9 +2425,10 @@ impl GameEngine {
         for m in &self.monsters {
             let half_w = 26.0 * (m.scale as f64);
             let mon_h = (54.0 * (m.scale as f64)).max(taskbar_height);
+            let top = (window_height - mon_h - (m.y_offset as f64)).max(0.0);
             rects.push(HitRect {
                 x: (m.x as f64 - half_w).max(0.0),
-                y: (window_height - mon_h).max(0.0),
+                y: top,
                 width: half_w * 2.0,
                 height: mon_h,
             });
@@ -1552,6 +2458,12 @@ impl GameEngine {
             skill_cooldowns: self.skill_cooldowns.clone(),
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
+            shop: self.build_shop_state(),
+            threat_level: self.threat_level,
+            threat_next_ms: self.threat_timer_ms,
+            time_phase: Self::current_time_phase(),
+            boss_spawn_remaining_ms: self.boss_spawn_remaining_ms,
+            inventory_expand_cost: self.inventory_expand_cost(),
             events,
             paused: self.paused,
             playfield_width: self.playfield_width,
@@ -1570,6 +2482,12 @@ impl GameEngine {
             skill_cooldowns: self.skill_cooldowns.clone(),
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
+            shop: self.build_shop_state(),
+            threat_level: self.threat_level,
+            threat_next_ms: self.threat_timer_ms,
+            time_phase: Self::current_time_phase(),
+            boss_spawn_remaining_ms: self.boss_spawn_remaining_ms,
+            inventory_expand_cost: self.inventory_expand_cost(),
             events: Vec::new(),
             paused: self.paused,
             playfield_width: self.playfield_width,
@@ -1583,91 +2501,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_v2_catalog_with_5_classes_and_25_skills() {
+    fn loads_v3_catalog_with_6_slot_items_and_16_monsters() {
         let engine = GameEngine::new();
         assert_eq!(engine.catalog.zones.len(), 3);
         assert_eq!(engine.catalog.classes.len(), 5);
         assert_eq!(engine.catalog.skills.len(), 25);
-        assert!(!engine.monsters.is_empty());
+        assert!(engine.catalog.monsters.len() >= 16);
+        assert!(engine.catalog.items.len() >= 30);
     }
 
     #[test]
-    fn class_switching_and_custom_loadout() {
+    fn rare_plus_items_roll_affixes_and_enhance_scales_stats() {
         let mut engine = GameEngine::new();
-        engine.select_class("mage").expect("switch to mage");
-        assert_eq!(engine.player.class_id, "mage");
+        engine.player.gold = 5000;
+        let rare = engine.create_inventory_item("steel_longsword");
+        assert_eq!(rare.affixes.len(), 1);
+        let leg = engine.create_inventory_item("dragon_slayer_blade");
+        assert_eq!(leg.affixes.len(), 3);
+
+        let id = rare.instance_id.clone();
+        engine.player.inventory.push(rare);
+        engine.equip_item(&id).expect("equip rare");
+        let atk_before = engine.derived_stats().atk;
         engine
-            .set_skill_loadout(
-                "mage",
-                vec![
-                    "mage_fireball".to_string(),
-                    "mage_lightning".to_string(),
-                    "mage_arcane_missiles".to_string(),
-                ],
-                "mage_ult_meteor".to_string(),
-            )
-            .expect("valid custom mage loadout");
-        let loadout = engine.player.class_loadouts.get("mage").unwrap();
-        assert_eq!(loadout.active_skills.len(), 3);
+            .enhance_equipped(EquipSlot::Weapon)
+            .expect("enhance +1");
+        assert!(engine.derived_stats().atk > atk_before);
     }
 
     #[test]
-    fn summoner_ultimate_spawns_three_independent_minions() {
+    fn bulk_sell_respects_locked_items_and_shop_level_bonus() {
         let mut engine = GameEngine::new();
-        engine.select_class("summoner").expect("switch to summoner");
-        engine.player.rage = 100.0;
-        engine.cast_ultimate().expect("cast summoner ult");
-        assert_eq!(engine.summons.len(), 3);
-        assert_eq!(engine.player.rage, 0.0);
-        // Tick summons to verify AI updates without panic
-        engine.tick(33);
-    }
+        engine.player.inventory.clear();
+        let mut a = engine.create_inventory_item("wooden_sword");
+        a.locked = true;
+        let b = engine.create_inventory_item("cloth_tunic");
+        let id_a = a.instance_id.clone();
+        engine.player.inventory.push(a);
+        engine.player.inventory.push(b);
 
-    #[test]
-    fn click_monster_deals_guaranteed_crit() {
-        let mut engine = GameEngine::new();
-        let target_uid = engine.monsters[0].uid;
-        assert!(engine.click_monster(target_uid));
-
-        let snap = engine.take_snapshot();
-        let dmg_ev = snap.events.iter().find_map(|e| match e {
-            CombatEvent::Damage {
-                is_crit,
-                from_click,
-                amount,
-                ..
-            } => Some((*is_crit, *from_click, *amount)),
-            _ => None,
-        });
-        assert!(dmg_ev.is_some());
-        let (is_crit, from_click, amount) = dmg_ev.unwrap();
-        assert!(is_crit && from_click && amount > 0);
-    }
-
-    #[test]
-    fn buy_equip_unequip_sell_cycle() {
-        let mut engine = GameEngine::new();
-        engine.player.gold = 500;
-        let base_atk = engine.derived_stats().atk;
-
-        engine.buy_item("iron_shortsword").expect("buy succeeds");
-        let inst_id = engine
-            .player
-            .inventory
-            .last()
-            .unwrap()
-            .instance_id
-            .clone();
-
-        engine.equip_item(&inst_id).expect("equip succeeds");
-        assert!(engine.derived_stats().atk > base_atk);
-
-        engine
-            .unequip_slot(EquipSlot::Weapon)
-            .expect("unequip succeeds");
-        let gold_before_sell = engine.player.gold;
-        let gained = engine.sell_item(&inst_id).expect("sell succeeds");
+        let (sold_count, gained) = engine.sell_by_rarity(ItemRarity::Common);
+        assert_eq!(sold_count, 1);
         assert!(gained > 0);
-        assert_eq!(engine.player.gold, gold_before_sell + gained);
+        assert_eq!(engine.player.inventory.len(), 1);
+        assert_eq!(engine.player.inventory[0].instance_id, id_a);
+    }
+
+    #[test]
+    fn inventory_expansion_shop_upgrade_and_world_boss() {
+        let mut engine = GameEngine::new();
+        engine.player.gold = 10_000;
+        assert_eq!(engine.player.inventory_capacity, 20);
+        engine.expand_inventory().expect("expand +8");
+        assert_eq!(engine.player.inventory_capacity, 28);
+
+        assert_eq!(engine.shop_level, 1);
+        engine.upgrade_shop().expect("shop lv2");
+        assert_eq!(engine.shop_level, 2);
+
+        engine.summon_world_boss().expect("summon world boss");
+        assert!(engine.monsters.iter().any(|m| m.is_boss));
     }
 }

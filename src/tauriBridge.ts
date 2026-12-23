@@ -7,6 +7,7 @@ import type {
   GameCatalog,
   GameSnapshot,
   HitRect,
+  ItemRarity,
   VisibilityPayload,
 } from "./types";
 
@@ -60,7 +61,7 @@ export const tauriBridge = {
     if (!isTauriRuntime()) {
       return {
         width: window.innerWidth,
-        height: open ? 48 + extraHeight : 48,
+        height: window.innerHeight,
         taskbar_height: 48,
         dpi_scale: window.devicePixelRatio || 1,
         popup_open: open,
@@ -126,16 +127,56 @@ export const tauriBridge = {
     return invoke<GameSnapshot>("unequip_slot", { slot });
   },
 
+  async enhanceItem(instanceId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("enhance_item", { instanceId });
+  },
+
+  async enhanceEquipped(slot: EquipSlot): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("enhance_equipped", { slot });
+  },
+
+  async toggleLockItem(instanceId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("toggle_lock_item", { instanceId });
+  },
+
   async sellItem(instanceId: string): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("sell_item", { instanceId });
   },
 
-  async sellCommonItems(): Promise<GameSnapshot> {
-    return invoke<GameSnapshot>("sell_common_items");
+  async sellByRarity(rarity: ItemRarity): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("sell_by_rarity", { rarity });
   },
 
-  async buyItem(itemId: string): Promise<GameSnapshot> {
-    return invoke<GameSnapshot>("buy_item", { itemId });
+  async sellSelectedItems(instanceIds: string[]): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("sell_selected_items", { instanceIds });
+  },
+
+  async expandInventory(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("expand_inventory");
+  },
+
+  async buyShopOffer(offerId: string): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_shop_offer", { offerId });
+  },
+
+  async refreshShop(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("refresh_shop");
+  },
+
+  async upgradeShop(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("upgrade_shop");
+  },
+
+  async buyPotion(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_potion");
+  },
+
+  async buyBuff(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("buy_buff");
+  },
+
+  async summonWorldBoss(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("summon_world_boss");
   },
 
   async selectZone(zoneId: string): Promise<GameSnapshot> {

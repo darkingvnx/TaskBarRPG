@@ -1,15 +1,18 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EquipSlot {
     Weapon,
     Armor,
+    Helmet,
+    Boots,
     Ring,
+    Amulet,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemRarity {
     Common,
@@ -17,6 +20,23 @@ pub enum ItemRarity {
     Rare,
     Epic,
     Legendary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AffixKind {
+    Lifesteal,
+    AttackSpeed,
+    GoldFind,
+    CritRate,
+    CooldownReduction,
+    MagicFind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemAffix {
+    pub kind: AffixKind,
+    pub value: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,12 +61,30 @@ pub enum MonsterState {
     Patrol,
     Chase,
     Attack,
+    Flee,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DropEntry {
-    pub item_id: String,
-    pub weight: u32,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MonsterBehavior {
+    Melee,
+    Ranged,
+    Flying,
+    Splitter,
+    Treasure,
+}
+
+fn default_behavior() -> MonsterBehavior {
+    MonsterBehavior::Melee
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EliteTrait {
+    Armored,
+    Enraged,
+    Vampiric,
+    Swift,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +92,8 @@ pub struct MonsterDef {
     pub id: String,
     pub name: String,
     pub sprite_key: String,
+    #[serde(default = "default_behavior")]
+    pub behavior: MonsterBehavior,
     pub tint: String,
     pub scale: f32,
     pub level: u32,
@@ -66,10 +106,8 @@ pub struct MonsterDef {
     pub exp_reward: u64,
     pub gold_min: u64,
     pub gold_max: u64,
-    pub drop_chance: f32,
     pub spawn_weight: u32,
     pub is_boss: bool,
-    pub drop_table: Vec<DropEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +128,14 @@ pub struct ItemDef {
     pub description: String,
 }
 
+fn default_environment_theme() -> String {
+    "forest".to_string()
+}
+
+fn default_boss_id() -> String {
+    "slime_king".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZoneDef {
     pub id: String,
@@ -100,15 +146,13 @@ pub struct ZoneDef {
     pub min_level: u32,
     pub recommended_level: u32,
     pub monster_ids: Vec<String>,
+    #[serde(default = "default_boss_id")]
+    pub boss_id: String,
     pub max_monsters: usize,
     pub spawn_interval_ms: u32,
     pub gold_multiplier: f32,
     pub exp_multiplier: f32,
     pub accent_color: String,
-}
-
-fn default_environment_theme() -> String {
-    "forest".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,13 +209,65 @@ pub struct GameCatalog {
 pub struct InventoryItem {
     pub instance_id: String,
     pub item_id: String,
+    #[serde(default)]
+    pub enhance_level: u8,
+    #[serde(default)]
+    pub affixes: Vec<ItemAffix>,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EquipmentSlots {
+    #[serde(default)]
     pub weapon: Option<InventoryItem>,
+    #[serde(default)]
     pub armor: Option<InventoryItem>,
+    #[serde(default)]
+    pub helmet: Option<InventoryItem>,
+    #[serde(default)]
+    pub boots: Option<InventoryItem>,
+    #[serde(default)]
     pub ring: Option<InventoryItem>,
+    #[serde(default)]
+    pub amulet: Option<InventoryItem>,
+}
+
+impl EquipmentSlots {
+    pub fn get(&self, slot: EquipSlot) -> &Option<InventoryItem> {
+        match slot {
+            EquipSlot::Weapon => &self.weapon,
+            EquipSlot::Armor => &self.armor,
+            EquipSlot::Helmet => &self.helmet,
+            EquipSlot::Boots => &self.boots,
+            EquipSlot::Ring => &self.ring,
+            EquipSlot::Amulet => &self.amulet,
+        }
+    }
+
+    pub fn get_mut(&mut self, slot: EquipSlot) -> &mut Option<InventoryItem> {
+        match slot {
+            EquipSlot::Weapon => &mut self.weapon,
+            EquipSlot::Armor => &mut self.armor,
+            EquipSlot::Helmet => &mut self.helmet,
+            EquipSlot::Boots => &mut self.boots,
+            EquipSlot::Ring => &mut self.ring,
+            EquipSlot::Amulet => &mut self.amulet,
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &InventoryItem> {
+        [
+            &self.weapon,
+            &self.armor,
+            &self.helmet,
+            &self.boots,
+            &self.ring,
+            &self.amulet,
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +279,10 @@ pub struct DerivedStats {
     pub crit_damage: f32,
     pub speed: f32,
     pub attack_range: f32,
+    pub lifesteal: f32,
+    pub gold_find: f32,
+    pub magic_find: f32,
+    pub cdr: f32,
 }
 
 fn default_class_id() -> String {
@@ -191,6 +291,10 @@ fn default_class_id() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_inventory_capacity() -> usize {
+    20
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,8 +321,14 @@ pub struct PlayerState {
     pub anim_state: HeroAnimState,
     pub equipment: EquipmentSlots,
     pub inventory: Vec<InventoryItem>,
+    #[serde(default = "default_inventory_capacity")]
+    pub inventory_capacity: usize,
     #[serde(default)]
     pub class_loadouts: HashMap<String, SkillLoadout>,
+    #[serde(default)]
+    pub buff_remaining_ms: u32,
+    #[serde(default)]
+    pub respawn_remaining_ms: u32,
     pub total_kills: u64,
     pub total_clicks: u64,
 }
@@ -231,7 +341,7 @@ impl Default for PlayerState {
             level: 1,
             exp: 0,
             exp_to_next: 100,
-            gold: 50,
+            gold: 80,
             current_hp: 150,
             rage: 0.0,
             auto_ultimate: true,
@@ -245,7 +355,10 @@ impl Default for PlayerState {
             anim_state: HeroAnimState::Idle,
             equipment: EquipmentSlots::default(),
             inventory: Vec::new(),
+            inventory_capacity: default_inventory_capacity(),
             class_loadouts: HashMap::new(),
+            buff_remaining_ms: 0,
+            respawn_remaining_ms: 0,
             total_kills: 0,
             total_clicks: 0,
         }
@@ -277,8 +390,10 @@ pub struct MonsterInstance {
     pub def_id: String,
     pub name: String,
     pub sprite_key: String,
+    pub behavior: MonsterBehavior,
     pub tint: String,
     pub scale: f32,
+    pub y_offset: f32,
     pub level: u32,
     pub x: f32,
     pub facing: Facing,
@@ -293,14 +408,18 @@ pub struct MonsterInstance {
     pub hit_flash_ms: u32,
     pub state: MonsterState,
     pub is_boss: bool,
+    pub is_elite: bool,
+    pub elite_trait: Option<EliteTrait>,
+    pub escape_remaining_ms: Option<u32>,
+    pub is_mini_split: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum LootKind {
     Gold { amount: u64 },
-    Item { item_id: String },
-    Chest { item_id: String, bonus_gold: u64 },
+    Item { item: InventoryItem },
+    Chest { item: InventoryItem, bonus_gold: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,6 +433,35 @@ pub struct DroppedLoot {
     pub label: String,
     pub age_ms: u32,
     pub auto_pickup_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShopOffer {
+    pub offer_id: String,
+    pub item: InventoryItem,
+    pub price: u64,
+    pub sold: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShopState {
+    pub level: u32,
+    pub max_level: u32,
+    pub offers: Vec<ShopOffer>,
+    pub refresh_remaining_ms: u32,
+    pub refresh_cost: u64,
+    pub upgrade_cost: Option<u64>,
+    pub sell_bonus_pct: f32,
+    pub potion_cost: u64,
+    pub buff_cost: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimePhase {
+    pub id: String,
+    pub name: String,
+    pub bonus_desc: String,
+    pub hour: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -335,6 +483,11 @@ pub enum CombatEvent {
         is_ultimate: bool,
         label: String,
     },
+    MonsterAttackVfx {
+        from_x: f32,
+        to_x: f32,
+        color: String,
+    },
     MonsterDied {
         uid: u64,
         x: f32,
@@ -351,7 +504,19 @@ pub enum CombatEvent {
         new_level: u32,
         x: f32,
     },
+    HeroDied {
+        x: f32,
+        gold_lost: u64,
+        respawn_ms: u32,
+    },
     HeroRespawned {
+        x: f32,
+    },
+    BossSpawned {
+        name: String,
+        x: f32,
+    },
+    GoblinEscaped {
         x: f32,
     },
 }
@@ -366,7 +531,7 @@ impl Default for EnvironmentSettings {
     fn default() -> Self {
         Self {
             visible: true,
-            opacity: 0.55,
+            opacity: 0.50,
         }
     }
 }
@@ -397,10 +562,20 @@ pub struct GameSnapshot {
     pub skill_cooldowns: HashMap<String, u32>,
     pub environment: EnvironmentSettings,
     pub vfx_settings: VfxSettings,
+    pub shop: ShopState,
+    pub threat_level: u32,
+    pub threat_next_ms: u32,
+    pub time_phase: TimePhase,
+    pub boss_spawn_remaining_ms: u32,
+    pub inventory_expand_cost: Option<u64>,
     pub events: Vec<CombatEvent>,
     pub paused: bool,
     pub playfield_width: f32,
     pub hero_hit_flash_ms: u32,
+}
+
+fn default_shop_level() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -413,10 +588,10 @@ pub struct SaveData {
     pub environment: EnvironmentSettings,
     #[serde(default)]
     pub vfx_settings: VfxSettings,
+    #[serde(default = "default_shop_level")]
+    pub shop_level: u32,
 }
 
-/// Logical CSS-pixel rectangle in the overlay window coordinate system used
-/// by Rust's Win32 dynamic click-through cursor hit-tester.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct HitRect {
     pub x: f64,

@@ -1,20 +1,30 @@
-export type EquipSlot = "weapon" | "armor" | "ring";
+export type EquipSlot = "weapon" | "armor" | "helmet" | "boots" | "ring" | "amulet";
 export type ItemRarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
+export type AffixKind =
+  | "lifesteal"
+  | "attack_speed"
+  | "gold_find"
+  | "crit_rate"
+  | "cooldown_reduction"
+  | "magic_find";
 export type Facing = "left" | "right";
 export type HeroAnimState = "idle" | "run" | "attack";
-export type MonsterState = "idle" | "patrol" | "chase" | "attack";
+export type MonsterState = "idle" | "patrol" | "chase" | "attack" | "flee";
+export type MonsterBehavior = "melee" | "ranged" | "flying" | "splitter" | "treasure";
+export type EliteTrait = "armored" | "enraged" | "vampiric" | "swift";
 export type ClassId = "knight" | "archer" | "mage" | "assassin" | "summoner";
 export type EnvironmentTheme = "forest" | "cave" | "river";
 
-export interface DropEntry {
-  item_id: string;
-  weight: number;
+export interface ItemAffix {
+  kind: AffixKind;
+  value: number;
 }
 
 export interface MonsterDef {
   id: string;
   name: string;
   sprite_key: string;
+  behavior: MonsterBehavior;
   tint: string;
   scale: number;
   level: number;
@@ -27,10 +37,8 @@ export interface MonsterDef {
   exp_reward: number;
   gold_min: number;
   gold_max: number;
-  drop_chance: number;
   spawn_weight: number;
   is_boss: boolean;
-  drop_table: DropEntry[];
 }
 
 export interface ItemDef {
@@ -58,6 +66,7 @@ export interface ZoneDef {
   min_level: number;
   recommended_level: number;
   monster_ids: string[];
+  boss_id: string;
   max_monsters: number;
   spawn_interval_ms: number;
   gold_multiplier: number;
@@ -114,12 +123,18 @@ export interface GameCatalog {
 export interface InventoryItem {
   instance_id: string;
   item_id: string;
+  enhance_level: number;
+  affixes: ItemAffix[];
+  locked: boolean;
 }
 
 export interface EquipmentSlots {
   weapon: InventoryItem | null;
   armor: InventoryItem | null;
+  helmet: InventoryItem | null;
+  boots: InventoryItem | null;
   ring: InventoryItem | null;
+  amulet: InventoryItem | null;
 }
 
 export interface DerivedStats {
@@ -130,6 +145,10 @@ export interface DerivedStats {
   crit_damage: number;
   speed: number;
   attack_range: number;
+  lifesteal: number;
+  gold_find: number;
+  magic_find: number;
+  cdr: number;
 }
 
 export interface PlayerState {
@@ -152,7 +171,10 @@ export interface PlayerState {
   anim_state: HeroAnimState;
   equipment: EquipmentSlots;
   inventory: InventoryItem[];
+  inventory_capacity: number;
   class_loadouts: Record<string, SkillLoadout>;
+  buff_remaining_ms: number;
+  respawn_remaining_ms: number;
   total_kills: number;
   total_clicks: number;
 }
@@ -180,8 +202,10 @@ export interface MonsterInstance {
   def_id: string;
   name: string;
   sprite_key: string;
+  behavior: MonsterBehavior;
   tint: string;
   scale: number;
+  y_offset: number;
   level: number;
   x: number;
   facing: Facing;
@@ -196,12 +220,16 @@ export interface MonsterInstance {
   hit_flash_ms: number;
   state: MonsterState;
   is_boss: boolean;
+  is_elite: boolean;
+  elite_trait: EliteTrait | null;
+  escape_remaining_ms: number | null;
+  is_mini_split: boolean;
 }
 
 export type LootKind =
   | { kind: "gold"; amount: number }
-  | { kind: "item"; item_id: string }
-  | { kind: "chest"; item_id: string; bonus_gold: number };
+  | { kind: "item"; item: InventoryItem }
+  | { kind: "chest"; item: InventoryItem; bonus_gold: number };
 
 export interface DroppedLoot {
   uid: number;
@@ -213,6 +241,32 @@ export interface DroppedLoot {
   label: string;
   age_ms: number;
   auto_pickup_ms: number;
+}
+
+export interface ShopOffer {
+  offer_id: string;
+  item: InventoryItem;
+  price: number;
+  sold: boolean;
+}
+
+export interface ShopState {
+  level: number;
+  max_level: number;
+  offers: ShopOffer[];
+  refresh_remaining_ms: number;
+  refresh_cost: number;
+  upgrade_cost: number | null;
+  sell_bonus_pct: number;
+  potion_cost: number;
+  buff_cost: number;
+}
+
+export interface TimePhase {
+  id: "dawn" | "treasure_hunt" | "elite_wave" | "blood_moon" | string;
+  name: string;
+  bonus_desc: string;
+  hour: number;
 }
 
 export type CombatEvent =
@@ -235,6 +289,12 @@ export type CombatEvent =
       label: string;
     }
   | {
+      type: "monster_attack_vfx";
+      from_x: number;
+      to_x: number;
+      color: string;
+    }
+  | {
       type: "monster_died";
       uid: number;
       x: number;
@@ -254,7 +314,22 @@ export type CombatEvent =
       x: number;
     }
   | {
+      type: "hero_died";
+      x: number;
+      gold_lost: number;
+      respawn_ms: number;
+    }
+  | {
       type: "hero_respawned";
+      x: number;
+    }
+  | {
+      type: "boss_spawned";
+      name: string;
+      x: number;
+    }
+  | {
+      type: "goblin_escaped";
       x: number;
     };
 
@@ -278,6 +353,12 @@ export interface GameSnapshot {
   skill_cooldowns: Record<string, number>;
   environment: EnvironmentSettings;
   vfx_settings: VfxSettings;
+  shop: ShopState;
+  threat_level: number;
+  threat_next_ms: number;
+  time_phase: TimePhase;
+  boss_spawn_remaining_ms: number;
+  inventory_expand_cost: number | null;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;
