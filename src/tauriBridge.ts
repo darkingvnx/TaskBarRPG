@@ -124,8 +124,16 @@ export const tauriBridge = {
     return invoke<GameSnapshot>("set_environment_settings", { visible, opacity, brightness });
   },
 
-  async setVfxSettings(fullscreenEnabled: boolean, vfxOpacity: number): Promise<GameSnapshot> {
-    return invoke<GameSnapshot>("set_vfx_settings", { fullscreenEnabled, vfxOpacity });
+  async setVfxSettings(
+    fullscreenEnabled: boolean,
+    vfxOpacity: number,
+    focusMode: boolean
+  ): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("set_vfx_settings", {
+      fullscreenEnabled,
+      vfxOpacity,
+      focusMode,
+    });
   },
 
   async equipItem(instanceId: string): Promise<GameSnapshot> {

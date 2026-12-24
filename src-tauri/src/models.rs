@@ -1035,6 +1035,8 @@ impl Default for EnvironmentSettings {
 pub struct VfxSettings {
     pub fullscreen_enabled: bool,
     pub vfx_opacity: f32,
+    #[serde(default)]
+    pub focus_mode: bool,
 }
 
 impl Default for VfxSettings {
@@ -1042,6 +1044,7 @@ impl Default for VfxSettings {
         Self {
             fullscreen_enabled: true,
             vfx_opacity: 0.30,
+            focus_mode: false,
         }
     }
 }

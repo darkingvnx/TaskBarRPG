@@ -1,7 +1,7 @@
 {
   "name": "taskbar-rpg",
   "private": true,
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Ultra-lightweight Windows Taskbar Pixel Art Idle RPG built with Tauri v2, Rust Win32 API, PixiJS v8, and Tailwind CSS",
   "type": "module",
   "scripts": {

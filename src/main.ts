@@ -6,7 +6,7 @@ import { PopupUI } from "./ui/popupUI";
 
 let currentMetrics: DockMetrics = {
   width: window.innerWidth || 1920,
-  height: window.innerHeight || 1079,
+  height: window.innerHeight || 110,
   taskbar_height: 40,
   dpi_scale: window.devicePixelRatio || 1,
   popup_open: false,
@@ -198,7 +198,7 @@ function createBrowserPreviewMock(catalog: GameCatalog) {
     ground_traps: [],
     skill_cooldowns: {},
     environment: { visible: true, opacity: 0.65, brightness: 1.0 },
-    vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.32 },
+    vfx_settings: { fullscreen_enabled: true, vfx_opacity: 0.3, focus_mode: false },
     shop: {
       level: 1,
       max_level: 10,
@@ -378,14 +378,31 @@ async function bootstrap(): Promise<void> {
   };
 
   const openPopupAt = (heroX: number) => {
+    if (isTauriRuntime()) {
+      popup.updateMetrics(currentMetrics.width, 310, currentMetrics.taskbar_height);
+    }
     const plannedRect = popup.openAt(heroX);
-    void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect);
+    void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect).then((metrics) => {
+      if (metrics) {
+        currentMetrics = metrics;
+        renderer.resize(metrics.width, metrics.height, metrics.taskbar_height);
+        popup.updateMetrics(metrics.width, metrics.height, metrics.taskbar_height);
+        pushInteractiveHitboxes(true);
+      }
+    });
     pushInteractiveHitboxes(true);
   };
 
   const closePopup = () => {
     popup.close();
-    void tauriBridge.setPopupState(false, 0, null);
+    void tauriBridge.setPopupState(false, 0, null).then((metrics) => {
+      if (metrics) {
+        currentMetrics = metrics;
+        renderer.resize(metrics.width, metrics.height, metrics.taskbar_height);
+        popup.updateMetrics(metrics.width, metrics.height, metrics.taskbar_height);
+        pushInteractiveHitboxes(true);
+      }
+    });
     pushInteractiveHitboxes(true);
   };
 
@@ -414,9 +431,9 @@ async function bootstrap(): Promise<void> {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.setEnvironmentSettings(visible, opacity, brightness));
     },
-    onSetVfxSettings: async (fullscreenEnabled, vfxOpacity) => {
+    onSetVfxSettings: async (fullscreenEnabled, vfxOpacity, focusMode) => {
       if (!isTauriRuntime()) return;
-      applyAll(await tauriBridge.setVfxSettings(fullscreenEnabled, vfxOpacity));
+      applyAll(await tauriBridge.setVfxSettings(fullscreenEnabled, vfxOpacity, focusMode));
     },
     onEquip: async (instanceId) => {
       if (!isTauriRuntime()) return;

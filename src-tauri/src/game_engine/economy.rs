@@ -499,9 +499,15 @@ impl GameEngine {
         self.bump_revision();
     }
 
-    pub fn set_vfx_settings(&mut self, fullscreen_enabled: bool, vfx_opacity: f32) {
+    pub fn set_vfx_settings(
+        &mut self,
+        fullscreen_enabled: bool,
+        vfx_opacity: f32,
+        focus_mode: bool,
+    ) {
         self.vfx_settings.fullscreen_enabled = fullscreen_enabled;
         self.vfx_settings.vfx_opacity = vfx_opacity.clamp(0.10, 0.80);
+        self.vfx_settings.focus_mode = focus_mode;
         self.bump_revision();
     }
 

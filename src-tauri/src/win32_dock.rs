@@ -7,7 +7,12 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::models::{DockMetrics, HitRect, VisibilityPayload};
 
-/// Shared Full-Screen Transparent Overlay, Rust Global Hit-Test (`GetCursorPos`),
+/// Compact horizontal overlay height anchored at the bottom of the screen (cuts WebView2 GPU/RAM ~10x).
+pub const DOCK_COMPACT_HEIGHT: f64 = 110.0;
+/// Expanded height while the Popup UI is open so the horizontal popup sits cleanly above the Taskbar.
+pub const DOCK_POPUP_HEIGHT: f64 = 310.0;
+
+/// Shared Bottom-Strip Transparent Overlay, Rust Global Hit-Test (`GetCursorPos`),
 /// fail-safe click-through, and visibility controller.
 pub struct DockState {
     pub user_hidden: AtomicBool,
@@ -21,7 +26,8 @@ pub struct DockState {
     pub frontend_hitboxes: Mutex<Vec<HitRect>>,
     pub entity_hitboxes: Mutex<Vec<HitRect>>,
     pub last_metrics: Mutex<DockMetrics>,
-    pub last_phys_size: Mutex<(i32, i32)>,
+    /// Cached physical geometry `(screen_w, screen_h, win_h)`.
+    pub last_phys_size: Mutex<(i32, i32, i32)>,
 }
 
 impl Default for DockState {
@@ -39,12 +45,12 @@ impl Default for DockState {
             entity_hitboxes: Mutex::new(Vec::new()),
             last_metrics: Mutex::new(DockMetrics {
                 width: 1920.0,
-                height: 1079.0,
+                height: DOCK_COMPACT_HEIGHT,
                 taskbar_height: 40.0,
                 dpi_scale: 1.0,
                 popup_open: false,
             }),
-            last_phys_size: Mutex::new((0, 0)),
+            last_phys_size: Mutex::new((0, 0, 0)),
         }
     }
 }
@@ -56,6 +62,12 @@ impl DockState {
 
     fn bump_hitboxes_rev(&self) {
         self.hitboxes_rev.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn invalidate_cursor_cache(&self) {
+        if let Ok(mut guard) = self.last_cursor_state.lock() {
+            *guard = None;
+        }
     }
 
     pub fn update_frontend_hitboxes(&self, rects: Vec<HitRect>) {
@@ -170,29 +182,10 @@ mod imp {
         set_ignore_cursor(window, dock, true, true);
     }
 
-    /// Lightweight Z-order keep-alive: keeps overlay above Taskbar without moving, resizing,
-    /// calling ShowWindow, or triggering Shell fullscreen transitions.
-    pub fn keep_topmost(window: &WebviewWindow) {
-        let Some(hwnd) = get_hwnd(window) else {
-            return;
-        };
-        unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-            );
-        }
-    }
-
-    /// Size the transparent overlay to `(x = 0, y = 1, width = SM_CXSCREEN, height = SM_CYSCREEN - 1)`.
-    /// Leaving a 1px inset at the top prevents Windows Shell from ever misclassifying
-    /// this overlay as a Fullscreen application while keeping its bottom flush with the Taskbar.
-    pub fn sync_fullscreen_geometry(
+    /// Size the transparent overlay as a compact bottom strip anchored flush with the bottom of
+    /// the primary monitor: `110px` logical height by default, expanding dynamically to `310px`
+    /// while the Popup UI is open, and immediately collapsing back to `110px` on close.
+    pub fn sync_dock_geometry(
         window: &WebviewWindow,
         dock: &DockState,
         force_apply: bool,
@@ -208,14 +201,20 @@ mod imp {
             let cy = GetSystemMetrics(SM_CYSCREEN).max(480);
             (cx, cy)
         };
-        let win_y = 1;
-        let win_h = (screen_h - 1).max(400);
+
+        let popup_open = dock.popup_open.load(Ordering::Relaxed);
+        let target_logical_h = if popup_open {
+            DOCK_POPUP_HEIGHT
+        } else {
+            DOCK_COMPACT_HEIGHT
+        };
+        let win_h = ((target_logical_h * dpi_scale).round() as i32)
+            .clamp(80, (screen_h - 1).max(80));
+        let win_y = (screen_h - win_h).max(1);
 
         let tray_h_phys = query_taskbar_rect()
             .map(|r| (r.bottom - r.top).clamp(32, 140))
             .unwrap_or_else(|| (40.0 * dpi_scale).round() as i32);
-
-        let popup_open = dock.popup_open.load(Ordering::Relaxed);
 
         let metrics = DockMetrics {
             width: screen_w as f64 / dpi_scale,
@@ -226,9 +225,9 @@ mod imp {
         };
 
         let geom_changed = if let Ok(mut phys) = dock.last_phys_size.lock() {
-            let changed = *phys != (screen_w, win_h);
+            let changed = *phys != (screen_w, screen_h, win_h);
             if changed {
-                *phys = (screen_w, win_h);
+                *phys = (screen_w, screen_h, win_h);
             }
             changed
         } else {
@@ -390,7 +389,7 @@ mod imp {
             return;
         };
 
-        let (scale_factor, taskbar_h_logical, cached_phys_h) = {
+        let (scale_factor, taskbar_h_logical, cached_screen_h) = {
             let m = dock.last_metrics.lock().ok();
             let p = dock.last_phys_size.lock().ok();
             (
@@ -405,8 +404,8 @@ mod imp {
             if GetWindowRect(hwnd, &mut win_rect).is_err() {
                 return;
             }
-            if cached_phys_h > 0 {
-                (cached_phys_h + 1).max(win_rect.bottom)
+            if cached_screen_h > 0 {
+                cached_screen_h.max(win_rect.bottom)
             } else {
                 GetSystemMetrics(SM_CYSCREEN).max(win_rect.bottom)
             }
@@ -491,9 +490,7 @@ mod imp {
         set_ignore_cursor(window, dock, true, true);
     }
 
-    pub fn keep_topmost(_window: &WebviewWindow) {}
-
-    pub fn sync_fullscreen_geometry(
+    pub fn sync_dock_geometry(
         _window: &WebviewWindow,
         dock: &DockState,
         _force_apply: bool,
@@ -501,7 +498,11 @@ mod imp {
         let popup_open = dock.popup_open.load(Ordering::Relaxed);
         let metrics = DockMetrics {
             width: 1920.0,
-            height: 1079.0,
+            height: if popup_open {
+                DOCK_POPUP_HEIGHT
+            } else {
+                DOCK_COMPACT_HEIGHT
+            },
             taskbar_height: 40.0,
             dpi_scale: 1.0,
             popup_open,
@@ -538,7 +539,7 @@ mod imp {
 pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     if let Some(window) = app.get_webview_window("main") {
         imp::configure_window_styles(&window, &dock);
-        if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock, true) {
+        if let Some(metrics) = imp::sync_dock_geometry(&window, &dock, true) {
             let _ = app.emit("dock-metrics-changed", &metrics);
         }
     }
@@ -554,7 +555,7 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
     });
 
     // 2Hz monitor for resolution/DPI changes, Taskbar height updates, Z-order keep-alive,
-    // and true D3D Fullscreen detection
+    // and true D3D/Borderless Fullscreen detection
     let app_env = app.clone();
     let dock_env = Arc::clone(&dock);
     tauri::async_runtime::spawn(async move {
@@ -591,7 +592,7 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
             }
 
             if dock_env.is_effectively_visible() {
-                if let Some(metrics) = imp::sync_fullscreen_geometry(&window, &dock_env, false) {
+                if let Some(metrics) = imp::sync_dock_geometry(&window, &dock_env, false) {
                     let changed = match &last_sent {
                         None => true,
                         Some(prev) => {
@@ -623,7 +624,8 @@ pub fn set_view_only_mode(app: &AppHandle, dock: &DockState, enabled: bool) -> b
     enabled
 }
 
-/// Toggle Popup RPG hit-test region without resizing or flickering the overlay.
+/// Toggle Popup RPG mode: dynamically expands window to `310px` when open and immediately
+/// shrinks back to compact `110px` when closed to keep WebView2 RAM/GPU usage minimal.
 pub fn set_popup_mode(
     app: &AppHandle,
     dock: &DockState,
@@ -633,16 +635,13 @@ pub fn set_popup_mode(
 ) -> Option<DockMetrics> {
     dock.popup_open.store(open, Ordering::Relaxed);
     dock.set_popup_rect(if open { popup_rect } else { None });
+    dock.invalidate_cursor_cache();
     let window = app.get_webview_window("main")?;
     if !open {
         // Immediately restore click-through when closing Popup
         set_ignore_cursor(&window, dock, true, true);
     }
-    imp::keep_topmost(&window);
-    let metrics = dock.last_metrics.lock().ok().map(|mut m| {
-        m.popup_open = open;
-        m.clone()
-    })?;
+    let metrics = imp::sync_dock_geometry(&window, dock, true)?;
     let _ = app.emit("dock-metrics-changed", &metrics);
     Some(metrics)
 }

@@ -411,7 +411,7 @@ export class EnvironmentLayer {
 
   constructor(screenWidth: number, screenHeight: number, taskbarHeight: number) {
     this.screenWidth = Math.max(640, screenWidth);
-    this.screenHeight = Math.max(200, screenHeight);
+    this.screenHeight = Math.max(80, screenHeight);
     this.taskbarHeight = Math.max(36, taskbarHeight);
     this.worldSpan = Math.max(2600, this.screenWidth * 1.65);
 
@@ -442,7 +442,7 @@ export class EnvironmentLayer {
       },
     };
 
-    this.sunbeamGfx.blendMode = "add";
+    this.sunbeamGfx.blendMode = "normal";
     this.container.addChild(
       this.farLayer,
       this.sunbeamGfx,
@@ -494,7 +494,7 @@ export class EnvironmentLayer {
 
   resize(screenWidth: number, screenHeight: number, taskbarHeight: number): void {
     const nextW = Math.max(640, Math.round(screenWidth));
-    const nextH = Math.max(200, Math.round(screenHeight));
+    const nextH = Math.max(80, Math.round(screenHeight));
     const nextTb = Math.max(36, Math.round(taskbarHeight));
     if (
       nextW === this.screenWidth &&

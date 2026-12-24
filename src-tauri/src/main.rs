@@ -205,9 +205,10 @@ fn set_vfx_settings(
     state: State<'_, AppState>,
     fullscreen_enabled: bool,
     vfx_opacity: f32,
+    focus_mode: Option<bool>,
 ) -> Result<GameSnapshot, String> {
     mutate_and_save(&state.engine, |engine| {
-        engine.set_vfx_settings(fullscreen_enabled, vfx_opacity);
+        engine.set_vfx_settings(fullscreen_enabled, vfx_opacity, focus_mode.unwrap_or(false));
         Ok(engine.peek_snapshot())
     })
 }
@@ -535,7 +536,7 @@ fn setup_system_tray(
         .or_else(|| app.default_window_icon().cloned());
 
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG v4.0 — Chuột phải để mở menu")
+        .tooltip("Taskbar RPG v4.1 — Chuột phải để mở menu")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
@@ -642,7 +643,7 @@ fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<D
                 .map(|g| g.clone())
                 .unwrap_or(DockMetrics {
                     width: 1920.0,
-                    height: 1079.0,
+                    height: win32_dock::DOCK_COMPACT_HEIGHT,
                     taskbar_height: 40.0,
                     dpi_scale: 1.0,
                     popup_open: false,

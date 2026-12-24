@@ -609,6 +609,7 @@ export interface EnvironmentSettings {
 export interface VfxSettings {
   fullscreen_enabled: boolean;
   vfx_opacity: number;
+  focus_mode?: boolean;
 }
 
 export interface GameSnapshot {

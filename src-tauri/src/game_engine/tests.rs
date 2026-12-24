@@ -229,3 +229,21 @@ fn ultimate_hard_cooldown_blocks_spam_for_60_seconds() {
         .cast_ultimate()
         .expect("second ultimate after 60s succeeds");
 }
+
+#[test]
+fn vfx_settings_focus_mode_and_legacy_deserialization() {
+    // Legacy save JSON without focus_mode must deserialize cleanly with focus_mode = false
+    let legacy_json = r#"{"fullscreen_enabled":true,"vfx_opacity":0.35}"#;
+    let parsed: VfxSettings = serde_json::from_str(legacy_json).expect("legacy VfxSettings");
+    assert!(parsed.fullscreen_enabled);
+    assert!((parsed.vfx_opacity - 0.35).abs() < 1e-5);
+    assert!(!parsed.focus_mode);
+
+    let mut engine = GameEngine::new_fresh();
+    assert!(!engine.vfx_settings.focus_mode);
+    engine.set_vfx_settings(false, 0.25, true);
+    assert!(!engine.vfx_settings.fullscreen_enabled);
+    assert!((engine.vfx_settings.vfx_opacity - 0.25).abs() < 1e-5);
+    assert!(engine.vfx_settings.focus_mode);
+}
+

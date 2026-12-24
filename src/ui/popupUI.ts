@@ -57,7 +57,11 @@ export interface PopupCallbacks {
   onCastUltimate: () => Promise<void>;
   onSetAutoUltimate: (enabled: boolean) => Promise<void>;
   onSetEnvironment: (visible: boolean, opacity: number, brightness: number) => Promise<void>;
-  onSetVfxSettings: (fullscreenEnabled: boolean, vfxOpacity: number) => Promise<void>;
+  onSetVfxSettings: (
+    fullscreenEnabled: boolean,
+    vfxOpacity: number,
+    focusMode: boolean
+  ) => Promise<void>;
   onEquip: (instanceId: string) => Promise<void>;
   onUnequip: (slot: EquipSlot) => Promise<void>;
   onEnhanceItem: (instanceId: string) => Promise<string>;
@@ -265,6 +269,7 @@ export class PopupUI {
       loadout ? `${loadout.active_skills.join(",")}:${loadout.ultimate_skill}` : "",
       snapshot.environment.visible ? "1" : "0",
       snapshot.vfx_settings.fullscreen_enabled ? "1" : "0",
+      snapshot.vfx_settings.focus_mode ? "1" : "0",
       snapshot.threat_level,
       snapshot.time_phase.id,
       snapshot.derived_stats.weapon_compatible ? "1" : "0",
@@ -291,7 +296,7 @@ export class PopupUI {
       8,
       Math.min(this.viewportWidth - effW - 8, Math.round(this.anchorX - effW / 2))
     );
-    const top = Math.max(8, Math.round(this.viewportHeight - this.taskbarHeight - 6 - POPUP_HEIGHT));
+    const top = Math.max(4, Math.round(this.viewportHeight - this.taskbarHeight - 4 - POPUP_HEIGHT));
     return { x: left, y: top, width: effW, height: POPUP_HEIGHT };
   }
 
@@ -409,8 +414,13 @@ export class PopupUI {
           brightness
         );
       } else if (el.dataset.action === "toggle-vfx-fullscreen") {
-        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.32;
-        await this.callbacks.onSetVfxSettings((el as HTMLInputElement).checked, opacity);
+        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.3;
+        const focusMode = this.snapshot?.vfx_settings.focus_mode ?? false;
+        await this.callbacks.onSetVfxSettings((el as HTMLInputElement).checked, opacity, focusMode);
+      } else if (el.dataset.action === "toggle-focus-mode") {
+        const full = this.snapshot?.vfx_settings.fullscreen_enabled ?? true;
+        const opacity = this.snapshot?.vfx_settings.vfx_opacity ?? 0.3;
+        await this.callbacks.onSetVfxSettings(full, opacity, (el as HTMLInputElement).checked);
       }
     } catch (err) {
       this.showToast(typeof err === "string" ? err : "Lỗi cập nhật cài đặt");
@@ -444,7 +454,8 @@ export class PopupUI {
       if (label) label.textContent = `${pct}%`;
       await this.callbacks.onSetVfxSettings(
         this.snapshot?.vfx_settings.fullscreen_enabled ?? true,
-        pct / 100
+        pct / 100,
+        this.snapshot?.vfx_settings.focus_mode ?? false
       );
     }
   }
@@ -1416,11 +1427,15 @@ export class PopupUI {
             <div class="flex items-center justify-between text-[8px]">
               <label class="flex items-center gap-1 cursor-pointer font-bold text-amber-200">
                 <input type="checkbox" data-action="toggle-vfx-fullscreen" ${snap.vfx_settings.fullscreen_enabled ? "checked" : ""} class="accent-amber-400" />
-                VFX Ulti Full
+                VFX Chiêu cuối
               </label>
-              <span class="text-amber-300 font-bold" data-live="vfx-opacity-pct">${vfxPct}%</span>
+              <span class="text-amber-300 font-bold" data-live="vfx-opacity-pct">${Math.min(35, vfxPct)}%</span>
             </div>
-            <input type="range" min="10" max="80" step="2" value="${vfxPct}" data-action="vfx-opacity" class="w-full h-1 accent-amber-400 cursor-pointer" />
+            <input type="range" min="10" max="35" step="1" value="${Math.min(35, vfxPct)}" data-action="vfx-opacity" class="w-full h-1 accent-amber-400 cursor-pointer" />
+            <label class="flex items-center gap-1 cursor-pointer text-[8px] font-bold text-cyan-200 pt-0.5">
+              <input type="checkbox" data-action="toggle-focus-mode" ${snap.vfx_settings.focus_mode ? "checked" : ""} class="accent-cyan-400" />
+              Chế độ Tập trung (Tắt VFX lớn)
+            </label>
           </div>
         </div>
       </div>

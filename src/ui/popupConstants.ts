@@ -10,7 +10,7 @@ import type {
 } from "../types";
 
 export const POPUP_WIDTH = 880;
-export const POPUP_HEIGHT = 276;
+export const POPUP_HEIGHT = 254;
 
 export const ALL_SLOTS: EquipSlot[] = ["weapon", "armor", "helmet", "boots", "ring", "amulet"];
 

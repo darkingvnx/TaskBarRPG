@@ -172,9 +172,9 @@ export class ArticulatedHeroRig {
   private floorAuraWasEmpty = true;
 
   constructor() {
-    this.floorAuraGfx.blendMode = "add";
-    this.weaponTrailGfx.blendMode = "add";
-    this.enhanceGfx.blendMode = "add";
+    this.floorAuraGfx.blendMode = "normal";
+    this.weaponTrailGfx.blendMode = "normal";
+    this.enhanceGfx.blendMode = "normal";
 
     // Static soft oval ground shadow (drawn ONCE instead of 30x/sec)
     this.shadowGfx.ellipse(0, -1, 13, 3.2).fill({ color: 0x05070d, alpha: 0.46 });
