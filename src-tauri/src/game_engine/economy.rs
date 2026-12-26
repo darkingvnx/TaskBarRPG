@@ -403,6 +403,7 @@ impl GameEngine {
             buff_cost: self.shop_buff_cost(),
             luck_buff_cost: self.shop_luck_buff_cost(),
             mystery_box_cost: self.shop_mystery_box_cost(),
+            dungeon_key_cost: self.dungeon_key_shop_cost(),
         }
     }
 
@@ -1198,17 +1199,30 @@ impl GameEngine {
         let Some(zone) = self.zones_map.get(zone_id).cloned() else {
             return Err("Bản đồ không tồn tại".to_string());
         };
+        self.ensure_campaign_initialized();
+        if !self.is_zone_unlocked(&zone.id) {
+            return Err(format!(
+                "Chưa mở khóa {}! Hoàn thành chuỗi nhiệm vụ chính tuyến bản đồ trước để mở Cổng Dịch Chuyển.",
+                zone.name
+            ));
+        }
         if self.player.level < zone.min_level {
             return Err(format!(
-                "Cần cấp {} để mở khóa {}",
+                "Cần cấp {} để vào {}",
                 zone.min_level, zone.name
             ));
         }
-        if self.active_zone_id != zone.id {
+        let leaving_dungeon = self.active_dungeon.is_some();
+        if leaving_dungeon {
+            self.active_dungeon = None;
+        }
+        if self.active_zone_id != zone.id || leaving_dungeon {
             self.active_zone_id = zone.id;
             self.monsters.clear();
             self.ground_traps.clear();
+            self.loots.clear();
             self.spawn_timer_ms = 500;
+            self.sync_active_story_quest();
             self.spawn_monster();
             self.spawn_monster();
             self.bump_revision();

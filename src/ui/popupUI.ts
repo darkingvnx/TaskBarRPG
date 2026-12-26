@@ -1,6 +1,7 @@
 import { renderClassAvatarDataUrl } from "../canvas/spriteLoader";
 import type {
   ClassId,
+  DungeonKind,
   EquipSlot,
   GameCatalog,
   GameSnapshot,
@@ -8,11 +9,13 @@ import type {
   InventoryItem,
   ItemDef,
   ItemRarity,
+  LanPvpState,
   SkillDef,
   TalentBranch,
 } from "../types";
 import {
   ALL_SLOTS,
+  ELEMENT_META,
   POPUP_HEIGHT,
   POPUP_WIDTH,
   PASSIVE_LABELS,
@@ -29,11 +32,12 @@ import {
   formatDiff,
   formatTimeMMSS,
   phaseBadge,
+  renderElementBadge,
   skillUpgradeGoldCost,
   talentUpgradeGoldCost,
 } from "./popupConstants";
 
-export type PopupTab = "inventory" | "shop" | "skills" | "map_settings";
+export type PopupTab = "inventory" | "shop" | "skills" | "map_settings" | "dungeon" | "pvp";
 type ShopSubTab = "gear" | "consumables";
 type SkillSubTab = "skills" | "talents";
 type MapSubTab = "zones" | "bounties";
@@ -83,9 +87,18 @@ export interface PopupCallbacks {
   onBuyBuff: () => Promise<void>;
   onBuyLuckBuff: () => Promise<void>;
   onBuyMysteryBox: (classFocused: boolean) => Promise<string>;
+  onBuyDungeonKey: () => Promise<string>;
   onClaimBounty: (bountyId: string) => Promise<string>;
   onSummonBoss: () => Promise<void>;
   onSelectZone: (zoneId: string) => Promise<void>;
+  onEnterPortal: () => Promise<string>;
+  onEnterDungeon: (kind: DungeonKind) => Promise<string>;
+  onExitDungeon: () => Promise<void>;
+  onLanHost: (port?: number) => Promise<LanPvpState>;
+  onLanJoin: (addr: string) => Promise<LanPvpState>;
+  onLanReady: (ready: boolean) => Promise<LanPvpState>;
+  onLanLeave: () => Promise<LanPvpState>;
+  onLanRefresh: () => Promise<LanPvpState>;
   onTogglePause: (paused: boolean) => Promise<void>;
   onManualSave: () => Promise<void>;
   onBoundsChange: (rect: HitRect | null) => void;
@@ -115,6 +128,7 @@ export class PopupUI {
 
   private multiSelectMode = false;
   private selectedBulkIds = new Set<string>();
+  private lanAddrInput = "";
 
   private toastMessage: string | null = null;
   private toastTimeout: number | null = null;
@@ -245,6 +259,18 @@ export class PopupUI {
     const talKey = `${tal.might},${tal.vitality},${tal.fortune},${tal.agility},${p.skill_points}`;
     const cons = p.consumables ?? { small_potions: 0, large_potions: 0 };
     const btyKey = (p.bounties ?? []).map((b) => `${b.id}:${b.progress}/${b.target}`).join(",");
+    const camp = p.campaign;
+    const campProg = camp?.active_quest_id ? (camp.quest_progress?.[camp.active_quest_id] ?? 0) : 0;
+    const campKey = camp
+      ? `${camp.active_quest_id ?? ""}:${campProg}:${camp.unlocked_zones.length}:${snapshot.portal_active ? 1 : 0}`
+      : "";
+    const dung = p.dungeon;
+    const ad = snapshot.active_dungeon;
+    const dungKey = `${dung?.dungeon_keys ?? 0}:${dung?.highest_tower_floor ?? 0}:${ad ? `${ad.kind}:${ad.floor}:${ad.wave}` : "none"}`;
+    const lp = snapshot.lan_pvp;
+    const lanKey = lp
+      ? `${lp.phase}:${lp.local_ready ? 1 : 0}:${lp.peer_ready ? 1 : 0}:${lp.opponent?.name ?? ""}:${lp.discovered_rooms.length}:${lp.winner_is_local ?? ""}:${p.pvp_record?.wins ?? 0}-${p.pvp_record?.losses ?? 0}`
+      : "";
 
     const digest = [
       this.activeTab,
@@ -266,6 +292,9 @@ export class PopupUI {
       talKey,
       `${cons.small_potions}:${cons.large_potions}`,
       btyKey,
+      campKey,
+      dungKey,
+      lanKey,
       loadout ? `${loadout.active_skills.join(",")}:${loadout.ultimate_skill}` : "",
       snapshot.environment.visible ? "1" : "0",
       snapshot.vfx_settings.fullscreen_enabled ? "1" : "0",
@@ -273,9 +302,14 @@ export class PopupUI {
       snapshot.threat_level,
       snapshot.time_phase.id,
       snapshot.derived_stats.weapon_compatible ? "1" : "0",
+      snapshot.derived_stats.attack_element ?? "physical",
     ].join("|");
 
-    if (digest !== this.lastStructureDigest) {
+    const typingLanInput =
+      document.activeElement instanceof HTMLInputElement &&
+      document.activeElement.dataset.action === "lan-addr-input";
+
+    if (digest !== this.lastStructureDigest && !typingLanInput) {
       this.lastStructureDigest = digest;
       this.renderStructure();
     }
@@ -430,6 +464,10 @@ export class PopupUI {
   private async handleInput(e: Event): Promise<void> {
     const el = e.target as HTMLInputElement | null;
     if (!el) return;
+    if (el.dataset.action === "lan-addr-input") {
+      this.lanAddrInput = el.value;
+      return;
+    }
     if (el.dataset.action === "env-opacity") {
       const pct = Number(el.value);
       const label = this.panelEl.querySelector<HTMLElement>('[data-live="env-opacity-pct"]');
@@ -480,6 +518,9 @@ export class PopupUI {
             this.selection = null;
             this.ensureValidSelection();
             this.forceRender();
+            if (tab === "pvp") {
+              void this.callbacks.onLanRefresh().catch(() => {});
+            }
           }
           break;
         }
@@ -680,6 +721,11 @@ export class PopupUI {
           await this.callbacks.onBuyLuckBuff();
           this.showToast("🍀 Thuốc May Mắn: +30% Magic Find trong 5 phút!");
           break;
+        case "buy-dungeon-key": {
+          const msg = await this.callbacks.onBuyDungeonKey();
+          this.showToast(msg);
+          break;
+        }
         case "buy-mystery-box": {
           const classFocused = target.dataset.cls === "1";
           const msg = await this.callbacks.onBuyMysteryBox(classFocused);
@@ -701,6 +747,57 @@ export class PopupUI {
             await this.callbacks.onSelectZone(target.dataset.id);
             this.showToast("Đã chuyển bản đồ!");
           }
+          break;
+        case "enter-portal": {
+          const msg = await this.callbacks.onEnterPortal();
+          this.showToast(msg);
+          break;
+        }
+        case "enter-dungeon": {
+          const kind = target.dataset.kind as DungeonKind | undefined;
+          if (kind) {
+            const msg = await this.callbacks.onEnterDungeon(kind);
+            this.showToast(msg);
+          }
+          break;
+        }
+        case "exit-dungeon":
+          await this.callbacks.onExitDungeon();
+          this.showToast("Đã rời Hầm Ngục!");
+          break;
+        case "lan-host": {
+          const st = await this.callbacks.onLanHost();
+          this.showToast(`🏠 Đã mở phòng LAN: ${st.local_ip}:${st.port}`);
+          break;
+        }
+        case "lan-join": {
+          const inp = this.panelEl.querySelector<HTMLInputElement>('[data-action="lan-addr-input"]');
+          const addr = (inp?.value ?? this.lanAddrInput).trim();
+          const st = await this.callbacks.onLanJoin(addr);
+          this.showToast(st.status_message);
+          break;
+        }
+        case "lan-join-room": {
+          const addr = target.dataset.addr ?? "";
+          if (addr) {
+            const st = await this.callbacks.onLanJoin(addr);
+            this.showToast(st.status_message);
+          }
+          break;
+        }
+        case "lan-ready": {
+          const cur = this.snapshot?.lan_pvp?.local_ready ?? false;
+          const st = await this.callbacks.onLanReady(!cur);
+          this.showToast(st.local_ready ? "✅ Đã Sẵn sàng đấu LAN!" : "Đã hủy Sẵn sàng");
+          break;
+        }
+        case "lan-leave":
+          await this.callbacks.onLanLeave();
+          this.showToast("Đã rời phòng LAN!");
+          break;
+        case "lan-refresh":
+          await this.callbacks.onLanRefresh();
+          this.showToast("Đã quét lại phòng LAN!");
           break;
       }
     } catch (err) {
@@ -966,7 +1063,10 @@ export class PopupUI {
       </div>
 
       <div class="flex items-center justify-between gap-1 text-[8px] text-slate-300">
-        <span title="Tự động uống khi HP < 35% (hồi 10s)">🧪 ${cons.small_potions}N / ${cons.large_potions}L</span>
+        <div class="flex items-center gap-1 min-w-0">
+          ${renderElementBadge(st.attack_element, true)}
+          <span title="Tự động uống khi HP < 35% (hồi 10s)">🧪${cons.small_potions}/${cons.large_potions}</span>
+        </div>
         <div class="flex gap-0.5 truncate">${setBadges}</div>
       </div>
 
@@ -975,17 +1075,21 @@ export class PopupUI {
   }
 
   private renderMiddleColumn(snap: GameSnapshot, claimableBounties: number): string {
+    const inDungeon = Boolean(snap.active_dungeon);
+    const lanActive = (snap.lan_pvp?.phase ?? "idle") !== "idle";
     const tabs: { id: PopupTab; label: string }[] = [
-      { id: "inventory", label: `Túi (${snap.player.inventory.length}/${snap.player.inventory_capacity})` },
-      { id: "shop", label: `Shop Lv.${snap.shop.level}` },
-      { id: "skills", label: snap.player.skill_points > 0 ? `Kỹ Năng (${snap.player.skill_points})` : "Kỹ Năng" },
-      { id: "map_settings", label: claimableBounties > 0 ? `Bản Đồ (${claimableBounties}!)` : "Bản Đồ" },
+      { id: "inventory", label: `Túi(${snap.player.inventory.length}/${snap.player.inventory_capacity})` },
+      { id: "shop", label: `Shop` },
+      { id: "skills", label: snap.player.skill_points > 0 ? `Skill(${snap.player.skill_points})` : "Skill" },
+      { id: "map_settings", label: snap.portal_active ? "🌀Cảnh!" : claimableBounties > 0 ? `Cảnh(${claimableBounties})` : "Đi Cảnh" },
+      { id: "dungeon", label: inDungeon ? "🏰Đang đi" : `Hầm(${snap.player.dungeon?.dungeon_keys ?? 3}🔑)` },
+      { id: "pvp", label: lanActive ? "⚔LAN●" : "PvP LAN" },
     ];
 
     const tabBar = tabs
       .map((t) => {
         const active = t.id === this.activeTab;
-        return `<button data-action="tab" data-tab="${t.id}" class="flex-1 py-1.5 text-[9.5px] font-bold border-b-2 transition-colors truncate px-1 ${
+        return `<button data-action="tab" data-tab="${t.id}" class="flex-1 py-1.5 text-[8.5px] font-bold border-b-2 transition-colors truncate px-0.5 ${
           active
             ? "border-rpg-gold text-rpg-gold bg-rpg-card/90"
             : "border-transparent text-slate-400 hover:text-slate-200"
@@ -997,6 +1101,8 @@ export class PopupUI {
     if (this.activeTab === "inventory") content = this.renderInventoryTab(snap);
     else if (this.activeTab === "shop") content = this.renderShopTab(snap);
     else if (this.activeTab === "skills") content = this.renderSkillsTab(snap);
+    else if (this.activeTab === "dungeon") content = this.renderDungeonTab(snap);
+    else if (this.activeTab === "pvp") content = this.renderPvpTab(snap);
     else content = this.renderMapSettingsTab(snap);
 
     return `
@@ -1122,6 +1228,8 @@ export class PopupUI {
       atk_buff_remaining_ms: 0,
       luck_buff_remaining_ms: 0,
     };
+    const dung = snap.player.dungeon;
+    const keyCost = shop.dungeon_key_cost ?? 180;
 
     const subBar = `
       <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60">
@@ -1146,26 +1254,32 @@ export class PopupUI {
 
     if (this.shopSubTab === "consumables") {
       return `${subBar}
-        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
-          <div class="text-[8.5px] text-emerald-300 px-1">🧪 Bình Máu tự động uống khi HP &lt; 35% (hồi chiêu 10s).</div>
-          <div class="grid grid-cols-2 gap-1.5">
+        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1 pr-0.5">
+          <div class="grid grid-cols-2 gap-1">
             <button data-action="buy-small-potion" class="p-1.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-left">
-              <div class="flex justify-between font-bold text-[9.5px] text-rose-200"><span>🧪 Bình Máu Nhỏ</span><span class="text-amber-300">🪙${shop.small_potion_cost}</span></div>
-              <div class="text-[8px] text-slate-300 mt-0.5">Hồi 40% HP • Đang có: <b class="text-white">${cons.small_potions}</b></div>
+              <div class="flex justify-between font-bold text-[9px] text-rose-200"><span>🧪 Máu Nhỏ</span><span class="text-amber-300">🪙${shop.small_potion_cost}</span></div>
+              <div class="text-[8px] text-slate-300">Hồi 40% HP • Có: <b class="text-white">${cons.small_potions}</b></div>
             </button>
             <button data-action="buy-large-potion" class="p-1.5 rounded bg-rose-950/90 hover:bg-rose-900 border border-rose-400/70 text-left">
-              <div class="flex justify-between font-bold text-[9.5px] text-rose-100"><span>🧪 Bình Máu Lớn</span><span class="text-amber-300">🪙${shop.large_potion_cost}</span></div>
-              <div class="text-[8px] text-slate-300 mt-0.5">Hồi 75% HP • Đang có: <b class="text-white">${cons.large_potions}</b></div>
+              <div class="flex justify-between font-bold text-[9px] text-rose-100"><span>🧪 Máu Lớn</span><span class="text-amber-300">🪙${shop.large_potion_cost}</span></div>
+              <div class="text-[8px] text-slate-300">Hồi 75% HP • Có: <b class="text-white">${cons.large_potions}</b></div>
             </button>
             <button data-action="buy-buff" class="p-1.5 rounded bg-amber-950/70 hover:bg-amber-900 border border-amber-500/50 text-left">
-              <div class="flex justify-between font-bold text-[9.5px] text-amber-200"><span>⚔ Thuốc Cuồng Lực</span><span class="text-amber-300">🪙${shop.buff_cost}</span></div>
-              <div class="text-[8px] text-slate-300 mt-0.5">+25% ATK trong 5 phút</div>
+              <div class="flex justify-between font-bold text-[9px] text-amber-200"><span>⚔ Cuồng Lực</span><span class="text-amber-300">🪙${shop.buff_cost}</span></div>
+              <div class="text-[8px] text-slate-300">+25% ATK trong 5 phút</div>
             </button>
             <button data-action="buy-luck-buff" class="p-1.5 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/50 text-left">
-              <div class="flex justify-between font-bold text-[9.5px] text-emerald-200"><span>🍀 Thuốc May Mắn</span><span class="text-amber-300">🪙${shop.luck_buff_cost}</span></div>
-              <div class="text-[8px] text-slate-300 mt-0.5">+30% Magic Find trong 5 phút</div>
+              <div class="flex justify-between font-bold text-[9px] text-emerald-200"><span>🍀 May Mắn</span><span class="text-amber-300">🪙${shop.luck_buff_cost}</span></div>
+              <div class="text-[8px] text-slate-300">+30% Magic Find 5 phút</div>
             </button>
           </div>
+          <button data-action="buy-dungeon-key" class="w-full p-1.5 rounded bg-sky-950/80 hover:bg-sky-900 border border-sky-400/60 text-left flex items-center justify-between">
+            <div>
+              <div class="font-bold text-[9.5px] text-sky-200">🔑 Chìa Khóa Hầm Ngục (+1)</div>
+              <div class="text-[8px] text-slate-300">Đang có: <b class="text-sky-300">${dung?.dungeon_keys ?? 3}/${dung?.max_dungeon_keys ?? 10}</b> • Tự hồi mỗi 15p</div>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[9.5px]">🪙${keyCost}</span>
+          </button>
         </div>
       `;
     }
@@ -1331,13 +1445,13 @@ export class PopupUI {
         <div class="flex items-center gap-1">
           <button data-action="subtab-map" data-sub="zones" class="px-2 py-0.5 rounded text-[9px] font-bold ${
             this.mapSubTab === "zones" ? "bg-sky-500 text-slate-950" : "bg-rpg-card text-slate-300"
-          }">Bản Đồ & Cài Đặt</button>
+          }">Đi Cảnh & Cài Đặt</button>
           <button data-action="subtab-map" data-sub="bounties" class="px-2 py-0.5 rounded text-[9px] font-bold ${
             this.mapSubTab === "bounties" ? "bg-amber-500 text-slate-950" : "bg-rpg-card text-slate-300"
           }">🎯 Truy Nã${readyCount > 0 ? ` (${readyCount}✓)` : ""}</button>
         </div>
-        <button data-action="summon-boss" ${snap.monsters.some((m) => m.is_boss) ? "disabled" : ""} class="px-1.5 py-0.5 rounded font-bold text-[8.5px] ${
-          snap.monsters.some((m) => m.is_boss)
+        <button data-action="summon-boss" ${snap.monsters.some((m) => m.is_boss) || Boolean(snap.active_dungeon) ? "disabled" : ""} class="px-1.5 py-0.5 rounded font-bold text-[8.5px] ${
+          snap.monsters.some((m) => m.is_boss) || Boolean(snap.active_dungeon)
             ? "bg-slate-800 text-slate-500 cursor-not-allowed"
             : "bg-rose-600 hover:bg-rose-500 text-white"
         }">👑 Triệu hồi Boss</button>
@@ -1375,29 +1489,68 @@ export class PopupUI {
     }
 
     const zones = this.catalog?.zones ?? [];
+    const quests = this.catalog?.quests ?? [];
+    const camp = snap.player.campaign;
+    const unlockedSet = new Set(camp?.unlocked_zones ?? [zones[0]?.id ?? "slime_forest"]);
+    const activeQuest = camp?.active_quest_id
+      ? quests.find((q) => q.id === camp.active_quest_id)
+      : null;
+
+    let storyCard = "";
+    if (snap.portal_active) {
+      storyCard = `
+        <div class="p-1.5 rounded bg-cyan-950/70 border border-cyan-400/70 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-bold text-[9px] text-cyan-200 truncate">🌀 Cổng Dịch Chuyển đã mở!</div>
+            <div class="text-[8px] text-slate-300 truncate">Bấm Cổng bên phải Taskbar hoặc qua ngay → ${escapeHtml(snap.portal_target_zone_name ?? "Bản đồ kế")}</div>
+          </div>
+          <button data-action="enter-portal" class="shrink-0 px-2 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[8.5px] animate-pulse">🌀 Qua Màn</button>
+        </div>
+      `;
+    } else if (activeQuest && camp) {
+      const qProg = camp.quest_progress?.[activeQuest.id] ?? 0;
+      const pct = Math.min(100, Math.round((qProg / Math.max(1, activeQuest.target)) * 100));
+      storyCard = `
+        <div class="p-1.5 rounded bg-amber-950/40 border border-amber-500/50 space-y-0.5">
+          <div class="flex items-center justify-between gap-1 text-[8.5px]">
+            <span class="font-bold text-amber-200 truncate">📜 Chính tuyến ${activeQuest.stage}/3: ${escapeHtml(activeQuest.title)}</span>
+            <span class="shrink-0 text-amber-300 font-bold">${qProg}/${activeQuest.target}</span>
+          </div>
+          <div class="h-1 bg-slate-900 rounded overflow-hidden"><div class="h-full bg-amber-400" style="width:${pct}%"></div></div>
+          <div class="flex justify-between text-[7.5px] text-slate-300">
+            <span class="truncate">${escapeHtml(activeQuest.description)}</span>
+            <span class="shrink-0 text-cyan-300 ml-1">+${activeQuest.reward_gold}🪙 ${activeQuest.reward_keys > 0 ? `+${activeQuest.reward_keys}🔑` : ""}</span>
+          </div>
+        </div>
+      `;
+    }
+
     const envPct = Math.round(snap.environment.opacity * 100);
     const brightPct = Math.round((snap.environment.brightness ?? 1.0) * 100);
     const vfxPct = Math.round(snap.vfx_settings.vfx_opacity * 100);
 
     const zoneCards = zones
-      .map((z) => {
-        const current = z.id === snap.active_zone_id;
-        const unlocked = snap.player.level >= z.min_level;
+      .map((z, idx) => {
+        const current = z.id === snap.active_zone_id && !snap.active_dungeon;
+        const campUnlocked = unlockedSet.has(z.id);
+        const lvOk = snap.player.level >= z.min_level;
+        const canEnter = campUnlocked && lvOk;
+        const biomeTip = z.biome_effect?.summary ? ` • ${z.biome_effect.summary}` : "";
         return `
-          <div class="px-2 py-1 rounded bg-rpg-card border ${
-            current ? "border-rpg-gold" : "border-rpg-border"
-          } flex items-center justify-between gap-2">
-            <div class="min-w-0 flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full shrink-0" style="background:${z.accent_color}"></span>
-              <span class="font-bold text-[9px] truncate">${escapeHtml(z.name)}</span>
-              <span class="text-[8px] text-slate-400">Lv.${z.recommended_level}+</span>
+          <div title="${escapeHtml(z.description + biomeTip)}" class="px-1.5 py-1 rounded bg-rpg-card border ${
+            current ? "border-rpg-gold" : campUnlocked ? "border-rpg-border" : "border-slate-800 opacity-65"
+          } flex items-center justify-between gap-1">
+            <div class="min-w-0 flex items-center gap-1">
+              <span class="text-[8px] font-bold text-slate-400">M${z.order ?? idx + 1}</span>
+              ${renderElementBadge(z.element, true)}
+              <span class="font-bold text-[8.5px] truncate">${escapeHtml(z.name)}</span>
             </div>
             ${
               current
-                ? `<span class="shrink-0 text-[8px] font-bold text-rpg-gold">ĐANG FARM</span>`
-                : `<button data-action="select-zone" data-id="${z.id}" ${unlocked ? "" : "disabled"} class="shrink-0 px-2 py-0.5 rounded text-[8px] font-bold ${
-                    unlocked ? "bg-sky-600 hover:bg-sky-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
-                  }">${unlocked ? "Đến" : `Lv.${z.min_level}`}</button>`
+                ? `<span class="shrink-0 text-[7.5px] font-bold text-rpg-gold">ĐANG ĐI</span>`
+                : `<button data-action="select-zone" data-id="${z.id}" ${canEnter ? "" : "disabled"} class="shrink-0 px-1.5 py-0.5 rounded text-[7.5px] font-bold ${
+                    canEnter ? "bg-sky-600 hover:bg-sky-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                  }">${!campUnlocked ? "🔒Ải" : !lvOk ? `Lv.${z.min_level}` : "Đến"}</button>`
             }
           </div>
         `;
@@ -1405,10 +1558,11 @@ export class PopupUI {
       .join("");
 
     return `${subBar}
-      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
+      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1 pr-0.5">
+        ${storyCard}
         <div class="grid grid-cols-2 gap-1">${zoneCards}</div>
-        <div class="grid grid-cols-2 gap-1.5">
-          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-1">
+        <div class="grid grid-cols-2 gap-1">
+          <div class="p-1.5 rounded bg-slate-900/80 border border-rpg-border space-y-0.5">
             <div class="flex items-center justify-between text-[8px]">
               <label class="flex items-center gap-1 cursor-pointer font-bold text-slate-200">
                 <input type="checkbox" data-action="toggle-env-visible" ${snap.environment.visible ? "checked" : ""} class="accent-emerald-400" />
@@ -1432,11 +1586,192 @@ export class PopupUI {
               <span class="text-amber-300 font-bold" data-live="vfx-opacity-pct">${Math.min(35, vfxPct)}%</span>
             </div>
             <input type="range" min="10" max="35" step="1" value="${Math.min(35, vfxPct)}" data-action="vfx-opacity" class="w-full h-1 accent-amber-400 cursor-pointer" />
-            <label class="flex items-center gap-1 cursor-pointer text-[8px] font-bold text-cyan-200 pt-0.5">
+            <label class="flex items-center gap-1 cursor-pointer text-[8px] font-bold text-cyan-200">
               <input type="checkbox" data-action="toggle-focus-mode" ${snap.vfx_settings.focus_mode ? "checked" : ""} class="accent-cyan-400" />
-              Chế độ Tập trung (Tắt VFX lớn)
+              Chế độ Tập trung
             </label>
           </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderDungeonTab(snap: GameSnapshot): string {
+    const d = snap.player.dungeon ?? {
+      dungeon_keys: 3,
+      max_dungeon_keys: 10,
+      key_regen_remaining_ms: 900000,
+      highest_tower_floor: 0,
+      total_clears: 0,
+    };
+    const active = snap.active_dungeon;
+    const keyCost = snap.shop.dungeon_key_cost ?? 180;
+    const hasKey = d.dungeon_keys > 0;
+    const lockedByRun = Boolean(active);
+
+    const topBar = `
+      <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60 text-[8.5px]">
+        <div class="flex items-center gap-1.5">
+          <span class="px-1.5 py-0.5 rounded bg-sky-950 border border-sky-400/50 text-sky-300 font-bold">🔑 ${d.dungeon_keys}/${d.max_dungeon_keys}</span>
+          <span class="text-slate-400">Hồi +1: ${formatTimeMMSS(d.key_regen_remaining_ms)}</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button data-action="buy-dungeon-key" class="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold">+1🔑 (${keyCost}🪙)</button>
+          ${
+            active
+              ? `<button data-action="exit-dungeon" class="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold">🚪 Rời Hầm</button>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+
+    const activeBanner = active
+      ? `<div class="p-1.5 rounded bg-sky-950/70 border border-sky-400/70 text-[8.5px] flex items-center justify-between mb-1">
+          <span class="font-bold text-sky-200">🏰 Đang trong: ${escapeHtml(active.name)}${active.kind === "endless_tower" ? ` Tầng ${active.floor}` : ""} • Đợt ${active.wave}/${active.total_waves}</span>
+          <span class="text-amber-300 font-bold">💀${active.enemies_killed} • 🪙+${active.gold_earned}</span>
+        </div>`
+      : "";
+
+    const modes: {
+      kind: DungeonKind;
+      icon: string;
+      title: string;
+      record: string;
+      desc: string;
+      border: string;
+    }[] = [
+      {
+        kind: "endless_tower",
+        icon: "🗼",
+        title: "Tháp Vô Tận",
+        record: `Kỷ lục: Tầng ${d.highest_tower_floor}`,
+        desc: "3 đợt quái + Boss mỗi tầng. Càng lên cao đồ càng xịn & rơi nhiều EXP.",
+        border: "border-purple-500/60",
+      },
+      {
+        kind: "gold_vault",
+        icon: "💰",
+        title: "Kho Báu Cổ Đại (60s)",
+        record: `Tổng vượt ải: ${d.total_clears}`,
+        desc: "60 giây săn Goblin Kho Báu & Rương Mimic — chuyên farm Vàng cực nhanh.",
+        border: "border-amber-500/60",
+      },
+      {
+        kind: "boss_rush",
+        icon: "👑",
+        title: "Đấu Trường Boss (4 Boss)",
+        record: `Tổng vượt ải: ${d.total_clears}`,
+        desc: "Khiêu chiến 4 Boss liên tiếp. Đảm bảo rơi trang bị Rare/Epic/Legendary!",
+        border: "border-rose-500/60",
+      },
+    ];
+
+    return `${topBar}${activeBanner}
+      <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1 pr-0.5">
+        ${modes
+          .map(
+            (m) => `
+          <div class="p-1.5 rounded bg-rpg-card border ${m.border} flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="font-bold text-[9.5px] text-slate-100">${m.icon} ${m.title}</span>
+                <span class="text-[8px] text-cyan-300 font-bold">${m.record}</span>
+              </div>
+              <div class="text-[8px] text-slate-400 mt-0.5">${m.desc}</div>
+            </div>
+            <button data-action="enter-dungeon" data-kind="${m.kind}" ${lockedByRun || !hasKey ? "disabled" : ""} class="shrink-0 px-2 py-1 rounded text-[8.5px] font-bold ${
+              !lockedByRun && hasKey
+                ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                : "bg-slate-800 text-slate-500 cursor-not-allowed"
+            }">${lockedByRun ? "Đang đi" : "Vào (1🔑)"}</button>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  private renderPvpTab(snap: GameSnapshot): string {
+    const lp = snap.lan_pvp;
+    const rec = snap.player.pvp_record ?? { wins: 0, losses: 0 };
+    const phase = lp?.phase ?? "idle";
+    const localIp = lp?.local_ip ?? "127.0.0.1";
+    const port = lp?.port ?? 24680;
+    const rooms = lp?.discovered_rooms ?? [];
+
+    const topBar = `
+      <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60 text-[8.5px]">
+        <span class="text-cyan-300 font-bold truncate" title="Chia sẻ IP:Port này cho máy cùng Wi-Fi/LAN">🌐 ${escapeHtml(localIp)}:${port}</span>
+        <div class="flex items-center gap-1 shrink-0">
+          <span class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-400/50 text-amber-300 font-bold">🏆 ${rec.wins}W - ${rec.losses}L</span>
+          <button data-action="lan-refresh" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">🔄</button>
+        </div>
+      </div>
+    `;
+
+    if (phase === "idle") {
+      const roomListHtml =
+        rooms.length === 0
+          ? `<div class="text-[8.5px] text-slate-400 text-center py-2">Đang tự động quét phòng LAN (UDP 24681)... Hoặc tạo phòng / nhập IP bên trên.</div>`
+          : rooms
+              .map(
+                (r) => `
+              <div class="px-2 py-1 rounded bg-rpg-card border border-purple-500/50 flex items-center justify-between gap-1">
+                <div class="min-w-0">
+                  <div class="font-bold text-[9px] text-purple-200 truncate">${escapeHtml(r.room_name)} (Lv.${r.level})</div>
+                  <div class="text-[8px] text-slate-400">${escapeHtml(r.ip)}:${r.port}</div>
+                </div>
+                <button data-action="lan-join-room" data-addr="${escapeHtml(`${r.ip}:${r.port}`)}" class="shrink-0 px-2 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold text-[8.5px]">Vào</button>
+              </div>
+            `
+              )
+              .join("");
+
+      return `${topBar}
+        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1.5 pr-0.5">
+          <div class="flex gap-1">
+            <button data-action="lan-host" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[9px] shrink-0">🏠 Tạo Phòng LAN</button>
+            <input type="text" data-action="lan-addr-input" value="${escapeHtml(this.lanAddrInput)}" placeholder="192.168.1.x:24680" class="flex-1 min-w-0 px-2 py-0.5 rounded bg-slate-900 border border-rpg-border text-[9px] text-slate-100 focus:outline-none focus:border-cyan-400" />
+            <button data-action="lan-join" class="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold text-[9px] shrink-0">🔌 Vào</button>
+          </div>
+          <div class="text-[8px] text-slate-400">Phòng LAN tự động phát hiện trong cùng mạng Wi-Fi/LAN:</div>
+          <div class="space-y-1">${roomListHtml}</div>
+        </div>
+      `;
+    }
+
+    const lf = lp?.local_fighter;
+    const opp = lp?.opponent;
+    return `${topBar}
+      <div class="flex-1 min-h-0 flex flex-col justify-between gap-1">
+        <div class="px-2 py-1 rounded bg-purple-950/60 border border-purple-400/50 text-[8.5px] text-purple-200 font-bold truncate">${escapeHtml(
+          lp?.status_message ?? ""
+        )}</div>
+        <div class="grid grid-cols-2 gap-1.5 text-[8.5px]">
+          <div class="p-1.5 rounded bg-rpg-card border border-emerald-500/50">
+            <div class="font-bold text-emerald-300 truncate">Bạn: ${escapeHtml(lf?.name ?? snap.player.name)}</div>
+            <div class="text-slate-300">Lv.${lf?.level ?? snap.player.level} • HP ${lf?.hp ?? 0}/${lf?.max_hp ?? 0}</div>
+            <div class="mt-0.5 font-bold ${lp?.local_ready ? "text-emerald-400" : "text-slate-400"}">${lp?.local_ready ? "✅ Đã Sẵn sàng" : "⏳ Chưa sẵn sàng"}</div>
+          </div>
+          <div class="p-1.5 rounded bg-rpg-card border border-rose-500/50">
+            <div class="font-bold text-rose-300 truncate">${opp ? `Đối thủ: ${escapeHtml(opp.name)}` : "Đang chờ đối thủ..."}</div>
+            <div class="text-slate-300">${opp ? `Lv.${opp.level} • HP ${opp.hp}/${opp.max_hp}` : "Gửi IP:Port cho bạn bè"}</div>
+            <div class="mt-0.5 font-bold ${lp?.peer_ready ? "text-emerald-400" : "text-slate-400"}">${opp ? (lp?.peer_ready ? "✅ Đã Sẵn sàng" : "⏳ Chưa sẵn sàng") : "📡 Đang phát tín hiệu LAN"}</div>
+          </div>
+        </div>
+        <div class="flex gap-1.5">
+          ${
+            phase === "connected" || phase === "finished"
+              ? `<button data-action="lan-ready" class="flex-1 py-1 rounded font-bold text-[9.5px] ${
+                  lp?.local_ready
+                    ? "bg-amber-600 hover:bg-amber-500 text-white"
+                    : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                }">${lp?.local_ready ? "Hủy Sẵn sàng" : "⚔ Sẵn sàng Đấu 1v1!"}</button>`
+              : ""
+          }
+          <button data-action="lan-leave" class="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-[9.5px]">🚪 Rời Phòng</button>
         </div>
       </div>
     `;
@@ -1454,6 +1789,12 @@ export class PopupUI {
     const tierStr = `Tier ${TIER_ROMAN[def.tier || 1] || def.tier} (Lv.${def.req_level || 1}+)`;
     const wtypeStr = def.weapon_type ? ` • ${WEAPON_LABELS[def.weapon_type]}` : "";
     const setStr = def.set_id ? ` • ${SET_LABELS[def.set_id] ?? def.set_id}` : "";
+    const elemTag =
+      def.slot === "weapon" && def.element
+        ? ` ${renderElementBadge(def.element)}`
+        : def.element_resist && (def.resist_value ?? 0) > 0
+          ? ` <span class="px-1 rounded bg-slate-800 border border-cyan-500/40 text-cyan-300 text-[8px] font-bold">🛡+${Math.round((def.resist_value ?? 0) * 100)}% Kháng ${ELEMENT_META[def.element_resist]?.icon ?? ""}</span>`
+          : "";
 
     const wrongClass =
       def.weapon_type &&
@@ -1478,7 +1819,7 @@ export class PopupUI {
         : "";
 
     return `
-      <div class="text-[8.5px] text-slate-400 mt-0.5">${tierStr}${wtypeStr}<span class="text-amber-300">${setStr}</span></div>
+      <div class="text-[8.5px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1">${tierStr}${wtypeStr}<span class="text-amber-300">${setStr}</span>${elemTag}</div>
       ${compatHtml}
       <div class="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px] mt-1 p-1 rounded bg-slate-900/75 border border-rpg-border/60">
         <div>ATK: <b>+${cur.atk}</b>${compareEquipped ? formatDiff(cur.atk - eqStats.atk) : ""}</div>
@@ -1620,7 +1961,7 @@ export class PopupUI {
       }
     }
 
-    // 4. Skill Inspector (Lv.1-5 Upgrade + Weapon Synergy Check + Equip/Ult)
+    // 4. Skill Inspector (Lv.1-5 Upgrade + Element + Weapon Synergy Check + Equip/Ult)
     if (sel?.kind === "skill") {
       const sk = this.skillMap.get(sel.skillId);
       if (sk) {
@@ -1643,7 +1984,10 @@ export class PopupUI {
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
               <div class="flex items-center justify-between gap-1">
                 <span class="font-bold text-[10.5px] truncate ${sk.is_ultimate ? "text-amber-300" : "text-sky-300"}">${escapeHtml(sk.name)}</span>
-                <span class="shrink-0 px-1.5 py-0.5 rounded text-[8px] font-bold bg-cyan-950 text-cyan-300">Lv.${curLv}/${MAX_SKILL_LEVEL}</span>
+                <div class="flex items-center gap-1 shrink-0">
+                  ${renderElementBadge(sk.element)}
+                  <span class="px-1 py-0.5 rounded text-[8px] font-bold bg-cyan-950 text-cyan-300">Lv.${curLv}/${MAX_SKILL_LEVEL}</span>
+                </div>
               </div>
               <p class="text-[8.5px] text-slate-300 mt-1 leading-snug">${escapeHtml(sk.description)}</p>
               ${
@@ -1694,13 +2038,24 @@ export class PopupUI {
       }
     }
 
-    // Default summary
+    // Default summary: Elemental Counter Cycle + Biome/Stats overview
     const st = snap.derived_stats;
+    const zone = this.catalog?.zones.find((z) => z.id === snap.active_zone_id);
+    const biomeSummary = zone?.biome_effect?.summary ?? "Thuộc tính môi trường trung tính";
     return `
-      <div class="flex flex-col h-full justify-center space-y-1.5 text-[9.5px]">
-        <div class="font-bold text-amber-300">Khung giờ: ${escapeHtml(snap.time_phase.name)} (${snap.time_phase.hour}:00)</div>
-        <div class="text-slate-300">${escapeHtml(snap.time_phase.bonus_desc)}</div>
-        <div class="grid grid-cols-2 gap-1 pt-1 text-[9px] text-cyan-300">
+      <div class="flex flex-col h-full justify-between text-[9px]">
+        <div class="space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-amber-300">Nguyên Tố & Chỉ Số</span>
+            ${renderElementBadge(st.attack_element)}
+          </div>
+          <div class="px-1.5 py-1 rounded bg-slate-900/80 border border-rpg-border/60 text-[8px] text-slate-200">
+            <div class="font-bold text-cyan-300">Tương khắc (+25% / -15%):</div>
+            <div>🔥Lửa &gt; ❄Băng &gt; ⚡Sét &gt; ☠Độc &gt; ⚔Vật Lý &gt; 🌑Bóng Tối &gt; 🔥</div>
+          </div>
+          <div class="text-[8px] text-slate-300 truncate" title="${escapeHtml(biomeSummary)}">🌍 ${escapeHtml(biomeSummary)}</div>
+        </div>
+        <div class="grid grid-cols-2 gap-1 text-[8.5px] text-cyan-300 p-1 rounded bg-slate-900/60 border border-rpg-border/50">
           <div>Hút máu: <b>${(st.lifesteal * 100).toFixed(1)}%</b></div>
           <div>Vàng rơi: <b>+${(st.gold_find * 100).toFixed(0)}%</b></div>
           <div>Magic Find: <b>+${(st.magic_find * 100).toFixed(0)}%</b></div>

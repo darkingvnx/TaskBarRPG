@@ -40,6 +40,7 @@ impl GameEngine {
         Self::exp_curve_from_cfg(&self.catalog.balance.exp_curve, level)
     }
 
+    #[allow(dead_code)]
     pub fn exp_curve(level: u32) -> u64 {
         Self::exp_curve_from_cfg(&BalanceConfig::default().exp_curve, level)
     }
@@ -74,6 +75,8 @@ impl GameEngine {
         let mut summon_atk_mult = 1.0_f32;
 
         let mut set_counts: HashMap<String, u8> = HashMap::new();
+        let mut element_resists: HashMap<String, f32> = HashMap::new();
+        let mut attack_element = Element::Physical;
 
         for inv in self.player.equipment.iter() {
             if let Some(item_def) = self.items_map.get(&inv.item_id) {
@@ -82,6 +85,15 @@ impl GameEngine {
                 raw_atk += ((item_def.atk_bonus as f32) * enh_mult).round() as i32;
                 raw_def += ((item_def.def_bonus as f32) * enh_mult).round() as i32;
                 crit_rate += item_def.crit_rate_bonus * enh_mult;
+                if item_def.slot == EquipSlot::Weapon {
+                    attack_element = item_def.element;
+                }
+                if let Some(res_el) = item_def.element_resist {
+                    let entry = element_resists
+                        .entry(res_el.as_str().to_string())
+                        .or_insert(0.0);
+                    *entry = (*entry + item_def.resist_value).min(0.75);
+                }
                 if let Some(ref sid) = item_def.set_id {
                     *set_counts.entry(sid.clone()).or_insert(0) += 1;
                 }
@@ -335,13 +347,31 @@ impl GameEngine {
             * talent_def_mult)
             .round() as i32;
 
+        // V5.0 Biome Attributes: Magic Find bonus + Speed penalty (mitigated by matching Element Resist)
+        let mut biome_speed_mult = 1.0_f32;
+        if self.active_dungeon.is_none() {
+            if let Some(zone) = self.zones_map.get(&self.active_zone_id) {
+                let be = &zone.biome_effect;
+                magic_find += be.magic_find_bonus;
+                if be.player_speed_penalty > 0.0 {
+                    let res = be
+                        .resist_element
+                        .and_then(|el| element_resists.get(el.as_str()).copied())
+                        .unwrap_or(0.0);
+                    let eff_pen = (be.player_speed_penalty * (1.0 - res)).max(0.0);
+                    biome_speed_mult = (1.0 - eff_pen).clamp(0.65, 1.0);
+                }
+            }
+        }
+
         DerivedStats {
             max_hp: max_hp.max(20),
             atk: atk.max(1),
             def: def.max(0),
             crit_rate: crit_rate.clamp(0.05, 0.95),
             crit_damage: crit_damage.clamp(1.5, 3.5),
-            speed: (class_def.speed_mult * (1.0 + atk_speed_bonus)).clamp(0.65, 2.8),
+            speed: (class_def.speed_mult * (1.0 + atk_speed_bonus) * biome_speed_mult)
+                .clamp(0.65, 2.8),
             attack_range: (class_def.attack_range + range_bonus).clamp(36.0, 220.0),
             lifesteal: lifesteal.clamp(0.0, 0.30),
             gold_find: gold_find.clamp(0.0, 3.5),
@@ -359,6 +389,8 @@ impl GameEngine {
             summon_speed_mult,
             summon_atk_mult,
             armor_pen: armor_pen.clamp(0.0, 0.50),
+            attack_element,
+            element_resists,
         }
     }
 

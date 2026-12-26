@@ -25,6 +25,7 @@ import type {
 import { ArticulatedHeroRig } from "./articulatedHero";
 import { EnvironmentLayer } from "./environmentLayer";
 import { ObjectPool } from "./objectPool";
+import { safeArc, safeLine, safePolyline } from "./safeGraphics";
 import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
 import { VfxSystem } from "./vfxSystem";
 
@@ -87,6 +88,7 @@ export interface RendererCallbacks {
   onHeroClick: (heroX: number) => void;
   onMonsterClick: (monsterUid: number) => void;
   onLootClick: (lootUid: number) => void;
+  onPortalClick?: () => void;
 }
 
 const RARITY_HEX: Record<ItemRarity, number> = {
@@ -121,6 +123,9 @@ export class TaskbarRenderer {
   private worldLayer = new Container();
   private trapGfx = new Graphics();
   private telegraphGfx = new Graphics();
+  private portalContainer = new Container();
+  private portalGfx = new Graphics();
+  private portalLabel!: Text;
   private lootLayer = new Container();
   private summonLayer = new Container();
   private monsterLayer = new Container();
@@ -143,11 +148,25 @@ export class TaskbarRenderer {
   private heroCastFlashSec = 0;
   private hitStopSec = 0;
 
-  // Dedicated World Boss HP Bar Banner floating cleanly above Taskbar
+  // v5.0 LAN PvP Remote Opponent Rig (rendered on Taskbar during 1v1 Duel)
+  private opponentContainer = new Container();
+  private opponentRig = new ArticulatedHeroRig();
+  private opponentHpBg = new Graphics();
+  private opponentHpFill = new Graphics();
+  private opponentNameText!: Text;
+  private prevOppX = 700;
+
+  // Dedicated World Boss HP Bar Banner & Compact Dungeon / LAN PvP Mode HUD
   private bossBarContainer = new Container();
   private bossBarBg = new Graphics();
   private bossBarFill = new Graphics();
   private bossBarTitle!: Text;
+
+  private modeHudContainer = new Container();
+  private modeHudBg = new Graphics();
+  private modeHudText!: Text;
+
+  private lastSceneKey = "";
 
   private monsterVisuals = new Map<number, MonsterVisual>();
   private monstersByUidMap = new Map<number, MonsterInstance>();
@@ -230,17 +249,20 @@ export class TaskbarRenderer {
       this.environmentLayer.container,
       this.trapGfx,
       this.telegraphGfx,
+      this.portalContainer,
       this.lootLayer,
       this.summonLayer,
       this.monsterLayer,
       this.heroLayer,
       this.vfxSystem.container,
       this.textLayer,
-      this.bossBarContainer
+      this.bossBarContainer,
+      this.modeHudContainer
     );
     this.app.stage.addChild(this.worldLayer);
 
     this.setupHero();
+    this.setupPortalAndModeHud();
     this.setupBossBar();
     this.setupPools();
 
@@ -316,6 +338,66 @@ export class TaskbarRenderer {
     );
     this.heroContainer.y = this.groundY;
     this.heroLayer.addChild(this.heroContainer);
+
+    // Setup LAN PvP Remote Opponent Rig on heroLayer
+    this.opponentHpBg.rect(-15, -42, 30, 4).fill({ color: 0x090b12, alpha: 0.9 });
+    this.opponentNameText = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 9,
+        fontWeight: "bold",
+        fill: 0xfb7185,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.opponentNameText.anchor.set(0.5, 1);
+    this.opponentNameText.y = -45;
+    this.opponentContainer.addChild(
+      this.opponentRig.container,
+      this.opponentHpBg,
+      this.opponentHpFill,
+      this.opponentNameText
+    );
+    this.opponentContainer.y = this.groundY;
+    this.opponentContainer.visible = false;
+    this.heroLayer.addChild(this.opponentContainer);
+  }
+
+  private setupPortalAndModeHud(): void {
+    this.portalLabel = new Text({
+      text: "🌀 Cổng",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 9,
+        fontWeight: "bold",
+        fill: 0x67e8f9,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.portalLabel.anchor.set(0.5, 1);
+    this.portalLabel.y = -36;
+    this.portalContainer.eventMode = "static";
+    this.portalContainer.cursor = "pointer";
+    this.portalContainer.on("pointerdown", () => {
+      this.callbacks.onPortalClick?.();
+    });
+    this.portalContainer.addChild(this.portalGfx, this.portalLabel);
+    this.portalContainer.visible = false;
+
+    this.modeHudText = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 10,
+        fontWeight: "bold",
+        fill: 0xe0f2fe,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.modeHudText.anchor.set(0.5, 0.5);
+    this.modeHudContainer.addChild(this.modeHudBg, this.modeHudText);
+    this.modeHudContainer.visible = false;
   }
 
   private setupBossBar(): void {
@@ -384,7 +466,7 @@ export class TaskbarRenderer {
 
   /**
    * Computes exact logical screen-space HitRects for interactive entities on the Taskbar
-   * (Hero, Monsters, Dropped Loots) for Rust's global GetCursorPos hit-tester.
+   * (Hero, Monsters, Dropped Loots, Campaign Portal) for Rust's global GetCursorPos hit-tester.
    */
   getEntityHitboxes(): HitRect[] {
     const rects: HitRect[] = [];
@@ -400,8 +482,12 @@ export class TaskbarRenderer {
       height: heroH + 4,
     });
 
-    // 2. Monster hitboxes
-    if (this.lastSnapshot) {
+    const inPvp =
+      this.lastSnapshot?.lan_pvp?.phase === "in_match" ||
+      this.lastSnapshot?.lan_pvp?.phase === "finished";
+
+    // 2. Monster & Loot hitboxes (PvE only)
+    if (this.lastSnapshot && !inPvp) {
       for (const m of this.lastSnapshot.monsters) {
         const disp = this.monsterDisplayScale(m);
         const rel = disp / 0.56;
@@ -415,13 +501,23 @@ export class TaskbarRenderer {
         });
       }
 
-      // 3. Dropped Loot hitboxes
       for (const l of this.lastSnapshot.loots) {
         rects.push({
           x: Math.max(0, l.x - 14),
           y: Math.max(0, gy - 28),
           width: 28,
           height: 30,
+        });
+      }
+
+      // 3. Campaign Portal hitbox on right edge when unlocked
+      if (this.lastSnapshot.portal_active && !this.lastSnapshot.active_dungeon) {
+        const px = Math.max(120, this.stageWidth - 44);
+        rects.push({
+          x: Math.max(0, px - 22),
+          y: Math.max(0, gy - 44),
+          width: 44,
+          height: 46,
         });
       }
     }
@@ -445,6 +541,7 @@ export class TaskbarRenderer {
 
     const gy = this.groundY;
     this.heroContainer.y = gy;
+    this.opponentContainer.y = gy;
     for (const mv of this.monsterVisuals.values()) mv.container.y = gy - mv.yOffset;
     for (const sv of this.summonVisuals.values()) sv.container.y = gy;
     for (const lv of this.lootVisuals.values()) {
@@ -466,8 +563,22 @@ export class TaskbarRenderer {
   applySnapshot(snapshot: GameSnapshot): void {
     this.lastSnapshot = snapshot;
 
+    const lanPhase = snapshot.lan_pvp?.phase ?? "idle";
+    const inPvp = lanPhase === "in_match" || lanPhase === "finished";
+    const sceneKey = `${snapshot.active_zone_id}|${snapshot.active_dungeon?.kind ?? "none"}|${inPvp}`;
+    if (this.lastSceneKey && this.lastSceneKey !== sceneKey) {
+      // Clear pooled VFX & slash artifacts immediately on map/dungeon/PvP transitions
+      this.vfxSystem.clearAll();
+      this.slashPool.clear();
+    }
+    this.lastSceneKey = sceneKey;
+
     // 0. Sync Parallax Environment (Theme, Opacity, Brightness) & VFX Settings (including Focus Mode)
-    const theme = this.zoneEnvironmentMap.get(snapshot.active_zone_id) ?? "forest";
+    const theme: EnvironmentTheme = inPvp
+      ? "void"
+      : snapshot.active_dungeon
+        ? "dungeon"
+        : (this.zoneEnvironmentMap.get(snapshot.active_zone_id) ?? "forest");
     this.environmentLayer.setTheme(theme);
     this.environmentLayer.setSettings(
       snapshot.environment.visible,
@@ -487,7 +598,7 @@ export class TaskbarRenderer {
     this.heroContainer.x = Math.round(hero.x);
     this.heroContainer.y = this.groundY;
 
-    const isDead = hero.respawn_remaining_ms > 0;
+    const isDead = !inPvp && hero.respawn_remaining_ms > 0;
     if (snapshot.hero_hit_flash_ms > 60) {
       this.heroRig.triggerHurt();
     }
@@ -530,10 +641,10 @@ export class TaskbarRenderer {
       }
     }
 
-    const hpRatio = Math.max(
-      0,
-      Math.min(1, hero.current_hp / Math.max(1, snapshot.derived_stats.max_hp))
-    );
+    const lf = inPvp ? snapshot.lan_pvp?.local_fighter : null;
+    const hpRatio = lf
+      ? Math.max(0, Math.min(1, lf.hp / Math.max(1, lf.max_hp)))
+      : Math.max(0, Math.min(1, hero.current_hp / Math.max(1, snapshot.derived_stats.max_hp)));
     this.heroHpFill.clear();
     this.heroHpFill
       .rect(-14, -41, Math.round(28 * hpRatio), 2)
@@ -550,18 +661,118 @@ export class TaskbarRenderer {
     // keep heroWeaponAura cleared so there is no double-halo clutter.
     this.heroWeaponAura.clear();
 
-    // 2. Sync Summons, Monsters, World Boss Bar, Loots, Ground Traps & Telegraphs
-    this.syncSummons(snapshot.summons);
-    this.syncMonsters(snapshot.monsters);
-    this.syncWorldBossBar(snapshot.monsters);
-    this.syncLoots(snapshot.loots);
-    this.drawGroundTraps(snapshot.ground_traps ?? []);
-    this.drawMonsterTelegraphs(snapshot.monsters);
+    // 2. Toggle PvE vs LAN PvP Arena Visibility & Sync Entities
+    this.monsterLayer.visible = !inPvp;
+    this.summonLayer.visible = !inPvp;
+    this.lootLayer.visible = !inPvp;
+    this.trapGfx.visible = !inPvp;
+    this.telegraphGfx.visible = !inPvp;
+
+    if (inPvp) {
+      this.bossBarContainer.visible = false;
+      this.portalContainer.visible = false;
+      this.syncLanOpponent(snapshot);
+    } else {
+      this.opponentContainer.visible = false;
+      this.syncSummons(snapshot.summons);
+      this.syncMonsters(snapshot.monsters);
+      this.syncWorldBossBar(snapshot.monsters);
+      this.syncLoots(snapshot.loots);
+      this.drawGroundTraps(snapshot.ground_traps ?? []);
+      this.drawMonsterTelegraphs(snapshot.monsters);
+      this.syncPortal(snapshot);
+    }
+    this.syncModeHud(snapshot, inPvp);
 
     // 3. Process Combat & VFX Events
     for (const ev of snapshot.events) {
       this.handleCombatEvent(ev);
     }
+  }
+
+  private syncLanOpponent(snapshot: GameSnapshot): void {
+    const opp = snapshot.lan_pvp?.opponent;
+    if (!opp) {
+      this.opponentContainer.visible = false;
+      return;
+    }
+    this.opponentContainer.visible = true;
+    this.opponentContainer.x = Math.round(opp.x);
+    this.opponentContainer.y = this.groundY;
+
+    const oppRatio = Math.max(0, Math.min(1, opp.hp / Math.max(1, opp.max_hp)));
+    this.opponentHpFill.clear();
+    this.opponentHpFill
+      .rect(-14, -41, Math.round(28 * oppRatio), 2)
+      .fill({ color: 0xf43f5e });
+    this.opponentNameText.text = `⚔ ${opp.name} Lv.${opp.level}`;
+  }
+
+  private syncPortal(snapshot: GameSnapshot): void {
+    if (!snapshot.portal_active || snapshot.active_dungeon) {
+      this.portalContainer.visible = false;
+      return;
+    }
+    const px = Math.max(120, this.stageWidth - 44);
+    this.portalContainer.visible = true;
+    this.portalContainer.x = Math.round(px);
+    this.portalContainer.y = this.groundY;
+    this.portalLabel.text = snapshot.portal_target_zone_name
+      ? `🌀 ${snapshot.portal_target_zone_name}`
+      : "🌀 Cổng Qua Màn";
+  }
+
+  private syncModeHud(snapshot: GameSnapshot, inPvp: boolean): void {
+    const cx = Math.round(this.stageWidth / 2);
+    const hasBoss = !inPvp && snapshot.monsters.some((m) => m.is_boss);
+    const hudY = Math.max(11, Math.round(this.groundY - Math.max(40, this.taskbarHeight) - (hasBoss ? 34 : 14)));
+
+    if (inPvp && snapshot.lan_pvp) {
+      const lp = snapshot.lan_pvp;
+      const lf = lp.local_fighter;
+      const opp = lp.opponent;
+      let label = `⚔ PVP LAN: ${lf?.name ?? "Bạn"} (${lf?.hp ?? 0}) VS ${opp?.name ?? "Đối thủ"} (${opp?.hp ?? 0})`;
+      let borderCol = 0xc084fc;
+      if (lp.phase === "finished") {
+        const secs = (lp.return_countdown_ms / 1000).toFixed(1);
+        label = lp.winner_is_local
+          ? `🏆 CHIẾN THẮNG PVP LAN! Quay về PvE (${secs}s)`
+          : `💀 THẤT BẠI PVP LAN! Quay về PvE (${secs}s)`;
+        borderCol = lp.winner_is_local ? 0xfacc15 : 0xf43f5e;
+      }
+      this.modeHudContainer.visible = true;
+      this.modeHudText.text = label;
+      const padW = Math.max(210, Math.min(440, label.length * 6.5 + 24));
+      this.modeHudBg
+        .clear()
+        .roundRect(cx - padW / 2, hudY - 9, padW, 18, 4)
+        .fill({ color: 0x090b14, alpha: 0.86 })
+        .stroke({ color: borderCol, width: 1.4, alpha: 0.9 });
+      this.modeHudText.x = cx;
+      this.modeHudText.y = hudY;
+      return;
+    }
+
+    if (snapshot.active_dungeon) {
+      const d = snapshot.active_dungeon;
+      const timeStr =
+        d.time_remaining_ms != null ? ` • ⏱ ${(d.time_remaining_ms / 1000).toFixed(1)}s` : "";
+      const floorStr = d.kind === "endless_tower" ? ` Tầng ${d.floor}` : "";
+      const label = `🏰 ${d.name}${floorStr} • Đợt ${d.wave}/${d.total_waves}${timeStr} • 💀 ${d.enemies_killed}`;
+      this.modeHudContainer.visible = true;
+      this.modeHudText.text = label;
+      const padW = Math.max(210, Math.min(440, label.length * 6.3 + 24));
+      this.modeHudBg
+        .clear()
+        .roundRect(cx - padW / 2, hudY - 9, padW, 18, 4)
+        .fill({ color: 0x090d16, alpha: 0.86 })
+        .stroke({ color: 0x38bdf8, width: 1.4, alpha: 0.88 });
+      this.modeHudText.x = cx;
+      this.modeHudText.y = hudY;
+      return;
+    }
+
+    this.modeHudContainer.visible = false;
   }
 
   private drawGroundTraps(traps: GroundTrap[]): void {
@@ -600,10 +811,11 @@ export class TaskbarRenderer {
       if (m.casting_skill_kind === "beam") {
         const dir = safeTargetX >= m.x ? 1 : -1;
         const endX = Math.max(16, Math.min(this.stageWidth - 16, m.x + dir * 135));
-        this.telegraphGfx
-          .moveTo(m.x, gy - 16)
-          .lineTo(endX, gy - 16)
-          .stroke({ color: col, width: 1.5 + prog * 2.5, alpha: flash });
+        safeLine(this.telegraphGfx, m.x, gy - 16, endX, gy - 16, {
+          color: col,
+          width: 1.5 + prog * 2.5,
+          alpha: flash,
+        });
       } else if (m.casting_skill_kind === "boss_ultimate") {
         // Strictly localized pulsing danger zone on Taskbar (NO top-left (0,0) banner!)
         this.telegraphGfx
@@ -857,22 +1069,31 @@ export class TaskbarRenderer {
     // 1. Armored or active Shield -> glowing front energy shield barrier
     if (m.shield_hp > 0 || m.elite_trait === "armored") {
       const sx = faceDir * 13 * relScale;
-      const pulse = 0.55 + 0.3 * Math.sin(t * 6 + m.uid);
-      g.arc(sx, -15 * relScale, 11 * relScale, -Math.PI * 0.42, Math.PI * 0.42).stroke({
-        color: m.shield_hp > 0 ? 0x38bdf8 : 0x60a5fa,
-        width: m.shield_hp > 0 ? 3 : 2,
-        alpha: pulse,
-      });
+      const pulse = 0.5 + 0.22 * Math.sin(t * 6 + m.uid);
+      safeArc(
+        g,
+        sx,
+        -15 * relScale,
+        11 * relScale,
+        -Math.PI * 0.42,
+        Math.PI * 0.42,
+        {
+          color: m.shield_hp > 0 ? 0x38bdf8 : 0x60a5fa,
+          width: m.shield_hp > 0 ? 2.6 : 1.8,
+          alpha: pulse,
+        },
+        { local: true }
+      );
     }
 
     // 2. Swift -> translucent speed afterimage streaks behind monster while moving
     if (m.elite_trait === "swift" && Math.abs(m.x - mv.prevX) > 0.25) {
       const trailX = -faceDir * 12 * relScale;
-      g.ellipse(trailX, -15 * relScale, 9 * relScale, 12 * relScale).fill({
+      g.beginPath().ellipse(trailX, -15 * relScale, 9 * relScale, 12 * relScale).fill({
         color: 0x22d3ee,
         alpha: 0.24,
       });
-      g.ellipse(trailX * 1.7, -15 * relScale, 6 * relScale, 9 * relScale).fill({
+      g.beginPath().ellipse(trailX * 1.7, -15 * relScale, 6 * relScale, 9 * relScale).fill({
         color: 0x22d3ee,
         alpha: 0.14,
       });
@@ -884,9 +1105,9 @@ export class TaskbarRenderer {
         const phase = (t * 1.8 + i * 0.37 + m.uid * 0.13) % 1;
         const ex = Math.sin(t * 4 + i * 2.1 + m.uid) * 10 * relScale;
         const ey = -4 - phase * 26 * relScale;
-        g.rect(ex - 1, ey - 1, 2.5, 2.5).fill({
+        g.beginPath().rect(ex - 1, ey - 1, 2.5, 2.5).fill({
           color: i % 2 === 0 ? 0xf97316 : 0xfef08a,
-          alpha: (1 - phase) * 0.85,
+          alpha: (1 - phase) * 0.65,
         });
       }
     }
@@ -897,9 +1118,9 @@ export class TaskbarRenderer {
         const ang = t * 2.6 + (i * Math.PI * 2) / 3 + m.uid;
         const ix = Math.cos(ang) * 15 * relScale;
         const iy = -15 * relScale + Math.sin(ang) * 5 * relScale;
-        g.poly([ix, iy - 3, ix + 2.5, iy, ix, iy + 3, ix - 2.5, iy]).fill({
+        g.beginPath().poly([ix, iy - 3, ix + 2.5, iy, ix, iy + 3, ix - 2.5, iy]).fill({
           color: 0xbae6fd,
-          alpha: 0.72,
+          alpha: 0.62,
         });
       }
     }
@@ -911,7 +1132,7 @@ export class TaskbarRenderer {
         const phase = (t * 1.4 + i * 0.5 + m.uid * 0.2) % 1;
         const bx = Math.cos(t * 3 + i * 3 + m.uid) * 9 * relScale;
         const by = -6 - phase * 24 * relScale;
-        g.circle(bx, by, 2.2).stroke({ color: bubbleCol, width: 1.2, alpha: (1 - phase) * 0.85 });
+        g.beginPath().circle(bx, by, 2.2).stroke({ color: bubbleCol, width: 1.2, alpha: (1 - phase) * 0.65 });
       }
     }
 
@@ -921,52 +1142,58 @@ export class TaskbarRenderer {
         const ang = t * 2.0 + i * Math.PI + m.uid;
         const px = Math.cos(ang) * 14 * relScale;
         const py = -16 * relScale + Math.sin(ang * 1.3) * 7 * relScale;
-        g.rect(px, py, 3, 2).fill({ color: 0xfbcfe8, alpha: 0.78 });
+        g.beginPath().rect(px, py, 3, 2).fill({ color: 0xfbcfe8, alpha: 0.65 });
       }
     }
 
     // 7. World Boss Enraged (<25% HP): fiery crimson pulsing outline & rising flames!
     if (m.is_boss && m.boss_enraged) {
-      const ragePulse = 0.55 + 0.4 * Math.sin(t * 14);
-      g.ellipse(0, -18 * relScale, 20 * relScale, 22 * relScale).stroke({
+      const ragePulse = 0.45 + 0.25 * Math.sin(t * 14);
+      g.beginPath().ellipse(0, -18 * relScale, 20 * relScale, 22 * relScale).stroke({
         color: 0xef4444,
-        width: 3,
+        width: 2.5,
         alpha: ragePulse,
       });
-      for (let i = 0; i < 5; i++) {
-        const phase = (t * 2.4 + i * 0.21) % 1;
+      for (let i = 0; i < 4; i++) {
+        const phase = (t * 2.4 + i * 0.25) % 1;
         const fx = Math.sin(t * 7 + i * 1.7) * 15 * relScale;
-        const fy = -4 - phase * 36 * relScale;
-        g.circle(fx, fy, (1 - phase) * 3.5 + 1).fill({
+        const fy = -4 - phase * 32 * relScale;
+        g.beginPath().circle(fx, fy, (1 - phase) * 3.0 + 1).fill({
           color: i % 2 === 0 ? 0xef4444 : 0xf97316,
-          alpha: (1 - phase) * 0.9,
+          alpha: (1 - phase) * 0.65,
         });
       }
     }
 
     // 8. Active Weapon Passive Debuffs on Monster (Frost, Poison, Bleed, Armor Break)
     if (m.slow_ms > 0) {
-      g.ellipse(0, -2, 13 * relScale, 3.5).stroke({ color: 0x38bdf8, width: 1.8, alpha: 0.85 });
+      g.beginPath().ellipse(0, -2, 13 * relScale, 3.5).stroke({ color: 0x38bdf8, width: 1.5, alpha: 0.65 });
     }
     if (m.poison_ms > 0) {
       const pPhase = (t * 2.2 + m.uid * 0.3) % 1;
-      g.circle(Math.sin(t * 5 + m.uid) * 7, -6 - pPhase * 20, 2.2).fill({
+      g.beginPath().circle(Math.sin(t * 5 + m.uid) * 7, -6 - pPhase * 20, 2.0).fill({
         color: 0x4ade80,
-        alpha: (1 - pPhase) * 0.9,
+        alpha: (1 - pPhase) * 0.65,
       });
     }
     if (m.bleed_ms > 0) {
       const bPhase = (t * 2.6 + m.uid * 0.5) % 1;
-      g.rect(Math.cos(t * 6 + m.uid) * 6, -18 + bPhase * 16, 2, 3.5).fill({
+      g.beginPath().rect(Math.cos(t * 6 + m.uid) * 6, -18 + bPhase * 16, 2, 3.2).fill({
         color: 0xe11d48,
-        alpha: (1 - bPhase) * 0.95,
+        alpha: (1 - bPhase) * 0.7,
       });
     }
     if (m.armor_break_ms > 0) {
-      g.moveTo(-6, -24 * relScale)
-        .lineTo(0, -18 * relScale)
-        .lineTo(6, -24 * relScale)
-        .stroke({ color: 0xfb923c, width: 1.8, alpha: 0.85 });
+      safePolyline(
+        g,
+        [
+          [-6, -24 * relScale],
+          [0, -18 * relScale],
+          [6, -24 * relScale],
+        ],
+        { color: 0xfb923c, width: 1.6, alpha: 0.7 },
+        { local: true }
+      );
     }
   }
 
@@ -1267,6 +1494,8 @@ export class TaskbarRenderer {
         false
       );
     } else if (ev.type === "hero_respawned") {
+      this.vfxSystem.clearAll();
+      this.slashPool.clear();
       this.spawnFloatingText(ev.x, yBase - 10, "HỒI SINH AN TOÀN!", 0x4ade80, 12, 1.15, false);
     } else if (ev.type === "boss_spawned") {
       this.spawnFloatingText(
@@ -1293,6 +1522,26 @@ export class TaskbarRenderer {
       this.spawnFloatingText(ev.x, yBase - 12, ev.label, 0x4ade80, 11, 1.18, false);
     } else if (ev.type === "goblin_escaped") {
       this.spawnFloatingText(ev.x, yBase - 8, "Goblin Kho Báu đã trốn thoát!", 0xfbbf24, 10.5, 1.0, false);
+    } else if (ev.type === "quest_banner") {
+      this.spawnFloatingText(
+        ev.x,
+        yBase - 20,
+        ev.label,
+        parseTint(ev.color),
+        12,
+        1.25,
+        true
+      );
+    } else if (ev.type === "portal_opened") {
+      this.spawnFloatingText(
+        ev.x,
+        yBase - 26,
+        `🌀 CỔNG MỞ: ${ev.target_zone_name.toUpperCase()}!`,
+        0x67e8f9,
+        13,
+        1.32,
+        true
+      );
     }
   }
 
@@ -1323,25 +1572,35 @@ export class TaskbarRenderer {
   }
 
   private spawnSlashVfx(x: number, y: number, isCrit: boolean): void {
-    if (!Number.isFinite(x) || x <= 1) return;
+    if (!Number.isFinite(x) || x <= 1 || !Number.isFinite(y)) return;
     const node = this.slashPool.acquire();
     node.gfx.clear();
     const enh = this.lastSnapshot?.derived_stats.equipped_weapon_enhance ?? 0;
     const glow = enh >= 15 ? 0xfde047 : isCrit ? 0xf59e0b : 0x7dd3fc;
     const radius = (isCrit ? 11 : 7.5) + (enh >= 15 ? 2.5 : 0);
-    node.gfx
-      .arc(0, 0, radius, -Math.PI * 0.72, Math.PI * 0.38)
-      .stroke({ color: glow, width: isCrit ? 3.2 : 2.2, alpha: 0.58 });
-    node.gfx
-      .arc(0, 0, radius - 0.8, -Math.PI * 0.68, Math.PI * 0.34)
-      .stroke({ color: 0xf8fafc, width: 1.1, alpha: 0.62 });
+    safeArc(
+      node.gfx,
+      0,
+      0,
+      radius,
+      -Math.PI * 0.72,
+      Math.PI * 0.38,
+      { color: glow, width: isCrit ? 3.2 : 2.2, alpha: 0.58 },
+      { local: true }
+    );
+    safeArc(
+      node.gfx,
+      0,
+      0,
+      radius - 0.8,
+      -Math.PI * 0.68,
+      Math.PI * 0.34,
+      { color: 0xf8fafc, width: 1.1, alpha: 0.62 },
+      { local: true }
+    );
     if (isCrit) {
-      node.gfx
-        .moveTo(-7, -7)
-        .lineTo(7, 7)
-        .moveTo(7, -7)
-        .lineTo(-7, 7)
-        .stroke({ color: 0xfef08a, width: 1.4, alpha: 0.6 });
+      safeLine(node.gfx, -7, -7, 7, 7, { color: 0xfef08a, width: 1.4, alpha: 0.6 }, { local: true });
+      safeLine(node.gfx, 7, -7, -7, 7, { color: 0xfef08a, width: 1.4, alpha: 0.6 }, { local: true });
     }
     node.gfx.x = Math.round(x);
     node.gfx.y = Math.round(y);
@@ -1352,7 +1611,42 @@ export class TaskbarRenderer {
     node.maxLife = isCrit ? 0.2 : 0.14;
   }
 
+  private drawPortalVortex(): void {
+    const g = this.portalGfx;
+    g.clear();
+    if (!this.portalContainer.visible) return;
+    const t = this.elapsedSec;
+    const pulse = 0.7 + 0.25 * Math.sin(t * 4.5);
+    g.beginPath().ellipse(0, -17, 13, 17).fill({ color: 0x3b0764, alpha: 0.45 * pulse });
+    g.beginPath().ellipse(0, -17, 11, 15).stroke({ color: 0x38bdf8, width: 2.0, alpha: 0.75 * pulse });
+    g.beginPath().ellipse(0, -17, 7, 10).fill({ color: 0x67e8f9, alpha: 0.32 * pulse });
+    const a1 = t * 3.2;
+    safeArc(
+      g,
+      0,
+      -17,
+      10,
+      a1,
+      a1 + Math.PI * 0.85,
+      { color: 0xc084fc, width: 2.0, alpha: 0.85 },
+      { local: true }
+    );
+    safeArc(
+      g,
+      0,
+      -17,
+      7,
+      -a1 * 1.4,
+      -a1 * 1.4 + Math.PI * 0.75,
+      { color: 0xe0f2fe, width: 1.4, alpha: 0.8 },
+      { local: true }
+    );
+    g.beginPath().ellipse(0, -1, 15, 3.2).stroke({ color: 0x38bdf8, width: 1.3, alpha: 0.55 * pulse });
+  }
+
   private updateVisualAnimations(dt: number): void {
+    this.drawPortalVortex();
+
     if (this.lastSnapshot) {
       const hero = this.lastSnapshot.player;
       const stats = this.lastSnapshot.derived_stats;
@@ -1392,6 +1686,33 @@ export class TaskbarRenderer {
         const sy = base * (1 - this.heroSquash * 0.11 + breath);
         const facing = hero.facing === "right" ? 1 : -1;
         this.heroSprite.scale.set(facing * sx, sy);
+      }
+
+      // Animate remote LAN PvP Opponent rig when visible
+      const opp = this.lastSnapshot.lan_pvp?.opponent;
+      if (this.opponentContainer.visible && opp) {
+        const oppVel = (opp.x - this.prevOppX) * 30;
+        this.prevOppX = opp.x;
+        const oppClass = (["knight", "archer", "mage", "assassin", "summoner"].includes(opp.class_id)
+          ? opp.class_id
+          : "knight") as ClassId;
+        this.opponentRig.update(dt, {
+          classId: oppClass,
+          facing: opp.facing,
+          anim: opp.anim_state,
+          isCasting: false,
+          isHurt: false,
+          isDead: opp.hp <= 0,
+          level: opp.level,
+          hasBuff: false,
+          rageReady: opp.rage >= 99.5,
+          weaponType: opp.weapon_type,
+          weaponRarity: opp.weapon_rarity,
+          weaponEnhance: opp.weapon_enhance,
+          weaponPassive: null,
+          weaponCompatible: true,
+          velocityX: oppVel,
+        });
       }
     }
 

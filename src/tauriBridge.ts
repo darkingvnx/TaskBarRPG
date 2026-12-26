@@ -4,11 +4,13 @@ import type {
   ActionOutcome,
   ClassId,
   DockMetrics,
+  DungeonKind,
   EquipSlot,
   GameCatalog,
   GameSnapshot,
   HitRect,
   ItemRarity,
+  LanPvpState,
   TalentBranch,
   VisibilityPayload,
 } from "./types";
@@ -26,7 +28,7 @@ export function isTauriRuntime(): boolean {
 export const tauriBridge = {
   async getGameData(): Promise<GameCatalog> {
     if (!isTauriRuntime()) {
-      const [zones, monsters, items, classes, skills, monster_skills] = await Promise.all([
+      const [zones, monsters, items, classes, skills, monster_skills, quests] = await Promise.all([
         fetch("/data/zones.json").then((r) => r.json()),
         fetch("/data/monsters.json").then((r) => r.json()),
         fetch("/data/items.json").then((r) => r.json()),
@@ -35,8 +37,11 @@ export const tauriBridge = {
         fetch("/data/monster_skills.json")
           .then((r) => r.json())
           .catch(() => []),
+        fetch("/data/quests.json")
+          .then((r) => r.json())
+          .catch(() => []),
       ]);
-      return { zones, monsters, items, classes, skills, monster_skills };
+      return { zones, monsters, items, classes, skills, monster_skills, quests };
     }
     return invoke<GameCatalog>("get_game_data");
   },
@@ -234,6 +239,42 @@ export const tauriBridge = {
 
   async selectZone(zoneId: string): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("select_zone", { zoneId });
+  },
+
+  async enterPortal(): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("enter_portal");
+  },
+
+  async enterDungeon(kind: DungeonKind): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("enter_dungeon", { kind });
+  },
+
+  async exitDungeon(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("exit_dungeon");
+  },
+
+  async buyDungeonKey(): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("buy_dungeon_key");
+  },
+
+  async lanHostRoom(port?: number): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_host_room", { port: port ?? null });
+  },
+
+  async lanJoinRoom(addr: string): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_join_room", { addr });
+  },
+
+  async lanSetReady(ready: boolean): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_set_ready", { ready });
+  },
+
+  async lanLeaveRoom(): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_leave_room");
+  },
+
+  async lanGetState(): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_get_state");
   },
 
   async setPaused(paused: boolean): Promise<GameSnapshot> {

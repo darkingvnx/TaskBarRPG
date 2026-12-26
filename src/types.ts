@@ -50,7 +50,17 @@ export type MonsterSkillKind =
 export type MonsterBehavior = "melee" | "ranged" | "flying" | "splitter" | "treasure";
 export type EliteTrait = "armored" | "enraged" | "vampiric" | "swift";
 export type ClassId = "knight" | "archer" | "mage" | "assassin" | "summoner";
-export type EnvironmentTheme = "forest" | "cave" | "river" | "sakura" | "desert" | "frost";
+export type ElementType = "physical" | "fire" | "ice" | "lightning" | "poison" | "shadow";
+export type EnvironmentTheme =
+  | "forest"
+  | "cave"
+  | "river"
+  | "sakura"
+  | "desert"
+  | "frost"
+  | "volcano"
+  | "void"
+  | "dungeon";
 export type TalentBranch = "might" | "vitality" | "fortune" | "agility";
 export type BountyKind =
   | "kill_monsters"
@@ -59,6 +69,112 @@ export type BountyKind =
   | "enhance_gear"
   | "deal_crits";
 export type BountyRewardKind = "gold" | "potions" | "mystery_box";
+
+export type StoryQuestKind =
+  | "kill_zone_monsters"
+  | "collect_quest_relic"
+  | "defeat_zone_boss";
+
+export type DungeonKind = "endless_tower" | "gold_vault" | "boss_rush";
+export type LanPvpPhase = "idle" | "hosting" | "connected" | "in_match" | "finished";
+
+export interface BiomeEffect {
+  monster_def_bonus: number;
+  monster_atk_bonus: number;
+  player_speed_penalty: number;
+  burn_dps_pct: number;
+  magic_find_bonus: number;
+  resist_element: ElementType | null;
+  summary: string;
+}
+
+export interface StoryQuestDef {
+  id: string;
+  zone_id: string;
+  stage: number;
+  title: string;
+  description: string;
+  kind: StoryQuestKind;
+  target: number;
+  reward_gold: number;
+  reward_exp: number;
+  reward_keys: number;
+  unlocks_zone_id: string | null;
+}
+
+export interface CampaignProgress {
+  unlocked_zones: string[];
+  completed_quest_ids: string[];
+  quest_progress: Record<string, number>;
+  active_quest_id: string | null;
+}
+
+export interface DungeonProgress {
+  dungeon_keys: number;
+  max_dungeon_keys: number;
+  key_regen_remaining_ms: number;
+  highest_tower_floor: number;
+  total_clears: number;
+}
+
+export interface ActiveDungeonState {
+  kind: DungeonKind;
+  name: string;
+  floor: number;
+  wave: number;
+  total_waves: number;
+  time_remaining_ms: number | null;
+  enemies_killed: number;
+  gold_earned: number;
+  return_zone_id: string;
+}
+
+export interface PvpRecord {
+  wins: number;
+  losses: number;
+}
+
+export interface LanRoomInfo {
+  room_name: string;
+  host_name: string;
+  class_id: ClassId | string;
+  level: number;
+  ip: string;
+  port: number;
+}
+
+export interface PvpFighterSnapshot {
+  name: string;
+  class_id: ClassId | string;
+  level: number;
+  x: number;
+  facing: Facing;
+  anim_state: HeroAnimState;
+  hp: number;
+  max_hp: number;
+  rage: number;
+  weapon_type: WeaponType | null;
+  weapon_rarity: ItemRarity | null;
+  weapon_enhance: number;
+  element: ElementType;
+  ready: boolean;
+}
+
+export interface LanPvpState {
+  phase: LanPvpPhase;
+  is_host: boolean;
+  local_ip: string;
+  port: number;
+  local_ready: boolean;
+  peer_ready: boolean;
+  local_fighter: PvpFighterSnapshot | null;
+  opponent: PvpFighterSnapshot | null;
+  discovered_rooms: LanRoomInfo[];
+  winner_is_local: boolean | null;
+  status_message: string;
+  match_elapsed_ms: number;
+  return_countdown_ms: number;
+}
 
 export interface MonsterSkillDef {
   id: string;
@@ -113,6 +229,9 @@ export interface ItemDef {
   weapon_type: WeaponType | null;
   class_req: ClassId | null;
   set_id: "warlord" | "shadow" | "fortune" | string | null;
+  element?: ElementType;
+  element_resist?: ElementType | null;
+  resist_value?: number;
   atk_bonus: number;
   def_bonus: number;
   hp_bonus: number;
@@ -125,8 +244,12 @@ export interface ItemDef {
 
 export interface ZoneDef {
   id: string;
+  order?: number;
   name: string;
   environment: EnvironmentTheme;
+  element?: ElementType;
+  next_zone_id?: string | null;
+  biome_effect?: BiomeEffect;
   description: string;
   min_level: number;
   recommended_level: number;
@@ -160,6 +283,7 @@ export interface SkillDef {
   class_id: ClassId;
   name: string;
   description: string;
+  element?: ElementType;
   is_ultimate: boolean;
   cooldown_ms: number;
   damage_mult: number;
@@ -258,6 +382,7 @@ export interface GameCatalog {
   classes: ClassDef[];
   skills: SkillDef[];
   monster_skills?: MonsterSkillDef[];
+  quests?: StoryQuestDef[];
   balance?: BalanceConfig;
 }
 
@@ -340,6 +465,8 @@ export interface DerivedStats {
   summon_speed_mult: number;
   summon_atk_mult: number;
   armor_pen: number;
+  attack_element?: ElementType;
+  element_resists?: Record<string, number>;
 }
 
 export interface PlayerState {
@@ -370,6 +497,9 @@ export interface PlayerState {
   talents: TalentLevels;
   consumables: ConsumableBag;
   bounties: BountyQuest[];
+  campaign?: CampaignProgress;
+  dungeon?: DungeonProgress;
+  pvp_record?: PvpRecord;
   buff_remaining_ms: number;
   respawn_remaining_ms: number;
   total_kills: number;
@@ -496,6 +626,7 @@ export interface ShopState {
   buff_cost: number;
   luck_buff_cost: number;
   mystery_box_cost: number;
+  dungeon_key_cost?: number;
 }
 
 export interface TimePhase {
@@ -598,6 +729,17 @@ export type CombatEvent =
   | {
       type: "goblin_escaped";
       x: number;
+    }
+  | {
+      type: "quest_banner";
+      x: number;
+      label: string;
+      color: string;
+    }
+  | {
+      type: "portal_opened";
+      x: number;
+      target_zone_name: string;
     };
 
 export interface EnvironmentSettings {
@@ -629,6 +771,10 @@ export interface GameSnapshot {
   time_phase: TimePhase;
   boss_spawn_remaining_ms: number;
   inventory_expand_cost: number | null;
+  active_dungeon?: ActiveDungeonState | null;
+  portal_active?: boolean;
+  portal_target_zone_name?: string | null;
+  lan_pvp?: LanPvpState;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;
@@ -661,6 +807,10 @@ export interface GameTickDelta {
   threat_next_ms: number;
   boss_spawn_remaining_ms: number;
   shop_refresh_remaining_ms: number;
+  active_dungeon?: ActiveDungeonState | null;
+  portal_active?: boolean;
+  portal_target_zone_name?: string | null;
+  lan_pvp?: LanPvpState;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod game_engine;
+mod lan_pvp;
 mod models;
 mod win32_dock;
 
@@ -15,7 +16,11 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use game_engine::GameEngine;
-use models::{DockMetrics, EquipSlot, GameCatalog, GameSnapshot, HitRect, ItemRarity, TalentBranch};
+use lan_pvp::LanPvpManager;
+use models::{
+    DockMetrics, DungeonKind, EquipSlot, GameCatalog, GameSnapshot, HitRect, ItemRarity,
+    LanPvpState, TalentBranch,
+};
 use serde::Serialize;
 use win32_dock::DockState;
 
@@ -31,6 +36,7 @@ struct ActionOutcome {
 struct AppState {
     engine: Arc<Mutex<GameEngine>>,
     dock: Arc<DockState>,
+    lan_pvp: Arc<LanPvpManager>,
 }
 
 // ============================================================================
@@ -460,6 +466,124 @@ fn select_zone(state: State<'_, AppState>, zone_id: String) -> Result<GameSnapsh
     })
 }
 
+#[tauri::command]
+fn enter_portal(state: State<'_, AppState>) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.enter_portal()?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn enter_dungeon(state: State<'_, AppState>, kind: DungeonKind) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.enter_dungeon(kind)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn exit_dungeon(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    mutate_and_save(&state.engine, |engine| {
+        engine.exit_dungeon(None);
+        Ok(engine.peek_snapshot())
+    })
+}
+
+#[tauri::command]
+fn buy_dungeon_key(state: State<'_, AppState>) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.buy_dungeon_key()?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+async fn lan_host_room(
+    state: State<'_, AppState>,
+    port: Option<u16>,
+) -> Result<LanPvpState, String> {
+    let profile = {
+        let engine = state
+            .engine
+            .lock()
+            .map_err(|_| "Engine lock poisoned".to_string())?;
+        engine.build_pvp_profile()
+    };
+    let lan_state = state
+        .lan_pvp
+        .host_room(profile, port.unwrap_or(lan_pvp::DEFAULT_LAN_TCP_PORT))
+        .await?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+async fn lan_join_room(state: State<'_, AppState>, addr: String) -> Result<LanPvpState, String> {
+    let profile = {
+        let engine = state
+            .engine
+            .lock()
+            .map_err(|_| "Engine lock poisoned".to_string())?;
+        engine.build_pvp_profile()
+    };
+    let lan_state = state.lan_pvp.join_room(addr, profile).await?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_set_ready(state: State<'_, AppState>, ready: bool) -> Result<LanPvpState, String> {
+    let width = state
+        .engine
+        .lock()
+        .map(|g| g.playfield_width)
+        .unwrap_or(1200.0);
+    let lan_state = state.lan_pvp.set_ready(ready, width)?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_leave_room(state: State<'_, AppState>) -> Result<LanPvpState, String> {
+    let lan_state = state.lan_pvp.leave_room();
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_get_state(state: State<'_, AppState>) -> Result<LanPvpState, String> {
+    let lan_state = state.lan_pvp.snapshot_state();
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+    }
+    Ok(lan_state)
+}
+
 fn save_engine_nonblocking(engine: &Arc<Mutex<GameEngine>>) -> Result<std::path::PathBuf, String> {
     let data = {
         let guard = engine
@@ -536,7 +660,7 @@ fn setup_system_tray(
         .or_else(|| app.default_window_icon().cloned());
 
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG v4.1 — Chuột phải để mở menu")
+        .tooltip("Taskbar RPG v5.0 — Chuột phải để mở menu")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
@@ -623,10 +747,16 @@ fn setup_system_tray(
     Ok(())
 }
 
-fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<DockState>) {
+fn spawn_game_loops(
+    app: &AppHandle,
+    engine: Arc<Mutex<GameEngine>>,
+    dock: Arc<DockState>,
+    lan_pvp: Arc<LanPvpManager>,
+) {
     let app_tick = app.clone();
     let engine_tick = Arc::clone(&engine);
     let dock_tick = Arc::clone(&dock);
+    let lan_tick = Arc::clone(&lan_pvp);
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(33));
         let mut last_emitted_rev: u64 = 0;
@@ -649,11 +779,41 @@ fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<D
                     popup_open: false,
                 });
 
+            let in_pvp = lan_tick.is_in_match();
+            if in_pvp {
+                let (actives, ult) = if let Ok(guard) = engine_tick.lock() {
+                    guard.active_skill_defs()
+                } else {
+                    (Vec::new(), None)
+                };
+                lan_tick.tick_duel(33, metrics.width as f32, &actives, ult.as_ref());
+            }
+
+            let lan_snapshot = lan_tick.snapshot_state();
+            let lan_events = lan_tick.take_pending_events();
+            let lan_reward = lan_tick.take_match_reward();
+
             let packet_opt = if let Ok(mut guard) = engine_tick.lock() {
                 if (guard.playfield_width - metrics.width as f32).abs() > 1.0 {
                     guard.set_playfield_width(metrics.width as f32);
                 }
-                guard.tick(33);
+                guard.lan_pvp_cache = lan_snapshot.clone();
+                if let Some(won) = lan_reward {
+                    guard.apply_pvp_match_result(won);
+                }
+                if !lan_events.is_empty() {
+                    guard.pending_events.extend(lan_events);
+                }
+                if in_pvp {
+                    // Mirror local PvP fighter position/animation onto hero visually while PvE pauses
+                    if let Some(ref lf) = lan_snapshot.local_fighter {
+                        guard.player.x = lf.x;
+                        guard.player.facing = lf.facing;
+                        guard.player.anim_state = lf.anim_state;
+                    }
+                } else {
+                    guard.tick(33);
+                }
                 let hitboxes = guard.compute_entity_hitboxes(metrics.height, metrics.taskbar_height);
                 dock_tick.update_entity_hitboxes(hitboxes);
                 let pkt = guard.take_delta_packet(last_emitted_rev);
@@ -684,9 +844,11 @@ fn spawn_game_loops(app: &AppHandle, engine: Arc<Mutex<GameEngine>>, dock: Arc<D
 fn main() {
     let engine = Arc::new(Mutex::new(GameEngine::new()));
     let dock = Arc::new(DockState::default());
+    let lan_pvp = Arc::new(LanPvpManager::new());
 
     let engine_setup = Arc::clone(&engine);
     let dock_setup = Arc::clone(&dock);
+    let lan_setup = Arc::clone(&lan_pvp);
     let engine_exit = Arc::clone(&engine);
 
     let app = tauri::Builder::default()
@@ -697,6 +859,7 @@ fn main() {
         .manage(AppState {
             engine: Arc::clone(&engine),
             dock: Arc::clone(&dock),
+            lan_pvp: Arc::clone(&lan_pvp),
         })
         .setup(move |app| {
             let handle = app.handle();
@@ -706,7 +869,13 @@ fn main() {
             }
             win32_dock::init_docking(handle, Arc::clone(&dock_setup));
             setup_system_tray(handle, Arc::clone(&engine_setup), Arc::clone(&dock_setup))?;
-            spawn_game_loops(handle, Arc::clone(&engine_setup), Arc::clone(&dock_setup));
+            lan_setup.start_discovery_listener();
+            spawn_game_loops(
+                handle,
+                Arc::clone(&engine_setup),
+                Arc::clone(&dock_setup),
+                Arc::clone(&lan_setup),
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -749,6 +918,15 @@ fn main() {
             claim_bounty,
             summon_world_boss,
             select_zone,
+            enter_portal,
+            enter_dungeon,
+            exit_dungeon,
+            buy_dungeon_key,
+            lan_host_room,
+            lan_join_room,
+            lan_set_ready,
+            lan_leave_room,
+            lan_get_state,
             set_paused,
             save_now
         ])

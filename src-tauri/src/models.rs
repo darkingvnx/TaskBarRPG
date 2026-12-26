@@ -225,6 +225,97 @@ pub struct MonsterDef {
     pub is_boss: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Element {
+    Physical,
+    Fire,
+    Ice,
+    Lightning,
+    Poison,
+    Shadow,
+}
+
+impl Default for Element {
+    fn default() -> Self {
+        Element::Physical
+    }
+}
+
+impl Element {
+    /// Lossy parser that maps legacy biome element strings (`nature`, `water`, `crystal`, `sakura`)
+    /// cleanly onto the canonical 6-element RPG system.
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "fire" | "flame" | "magma" | "volcano" | "sun" => Element::Fire,
+            "ice" | "frost" | "water" | "river" => Element::Ice,
+            "lightning" | "thunder" | "crystal" | "storm" => Element::Lightning,
+            "poison" | "venom" | "nature" | "forest" => Element::Poison,
+            "shadow" | "dark" | "void" | "soul" => Element::Shadow,
+            _ => Element::Physical,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Element::Physical => "physical",
+            Element::Fire => "fire",
+            Element::Ice => "ice",
+            Element::Lightning => "lightning",
+            Element::Poison => "poison",
+            Element::Shadow => "shadow",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Element::Physical => "Vật Lý",
+            Element::Fire => "Lửa",
+            Element::Ice => "Băng",
+            Element::Lightning => "Sét",
+            Element::Poison => "Độc",
+            Element::Shadow => "Bóng Tối",
+        }
+    }
+
+    /// 6-Element Counter Cycle:
+    /// Fire > Ice > Lightning > Poison > Physical > Shadow > Fire
+    /// Strong match deals +25% (1.25x); weak match deals -15% (0.85x); neutral is 1.0x.
+    pub fn counter_multiplier(atk: Element, def: Element) -> f32 {
+        let strong = matches!(
+            (atk, def),
+            (Element::Fire, Element::Ice)
+                | (Element::Ice, Element::Lightning)
+                | (Element::Lightning, Element::Poison)
+                | (Element::Poison, Element::Physical)
+                | (Element::Physical, Element::Shadow)
+                | (Element::Shadow, Element::Fire)
+        );
+        if strong {
+            return 1.25;
+        }
+        let weak = matches!(
+            (def, atk),
+            (Element::Fire, Element::Ice)
+                | (Element::Ice, Element::Lightning)
+                | (Element::Lightning, Element::Poison)
+                | (Element::Poison, Element::Physical)
+                | (Element::Physical, Element::Shadow)
+                | (Element::Shadow, Element::Fire)
+        );
+        if weak {
+            0.85
+        } else {
+            1.0
+        }
+    }
+}
+
+fn default_element_enum() -> Element {
+    Element::Physical
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemDef {
     pub id: String,
@@ -243,6 +334,12 @@ pub struct ItemDef {
     pub class_req: Option<String>,
     #[serde(default)]
     pub set_id: Option<String>,
+    #[serde(default = "default_element_enum")]
+    pub element: Element,
+    #[serde(default)]
+    pub element_resist: Option<Element>,
+    #[serde(default)]
+    pub resist_value: f32,
     pub atk_bonus: i32,
     pub def_bonus: i32,
     pub hp_bonus: i32,
@@ -261,23 +358,82 @@ fn default_boss_id() -> String {
     "slime_king".to_string()
 }
 
+fn default_zone_order() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BiomeEffect {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub monster_def_bonus: f32,
+    #[serde(default)]
+    pub monster_atk_bonus: f32,
+    #[serde(default)]
+    pub player_speed_penalty: f32,
+    #[serde(default)]
+    pub burn_hp_pct: f32,
+    #[serde(default)]
+    pub magic_find_bonus: f32,
+    #[serde(default)]
+    pub resist_element: Option<Element>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZoneDef {
     pub id: String,
+    #[serde(default = "default_zone_order")]
+    pub order: u32,
     pub name: String,
     #[serde(default = "default_environment_theme")]
     pub environment: String,
+    #[serde(default = "default_element_enum")]
+    pub element: Element,
     pub description: String,
     pub min_level: u32,
     pub recommended_level: u32,
     pub monster_ids: Vec<String>,
     #[serde(default = "default_boss_id")]
     pub boss_id: String,
+    #[serde(default)]
+    pub next_zone_id: Option<String>,
     pub max_monsters: usize,
     pub spawn_interval_ms: u32,
     pub gold_multiplier: f32,
     pub exp_multiplier: f32,
     pub accent_color: String,
+    #[serde(default)]
+    pub biome_effect: BiomeEffect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryQuestKind {
+    KillZoneMonsters,
+    CollectQuestRelic,
+    DefeatZoneBoss,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoryQuestDef {
+    pub id: String,
+    pub zone_id: String,
+    pub stage: u32,
+    pub title: String,
+    pub description: String,
+    pub kind: StoryQuestKind,
+    pub target: u32,
+    #[serde(default)]
+    pub relic_name: Option<String>,
+    pub reward_gold: u64,
+    pub reward_exp: u64,
+    #[serde(default)]
+    pub reward_keys: u32,
+    #[serde(default)]
+    pub unlocks_zone_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -315,6 +471,8 @@ pub struct SkillDef {
     pub summon_kind: Option<String>,
     #[serde(default)]
     pub preferred_weapons: Vec<WeaponType>,
+    #[serde(default = "default_element_enum")]
+    pub element: Element,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -506,6 +664,8 @@ pub struct GameCatalog {
     #[serde(default)]
     pub monster_skills: Vec<MonsterSkillDef>,
     #[serde(default)]
+    pub quests: Vec<StoryQuestDef>,
+    #[serde(default)]
     pub balance: BalanceConfig,
 }
 
@@ -655,6 +815,165 @@ pub struct BountyQuest {
     pub claimed: bool,
 }
 
+// ============================================================================
+// V5.0 Campaign, Player Dungeons & LAN PvP Persistent Models
+// ============================================================================
+
+fn default_unlocked_zones() -> Vec<String> {
+    vec!["slime_forest".to_string()]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CampaignProgress {
+    #[serde(default = "default_unlocked_zones")]
+    pub unlocked_zones: Vec<String>,
+    #[serde(default)]
+    pub completed_quest_ids: Vec<String>,
+    #[serde(default)]
+    pub quest_progress: HashMap<String, u32>,
+    #[serde(default)]
+    pub active_quest_id: Option<String>,
+}
+
+impl Default for CampaignProgress {
+    fn default() -> Self {
+        Self {
+            unlocked_zones: default_unlocked_zones(),
+            completed_quest_ids: Vec::new(),
+            quest_progress: HashMap::new(),
+            active_quest_id: Some("q_forest_1".to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DungeonKind {
+    EndlessTower,
+    GoldVault,
+    BossRush,
+}
+
+fn default_dungeon_keys() -> u32 {
+    3
+}
+
+fn default_max_dungeon_keys() -> u32 {
+    10
+}
+
+fn default_key_regen_ms() -> u32 {
+    900_000
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonProgress {
+    #[serde(default = "default_dungeon_keys")]
+    pub dungeon_keys: u32,
+    #[serde(default = "default_max_dungeon_keys")]
+    pub max_dungeon_keys: u32,
+    #[serde(default = "default_key_regen_ms")]
+    pub key_regen_remaining_ms: u32,
+    #[serde(default)]
+    pub highest_tower_floor: u32,
+    #[serde(default)]
+    pub total_clears: u32,
+}
+
+impl Default for DungeonProgress {
+    fn default() -> Self {
+        Self {
+            dungeon_keys: default_dungeon_keys(),
+            max_dungeon_keys: default_max_dungeon_keys(),
+            key_regen_remaining_ms: default_key_regen_ms(),
+            highest_tower_floor: 0,
+            total_clears: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveDungeonState {
+    pub kind: DungeonKind,
+    pub name: String,
+    pub floor: u32,
+    pub wave: u32,
+    pub total_waves: u32,
+    pub time_remaining_ms: Option<u32>,
+    pub enemies_killed: u32,
+    pub gold_earned: u64,
+    pub return_zone_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PvpRecord {
+    #[serde(default)]
+    pub wins: u32,
+    #[serde(default)]
+    pub losses: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanRoomInfo {
+    pub room_name: String,
+    pub host_name: String,
+    pub class_id: String,
+    pub level: u32,
+    pub ip: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanPvpPhase {
+    Idle,
+    Hosting,
+    Connected,
+    InMatch,
+    Finished,
+}
+
+impl Default for LanPvpPhase {
+    fn default() -> Self {
+        LanPvpPhase::Idle
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PvpFighterSnapshot {
+    pub name: String,
+    pub class_id: String,
+    pub level: u32,
+    pub x: f32,
+    pub facing: Facing,
+    pub anim_state: HeroAnimState,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub rage: f32,
+    pub weapon_type: Option<WeaponType>,
+    pub weapon_rarity: Option<ItemRarity>,
+    pub weapon_enhance: u8,
+    pub element: Element,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LanPvpState {
+    pub phase: LanPvpPhase,
+    pub is_host: bool,
+    pub local_ip: String,
+    pub port: u16,
+    pub local_ready: bool,
+    pub peer_ready: bool,
+    pub local_fighter: Option<PvpFighterSnapshot>,
+    pub opponent: Option<PvpFighterSnapshot>,
+    pub discovered_rooms: Vec<LanRoomInfo>,
+    pub winner_is_local: Option<bool>,
+    pub status_message: String,
+    pub match_elapsed_ms: u32,
+    pub return_countdown_ms: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DerivedStats {
     pub max_hp: i32,
@@ -680,6 +999,10 @@ pub struct DerivedStats {
     pub summon_speed_mult: f32,
     pub summon_atk_mult: f32,
     pub armor_pen: f32,
+    #[serde(default)]
+    pub attack_element: Element,
+    #[serde(default)]
+    pub element_resists: HashMap<String, f32>,
 }
 
 fn default_class_id() -> String {
@@ -735,6 +1058,12 @@ pub struct PlayerState {
     #[serde(default)]
     pub bounties: Vec<BountyQuest>,
     #[serde(default)]
+    pub campaign: CampaignProgress,
+    #[serde(default)]
+    pub dungeon: DungeonProgress,
+    #[serde(default)]
+    pub pvp_record: PvpRecord,
+    #[serde(default)]
     pub buff_remaining_ms: u32,
     #[serde(default)]
     pub respawn_remaining_ms: u32,
@@ -778,6 +1107,9 @@ impl Default for PlayerState {
                 luck_buff_remaining_ms: 0,
             },
             bounties: Vec::new(),
+            campaign: CampaignProgress::default(),
+            dungeon: DungeonProgress::default(),
+            pvp_record: PvpRecord::default(),
             buff_remaining_ms: 0,
             respawn_remaining_ms: 0,
             total_kills: 0,
@@ -915,6 +1247,8 @@ pub struct ShopState {
     pub buff_cost: u64,
     pub luck_buff_cost: u64,
     pub mystery_box_cost: u64,
+    #[serde(default)]
+    pub dungeon_key_cost: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1007,6 +1341,15 @@ pub enum CombatEvent {
     GoblinEscaped {
         x: f32,
     },
+    QuestBanner {
+        x: f32,
+        label: String,
+        color: String,
+    },
+    PortalOpened {
+        x: f32,
+        target_zone_name: String,
+    },
 }
 
 fn default_env_brightness() -> f32 {
@@ -1073,6 +1416,14 @@ pub struct GameSnapshot {
     pub hero_hit_flash_ms: u32,
     #[serde(default)]
     pub state_revision: u64,
+    #[serde(default)]
+    pub active_dungeon: Option<ActiveDungeonState>,
+    #[serde(default)]
+    pub portal_active: bool,
+    #[serde(default)]
+    pub portal_target_zone_name: Option<String>,
+    #[serde(default)]
+    pub lan_pvp: LanPvpState,
 }
 
 /// Lightweight 30Hz dynamic delta packet (excludes heavy inventory/shop/loadouts/bounties
@@ -1107,6 +1458,14 @@ pub struct GameTickDelta {
     pub paused: bool,
     pub playfield_width: f32,
     pub hero_hit_flash_ms: u32,
+    #[serde(default)]
+    pub active_dungeon: Option<ActiveDungeonState>,
+    #[serde(default)]
+    pub portal_active: bool,
+    #[serde(default)]
+    pub portal_target_zone_name: Option<String>,
+    #[serde(default)]
+    pub lan_pvp: LanPvpState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

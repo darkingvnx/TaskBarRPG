@@ -378,9 +378,117 @@ function makeFrostTexture(variant: number, far: boolean): Texture {
   return nearestTex(c);
 }
 
+// ============================================================================
+// 7. THÀNH CỔ DUNG NHAM (VOLCANO) — Obsidian crags, glowing magma fissures & embers
+// ============================================================================
+function makeVolcanoTexture(variant: number, far: boolean): Texture {
+  const [c, ctx] = makeCanvas(48, 48);
+  if (far) {
+    const cx = 24;
+    for (let row = 0; row < 26; row++) {
+      const half = Math.round((row / 26) * 20) + 4;
+      rect(ctx, cx - half, 22 + row, half * 2, 1, "rgba(74, 42, 46, 0.36)");
+    }
+    rect(ctx, 20, 22, 8, 3, "rgba(251, 146, 60, 0.42)");
+    return nearestTex(c);
+  }
+  if (variant === 0) {
+    // Obsidian spire with warm magma vein
+    softGlow(ctx, 24, 32, 14, "rgba(249, 115, 22, 0.32)");
+    rect(ctx, 14, 18, 20, 30, "#2c1e26");
+    rect(ctx, 18, 12, 12, 36, "#422b36");
+    rect(ctx, 20, 11, 8, 2, "#9a5b62");
+    rect(ctx, 23, 18, 2, 24, "#f97316");
+    rect(ctx, 23, 24, 2, 10, "#fde047");
+  } else if (variant === 1) {
+    // Smoldering basalt ruins pillar
+    rect(ctx, 12, 24, 24, 24, "#31232b");
+    rect(ctx, 14, 22, 20, 4, "#593b47");
+    rect(ctx, 16, 30, 16, 2, "#fb923c");
+    rect(ctx, 20, 38, 8, 2, "#f97316");
+  } else {
+    // Magma boulder cluster
+    rect(ctx, 8, 34, 32, 14, "#291c22");
+    rect(ctx, 12, 31, 24, 10, "#452d36");
+    rect(ctx, 15, 30, 18, 2, "#fb923c");
+  }
+  return nearestTex(c);
+}
+
+// ============================================================================
+// 8. THÁNH ĐỊA HƯ KHÔNG (VOID) — Floating violet monoliths, astral runes & starlight
+// ============================================================================
+function makeVoidTexture(variant: number, far: boolean): Texture {
+  const [c, ctx] = makeCanvas(48, 50);
+  if (far) {
+    rect(ctx, 16, 16, 14, 28, "rgba(109, 40, 217, 0.28)");
+    rect(ctx, 19, 14, 8, 3, "rgba(196, 181, 253, 0.38)");
+    return nearestTex(c);
+  }
+  if (variant === 0) {
+    // Floating obsidian obelisk with glowing violet rune
+    softGlow(ctx, 24, 25, 16, "rgba(167, 139, 250, 0.34)");
+    rect(ctx, 18, 12, 12, 26, "#2e1a47");
+    rect(ctx, 20, 10, 8, 28, "#4c2b78");
+    rect(ctx, 21, 9, 6, 2, "#ddd6fe");
+    rect(ctx, 22, 17, 4, 2, "#e879f9");
+    rect(ctx, 23, 21, 2, 7, "#c084fc");
+    rect(ctx, 14, 42, 20, 8, "#221436");
+  } else if (variant === 1) {
+    // Astral crystal shard
+    softGlow(ctx, 24, 30, 13, "rgba(217, 70, 239, 0.30)");
+    rect(ctx, 20, 18, 8, 28, "#6d28d9");
+    rect(ctx, 22, 16, 4, 26, "#c4b5fd");
+    rect(ctx, 12, 30, 6, 16, "#5b21b6");
+    rect(ctx, 30, 28, 6, 18, "#5b21b6");
+  } else {
+    // Shattered void pedestal
+    rect(ctx, 10, 34, 28, 16, "#27173d");
+    rect(ctx, 13, 32, 22, 4, "#5b21b6");
+    rect(ctx, 15, 31, 18, 2, "#c4b5fd");
+  }
+  return nearestTex(c);
+}
+
+// ============================================================================
+// 9. HẦM NGỤC (DUNGEON) — Ancient stone bricks, wall torches & arcane floor runes
+// ============================================================================
+function makeDungeonTexture(variant: number, far: boolean): Texture {
+  const [c, ctx] = makeCanvas(48, 48);
+  if (far) {
+    rect(ctx, 12, 16, 24, 32, "rgba(71, 85, 105, 0.30)");
+    rect(ctx, 14, 15, 20, 2, "rgba(148, 163, 184, 0.32)");
+    return nearestTex(c);
+  }
+  if (variant === 0) {
+    // Dungeon stone pillar with warm wall brazier torch
+    softGlow(ctx, 24, 20, 15, "rgba(251, 191, 36, 0.36)");
+    rect(ctx, 17, 18, 14, 30, "#334155");
+    rect(ctx, 19, 18, 5, 30, "#475569");
+    rect(ctx, 15, 16, 18, 3, "#64748b");
+    rect(ctx, 21, 19, 6, 4, "#f59e0b");
+    rect(ctx, 22, 16, 4, 5, "#fde047");
+    rect(ctx, 23, 15, 2, 3, "#ffffff");
+  } else if (variant === 1) {
+    // Cracked dungeon arch / iron grate
+    rect(ctx, 10, 22, 28, 26, "#1e293b");
+    rect(ctx, 12, 20, 24, 4, "#475569");
+    rect(ctx, 15, 26, 2, 20, "#64748b");
+    rect(ctx, 23, 26, 2, 20, "#64748b");
+    rect(ctx, 31, 26, 2, 20, "#64748b");
+  } else {
+    // Runic dungeon stone block
+    rect(ctx, 10, 32, 28, 16, "#334155");
+    rect(ctx, 12, 30, 24, 4, "#64748b");
+    rect(ctx, 20, 36, 8, 2, "#38bdf8");
+    rect(ctx, 23, 34, 2, 6, "#7dd3fc");
+  }
+  return nearestTex(c);
+}
+
 /**
- * Harmonious, well-lit Parallax Taskbar Environment supporting 6 biomes:
- * `forest`, `cave`, `river`, `sakura`, `desert`, `frost`.
+ * Harmonious, well-lit Parallax Taskbar Environment supporting 9 themes:
+ * `forest`, `cave`, `river`, `sakura`, `desert`, `frost`, `volcano`, `void`, `dungeon`.
  * All elements stay strictly within the bottom 40px Taskbar band (12px for River),
  * with no muddy dark tint overlay and real-time Brightness (50%-150%) + Opacity control.
  */
@@ -439,6 +547,18 @@ export class EnvironmentLayer {
       frost: {
         far: [0].map((v) => makeFrostTexture(v, true)),
         mid: [0, 1, 2].map((v) => makeFrostTexture(v, false)),
+      },
+      volcano: {
+        far: [0].map((v) => makeVolcanoTexture(v, true)),
+        mid: [0, 1, 2].map((v) => makeVolcanoTexture(v, false)),
+      },
+      void: {
+        far: [0].map((v) => makeVoidTexture(v, true)),
+        mid: [0, 1, 2].map((v) => makeVoidTexture(v, false)),
+      },
+      dungeon: {
+        far: [0].map((v) => makeDungeonTexture(v, true)),
+        mid: [0, 1, 2].map((v) => makeDungeonTexture(v, false)),
       },
     };
 
@@ -528,6 +648,9 @@ export class EnvironmentLayer {
       sakura: 7711,
       desert: 5521,
       frost: 8833,
+      volcano: 6611,
+      void: 9977,
+      dungeon: 3141,
     };
     const rng = createRng(seedMap[this.activeTheme] ?? 1337);
     const set = this.texBank[this.activeTheme] ?? this.texBank.forest;
@@ -576,7 +699,7 @@ export class EnvironmentLayer {
           : 135 + rng() * 220;
     }
 
-    // 3. Theme-specific ambient particles (fireflies, crystal glints, sakura petals, snowflakes)
+    // 3. Theme-specific ambient particles (fireflies, crystal glints, embers, void motes, petals, snow)
     const count =
       this.activeTheme === "sakura" || this.activeTheme === "frost" ? 18 : isRiver ? 10 : 14;
     for (let i = 0; i < count; i++) {
@@ -615,7 +738,19 @@ export class EnvironmentLayer {
                 : 0xd8b4fe
               : this.activeTheme === "desert"
                 ? 0xfde68a
-                : 0xa5f3fc;
+                : this.activeTheme === "volcano"
+                  ? i % 2 === 0
+                    ? 0xfb923c
+                    : 0xfef08a
+                  : this.activeTheme === "void"
+                    ? i % 2 === 0
+                      ? 0xc4b5fd
+                      : 0xe879f9
+                    : this.activeTheme === "dungeon"
+                      ? i % 2 === 0
+                        ? 0xfbbf24
+                        : 0x38bdf8
+                      : 0xa5f3fc;
         this.particles.push({
           x: px,
           y: isRiver ? this.screenHeight - 3 - rng() * 8 : groundY - 4 - rng() * 26,
@@ -662,6 +797,18 @@ export class EnvironmentLayer {
         g.rect(0, y - 6, w, 6).fill({ color: 0x8ec5ea, alpha: 0.66 });
         g.rect(0, y - 8, w, 2).fill({ color: 0xf0f9ff, alpha: 0.85 });
         break;
+      case "volcano":
+        g.rect(0, y - 6, w, 6).fill({ color: 0x3b2229, alpha: 0.72 });
+        g.rect(0, y - 8, w, 2).fill({ color: 0xf97316, alpha: 0.76 });
+        break;
+      case "void":
+        g.rect(0, y - 6, w, 6).fill({ color: 0x2e1a47, alpha: 0.72 });
+        g.rect(0, y - 8, w, 2).fill({ color: 0xc084fc, alpha: 0.78 });
+        break;
+      case "dungeon":
+        g.rect(0, y - 6, w, 6).fill({ color: 0x334155, alpha: 0.75 });
+        g.rect(0, y - 8, w, 2).fill({ color: 0x94a3b8, alpha: 0.8 });
+        break;
     }
 
     // Subtle diagonal warm sunlight shafts for Forest & Sakura (strictly inside 40px band)
@@ -671,6 +818,7 @@ export class EnvironmentLayer {
       const topY = y - 38;
       for (let bx = 180; bx < w - 120; bx += 360) {
         this.sunbeamGfx
+          .beginPath()
           .moveTo(bx, topY)
           .lineTo(bx + 28, topY)
           .lineTo(bx + 10, y - 4)

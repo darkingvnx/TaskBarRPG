@@ -144,6 +144,7 @@ impl GameEngine {
         self.player.exp_to_next = self.exp_curve_for(self.player.level);
 
         self.ensure_all_class_loadouts();
+        self.ensure_campaign_initialized();
         let stats = self.derived_stats();
         self.player.current_hp = self.player.current_hp.clamp(1, stats.max_hp);
         self.player.rage = self.player.rage.clamp(0.0, 100.0);

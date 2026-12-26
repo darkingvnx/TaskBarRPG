@@ -58,13 +58,18 @@ impl GameEngine {
             self.threat_timer_ms = 0;
         }
 
-        // World Boss 15-minute auto-spawn timer
-        let has_boss = self.monsters.iter().any(|m| m.is_boss);
-        if !has_boss {
-            if self.boss_spawn_remaining_ms > dt_ms {
-                self.boss_spawn_remaining_ms -= dt_ms;
-            } else {
-                let _ = self.summon_world_boss();
+        // V5.0 Dungeon Key auto-regeneration (+1 key every 15 minutes)
+        self.tick_dungeon_key_regen(dt_ms);
+
+        // World Boss 15-minute auto-spawn timer (paused inside instanced Dungeons)
+        if self.active_dungeon.is_none() {
+            let has_boss = self.monsters.iter().any(|m| m.is_boss);
+            if !has_boss {
+                if self.boss_spawn_remaining_ms > dt_ms {
+                    self.boss_spawn_remaining_ms -= dt_ms;
+                } else {
+                    let _ = self.summon_world_boss();
+                }
             }
         }
 
@@ -95,8 +100,12 @@ impl GameEngine {
         // 0. Auto-drink HP Potion when Hero drops below 35% HP (10s cooldown)
         self.try_auto_drink_potion();
 
-        // 1. Spawn monsters
-        self.tick_spawner(dt_ms);
+        // 1. Spawn outdoor monsters OR tick active Instanced Dungeon
+        if self.active_dungeon.is_some() {
+            self.tick_dungeon(dt_ms);
+        } else {
+            self.tick_spawner(dt_ms);
+        }
 
         // 2. Hero combat & skill rotation
         self.tick_hero(dt_sec);
@@ -109,6 +118,37 @@ impl GameEngine {
 
         // 4b. Active ground traps DoT
         self.tick_ground_traps(dt_ms);
+
+        // 4c. Biome Environmental Burn (e.g., Golden Desert / Volcanic Citadel heat, mitigated by Fire Resist)
+        if self.active_dungeon.is_none() && self.in_combat_ms > 0 {
+            self.biome_burn_accum_ms += dt_ms;
+            if self.biome_burn_accum_ms >= 3000 {
+                self.biome_burn_accum_ms = 0;
+                if let Some(zone) = self.zones_map.get(&self.active_zone_id).cloned() {
+                    if zone.biome_effect.burn_hp_pct > 0.0 {
+                        let stats = self.derived_stats();
+                        let res = zone
+                            .biome_effect
+                            .resist_element
+                            .and_then(|el| stats.element_resists.get(el.as_str()).copied())
+                            .unwrap_or(0.0);
+                        let raw_burn = (stats.max_hp as f32)
+                            * zone.biome_effect.burn_hp_pct
+                            * (1.0 - res).max(0.15);
+                        let burn_dmg = raw_burn.round().max(1.0) as i32;
+                        self.player.current_hp = (self.player.current_hp - burn_dmg).max(1);
+                        self.pending_events.push(CombatEvent::Damage {
+                            target_uid: None,
+                            x: self.player.x,
+                            amount: burn_dmg,
+                            is_crit: false,
+                            is_player_hit: true,
+                            from_click: false,
+                        });
+                    }
+                }
+            }
+        }
 
         // 5. Loot auto-pickup
         self.tick_loot_auto_pickup(dt_ms);
@@ -270,7 +310,7 @@ impl GameEngine {
         Ok(())
     }
 
-    fn spawn_monster_from_def(
+    pub(crate) fn spawn_monster_from_def(
         &mut self,
         def: MonsterDef,
         is_elite: bool,
@@ -297,9 +337,23 @@ impl GameEngine {
         let threat_atk = 1.0 + 0.12 * (self.threat_level as f32);
         let phase_mult = self.time_phase_monster_mult();
 
+        let (biome_atk_mult, biome_def_mult) = if self.active_dungeon.is_none() {
+            self.zones_map
+                .get(&self.active_zone_id)
+                .map(|z| {
+                    (
+                        1.0 + z.biome_effect.monster_atk_bonus.max(0.0),
+                        1.0 + z.biome_effect.monster_def_bonus.max(0.0),
+                    )
+                })
+                .unwrap_or((1.0, 1.0))
+        } else {
+            (1.0, 1.0)
+        };
+
         let mut hp = ((def.max_hp as f32) * threat_hp * phase_mult).round() as i32;
-        let mut atk = ((def.atk as f32) * threat_atk * phase_mult).round() as i32;
-        let mut mdef = def.def;
+        let mut atk = ((def.atk as f32) * threat_atk * phase_mult * biome_atk_mult).round() as i32;
+        let mut mdef = ((def.def as f32) * biome_def_mult).round() as i32;
         let mut speed = def.move_speed;
         let mut cd = def.attack_cooldown_ms;
         let mut scale = def.scale;
@@ -881,7 +935,7 @@ impl GameEngine {
 
             for _ in 0..skill.hits.max(1) {
                 for uid in &target_uids {
-                    self.deal_damage_to_monster(
+                    self.deal_damage_to_monster_with_element(
                         *uid,
                         stats.atk as f32 * eff_damage_mult,
                         stats.crit_rate,
@@ -890,6 +944,7 @@ impl GameEngine {
                         skill.guaranteed_crit,
                         false,
                         knockback,
+                        Some(skill.element),
                     );
                 }
             }
@@ -1154,6 +1209,32 @@ impl GameEngine {
         from_click: bool,
         knockback: bool,
     ) {
+        self.deal_damage_to_monster_with_element(
+            target_uid,
+            raw_atk,
+            crit_rate,
+            crit_damage,
+            lifesteal,
+            force_crit,
+            from_click,
+            knockback,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn deal_damage_to_monster_with_element(
+        &mut self,
+        target_uid: u64,
+        raw_atk: f32,
+        crit_rate: f32,
+        crit_damage: f32,
+        lifesteal: f32,
+        force_crit: bool,
+        from_click: bool,
+        knockback: bool,
+        atk_element: Option<crate::models::Element>,
+    ) {
         let Some(pos) = self.monsters.iter().position(|m| m.uid == target_uid) else {
             return;
         };
@@ -1169,7 +1250,10 @@ impl GameEngine {
         let base_dmg = (raw_atk - eff_def * 0.45).max(raw_atk * 0.25);
         let variance = rng.gen_range(0.92..=1.08);
         let crit_mult = if is_crit { crit_damage } else { 1.0 };
-        let damage = (base_dmg * variance * crit_mult).round().max(1.0) as i32;
+        let eff_el = atk_element.unwrap_or(stats.attack_element);
+        let def_el = crate::models::Element::from_str_lossy(&self.monsters[pos].element);
+        let elem_mult = crate::models::Element::counter_multiplier(eff_el, def_el);
+        let damage = (base_dmg * variance * crit_mult * elem_mult).round().max(1.0) as i32;
 
         if is_crit {
             self.record_bounty_progress(BountyKind::DealCrits, 1);
@@ -1473,7 +1557,19 @@ impl GameEngine {
         }
         if monster.is_boss {
             self.record_bounty_progress(BountyKind::KillBoss, 1);
+            // Outdoor World Bosses drop +1 Dungeon Key (up to max)
+            if self.active_dungeon.is_none()
+                && self.player.dungeon.dungeon_keys < self.player.dungeon.max_dungeon_keys
+            {
+                self.player.dungeon.dungeon_keys += 1;
+                self.pending_events.push(CombatEvent::QuestBanner {
+                    x: monster.x,
+                    label: "🔑 +1 Chìa Khóa Hầm Ngục!".to_string(),
+                    color: "#38bdf8".to_string(),
+                });
+            }
         }
+        self.record_campaign_kill(monster.is_boss, monster.x);
 
         let kill_rage = if monster.is_boss { 40.0 } else { 12.0 } * RAGE_GAIN_MULT;
         self.player.rage = (self.player.rage + kill_rage).min(100.0);
@@ -1574,6 +1670,11 @@ impl GameEngine {
             exp: exp_gain,
             gold: gold_gain,
         });
+
+        if let Some(ref mut d) = self.active_dungeon {
+            d.enemies_killed = d.enemies_killed.saturating_add(1);
+            d.gold_earned = d.gold_earned.saturating_add(gold_gain);
+        }
 
         self.grant_exp(exp_gain);
 
@@ -1678,7 +1779,7 @@ impl GameEngine {
         }
     }
 
-    fn grant_exp(&mut self, amount: u64) {
+    pub(crate) fn grant_exp(&mut self, amount: u64) {
         self.player.exp += amount;
         let mut leveled = false;
         while self.player.exp >= self.player.exp_to_next {
@@ -2194,6 +2295,12 @@ impl GameEngine {
         });
 
         if self.player.current_hp <= 0 {
+            if self.active_dungeon.is_some() {
+                self.exit_dungeon(Some(
+                    "💀 Thất bại trong Hầm Ngục — Đã trở về bản đồ an toàn!".to_string(),
+                ));
+                return true;
+            }
             self.player.current_hp = 0;
             self.player.respawn_remaining_ms = HERO_RESPAWN_DURATION_MS;
             self.threat_level = self.threat_level.saturating_sub(2);

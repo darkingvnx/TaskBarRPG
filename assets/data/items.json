@@ -18,7 +18,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Thanh kiếm gỗ nhẹ, chuẩn mực cho Hiệp Sĩ mới vào nghề."
+    "description": "Thanh kiếm gỗ nhẹ, chuẩn mực cho Hiệp Sĩ mới vào nghề.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "iron_shortsword",
@@ -39,7 +42,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Lưỡi thép rèn sắc bén, cân bằng công thủ."
+    "description": "Lưỡi thép rèn sắc bén, cân bằng công thủ.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "steel_longsword",
@@ -60,7 +66,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Thanh trường kiếm hoàng gia thuộc bộ Chiến Thần."
+    "description": "Thanh trường kiếm hoàng gia thuộc bộ Chiến Thần.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t4_sword",
@@ -81,7 +90,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Lưỡi kiếm khắc thánh ấn phát sáng rực rỡ."
+    "description": "Lưỡi kiếm khắc thánh ấn phát sáng rực rỡ.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t5_sword",
@@ -102,7 +114,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Thanh thánh kiếm bậc V kết tinh ánh mặt trời."
+    "description": "Thanh thánh kiếm bậc V kết tinh ánh mặt trời.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t1_gs",
@@ -123,7 +138,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Đại kiếm nặng nề, mỗi nhát bổ xuống đầy uy lực."
+    "description": "Đại kiếm nặng nề, mỗi nhát bổ xuống đầy uy lực.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t2_gs",
@@ -144,7 +162,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Lưỡi kiếm bản rộng nghiền nát khiên quái vật."
+    "description": "Lưỡi kiếm bản rộng nghiền nát khiên quái vật.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t3_gs",
@@ -165,7 +186,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Rèn từ sắt đỏ, gây sát thương vật lý khổng lồ."
+    "description": "Rèn từ sắt đỏ, gây sát thương vật lý khổng lồ.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "runic_greatsword",
@@ -186,7 +210,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Khắc cổ ngữ phát sáng xanh tím, chém xuyên giáp pha lê."
+    "description": "Khắc cổ ngữ phát sáng xanh tím, chém xuyên giáp pha lê.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "dragon_slayer_blade",
@@ -207,7 +234,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Tuyệt tác rèn từ vảy Rồng Pha Lê, bùng nổ chí mạng."
+    "description": "Tuyệt tác rèn từ vảy Rồng Pha Lê, bùng nổ chí mạng.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t1_spear",
@@ -228,7 +258,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Ngọn thương dài giúp Hiệp Sĩ đâm xa và xuyên giáp."
+    "description": "Ngọn thương dài giúp Hiệp Sĩ đâm xa và xuyên giáp.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t2_spear",
@@ -249,7 +282,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Thương dài thép tôi xuyên thủng giáp quái tinh anh."
+    "description": "Thương dài thép tôi xuyên thủng giáp quái tinh anh.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t3_spear",
@@ -270,7 +306,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Mũi thương bạc lướt gió, tầm đánh vượt trội."
+    "description": "Mũi thương bạc lướt gió, tầm đánh vượt trội.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t4_spear",
@@ -291,7 +330,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Ngọn thương kết tinh năng lượng xuyên giáp cực mạnh."
+    "description": "Ngọn thương kết tinh năng lượng xuyên giáp cực mạnh.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "knight_t5_spear",
@@ -312,7 +354,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Thần khí bậc V đâm thủng mọi lớp khiên Boss Thế Giới."
+    "description": "Thần khí bậc V đâm thủng mọi lớp khiên Boss Thế Giới.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t1_bow",
@@ -333,7 +378,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Cây cung gỗ sồi nhẹ cho tầm bắn xa và chính xác."
+    "description": "Cây cung gỗ sồi nhẹ cho tầm bắn xa và chính xác.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t2_bow",
@@ -354,7 +402,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Cánh cung uốn dẻo tăng mạnh sát thương chí mạng."
+    "description": "Cánh cung uốn dẻo tăng mạnh sát thương chí mạng.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t3_bow",
@@ -375,7 +426,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Mũi tên lướt gió xuyên thủng mục tiêu từ xa."
+    "description": "Mũi tên lướt gió xuyên thủng mục tiêu từ xa.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t4_bow",
@@ -396,7 +450,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Ánh trăng hội tụ trên dây cung, bạo kích liên hồi."
+    "description": "Ánh trăng hội tụ trên dây cung, bạo kích liên hồi.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t5_bow",
@@ -417,7 +474,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Cây trường cung huyền thoại bắn tan bầu trời."
+    "description": "Cây trường cung huyền thoại bắn tan bầu trời.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t1_xbow",
@@ -438,7 +498,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Nỏ nhỏ gọn có lực bắn chuẩn xác và sát thương cao."
+    "description": "Nỏ nhỏ gọn có lực bắn chuẩn xác và sát thương cao.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t2_xbow",
@@ -459,7 +522,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Lực căng dây thép phóng mũi tên đâm xuyên phòng thủ."
+    "description": "Lực căng dây thép phóng mũi tên đâm xuyên phòng thủ.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t3_xbow",
@@ -480,7 +546,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Nỏ liên phát chuẩn xác cao, sát thương ổn định."
+    "description": "Nỏ liên phát chuẩn xác cao, sát thương ổn định.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t4_xbow",
@@ -501,7 +570,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Phóng tên nặng công phá mạnh mẽ vào Boss Thế Giới."
+    "description": "Phóng tên nặng công phá mạnh mẽ vào Boss Thế Giới.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t5_xbow",
@@ -522,7 +594,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Siêu nỏ bậc V xuyên thủng mọi lớp giáp dày nhất."
+    "description": "Siêu nỏ bậc V xuyên thủng mọi lớp giáp dày nhất.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t1_tbow",
@@ -543,7 +618,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Cặp cung ngắn cho tốc độ bắn nhanh vượt trội."
+    "description": "Cặp cung ngắn cho tốc độ bắn nhanh vượt trội.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t2_tbow",
@@ -564,7 +642,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Bắn mưa tên liên tục khiến quái không kịp áp sát."
+    "description": "Bắn mưa tên liên tục khiến quái không kịp áp sát.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t3_tbow",
@@ -585,7 +666,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Tốc độ bắn cực đại, kết hợp hoàn hảo bộ Sát Ảnh."
+    "description": "Tốc độ bắn cực đại, kết hợp hoàn hảo bộ Sát Ảnh.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t4_tbow",
@@ -606,7 +690,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Mỗi phát bắn kéo theo tia chớp tốc độ ánh sáng."
+    "description": "Mỗi phát bắn kéo theo tia chớp tốc độ ánh sáng.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "archer_t5_tbow",
@@ -627,7 +714,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Cặp cung thần tốc xả đạn không ngừng nghỉ."
+    "description": "Cặp cung thần tốc xả đạn không ngừng nghỉ.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t1_staff",
@@ -648,7 +738,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Cây trượng gỗ tích tụ ma lực nguyên tố cơ bản."
+    "description": "Cây trượng gỗ tích tụ ma lực nguyên tố cơ bản.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t2_staff",
@@ -669,7 +762,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Khuếch đại cầu lửa và băng nổ diện rộng."
+    "description": "Khuếch đại cầu lửa và băng nổ diện rộng.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t3_staff",
@@ -690,7 +786,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Trượng phép bậc III cường hóa phép diện rộng."
+    "description": "Trượng phép bậc III cường hóa phép diện rộng.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t4_staff",
@@ -711,7 +810,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Dẫn truyền sấm sét từ bầu trời xuống toàn Taskbar."
+    "description": "Dẫn truyền sấm sét từ bầu trời xuống toàn Taskbar.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t5_staff",
@@ -732,7 +834,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Vũ khí pháp sư tối thượng triệu gọi thiên thạch hủy diệt."
+    "description": "Vũ khí pháp sư tối thượng triệu gọi thiên thạch hủy diệt.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t1_wand",
@@ -753,7 +858,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Đũa phép nhẹ giúp tung chiêu nhanh và linh hoạt."
+    "description": "Đũa phép nhẹ giúp tung chiêu nhanh và linh hoạt.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t2_wand",
@@ -774,7 +882,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Tăng tốc độ niệm chú và giảm thời gian hồi chiêu."
+    "description": "Tăng tốc độ niệm chú và giảm thời gian hồi chiêu.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t3_wand",
@@ -795,7 +906,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Tung loạt đạn ma pháp liên hoàn cực nhanh."
+    "description": "Tung loạt đạn ma pháp liên hoàn cực nhanh.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t4_wand",
@@ -816,7 +930,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Giảm sâu hồi chiêu phép và tăng tốc đánh vượt bậc."
+    "description": "Giảm sâu hồi chiêu phép và tăng tốc đánh vượt bậc.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t5_wand",
@@ -837,7 +954,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Đũa phép bậc V giúp xoay vòng chiêu không ngừng."
+    "description": "Đũa phép bậc V giúp xoay vòng chiêu không ngừng.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t1_grim",
@@ -858,7 +978,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Cuốn sách ghi chép ấn chú cổ tăng lực chiêu cuối."
+    "description": "Cuốn sách ghi chép ấn chú cổ tăng lực chiêu cuối.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t2_grim",
@@ -879,7 +1002,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Khuếch đại mạnh sát thương các chiêu cuối nguyên tố."
+    "description": "Khuếch đại mạnh sát thương các chiêu cuối nguyên tố.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t3_grim",
@@ -900,7 +1026,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Sách phép hiếm tăng bùng nổ sát thương Ultimate."
+    "description": "Sách phép hiếm tăng bùng nổ sát thương Ultimate.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t4_grim",
@@ -921,7 +1050,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Mỗi trang sách chứa đựng cơn thịnh nộ thiên địa."
+    "description": "Mỗi trang sách chứa đựng cơn thịnh nộ thiên địa.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "mage_t5_grim",
@@ -942,7 +1074,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Báu vật bậc V khuếch đại tối đa sức mạnh Chiêu cuối."
+    "description": "Báu vật bậc V khuếch đại tối đa sức mạnh Chiêu cuối.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t1_dag",
@@ -963,7 +1098,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Lưỡi dao ngắn sắc lẹm, chí mạng và tốc đánh cao."
+    "description": "Lưỡi dao ngắn sắc lẹm, chí mạng và tốc đánh cao.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t2_dag",
@@ -984,7 +1122,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Ra đòn chớp nhoáng vào điểm yếu của mục tiêu."
+    "description": "Ra đòn chớp nhoáng vào điểm yếu của mục tiêu.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t3_dag",
@@ -1005,7 +1146,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Lưỡi dao mảnh khảm ngọc bạo kích cực cao."
+    "description": "Lưỡi dao mảnh khảm ngọc bạo kích cực cao.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t4_dag",
@@ -1026,7 +1170,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Chí mạng liên hoàn thuộc bộ trang bị Sát Ảnh."
+    "description": "Chí mạng liên hoàn thuộc bộ trang bị Sát Ảnh.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t5_dag",
@@ -1047,7 +1194,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Dao găm huyền thoại kết liễu kẻ địch trong chớp mắt."
+    "description": "Dao găm huyền thoại kết liễu kẻ địch trong chớp mắt.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t1_tb",
@@ -1068,7 +1218,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Cặp đao nhẹ đánh liên hoàn cực mượt."
+    "description": "Cặp đao nhẹ đánh liên hoàn cực mượt.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t2_tb",
@@ -1089,7 +1242,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Tốc độ chém liên tiếp làm quái không kịp trở tay."
+    "description": "Tốc độ chém liên tiếp làm quái không kịp trở tay.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t3_tb",
@@ -1110,7 +1266,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Bộ đôi lưỡi đao tím phát sáng khi tung liên trảm."
+    "description": "Bộ đôi lưỡi đao tím phát sáng khi tung liên trảm.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t4_tb",
@@ -1131,7 +1290,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Chém đôi cực nhanh kết hợp hút máu ổn định."
+    "description": "Chém đôi cực nhanh kết hợp hút máu ổn định.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t5_tb",
@@ -1152,7 +1314,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Tuyệt tác bậc V chém xé không gian bằng ảnh đao."
+    "description": "Tuyệt tác bậc V chém xé không gian bằng ảnh đao.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t1_kat",
@@ -1173,7 +1338,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Lưỡi kiếm cong sắc bén dễ gây vết thương chảy máu."
+    "description": "Lưỡi kiếm cong sắc bén dễ gây vết thương chảy máu.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t2_kat",
@@ -1194,7 +1362,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Nhát rút kiếm gọn gàng gây chảy máu liên tục."
+    "description": "Nhát rút kiếm gọn gàng gây chảy máu liên tục.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t3_kat",
@@ -1215,7 +1386,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Lưỡi kiếm ánh đỏ khiến quái mất máu không ngừng."
+    "description": "Lưỡi kiếm ánh đỏ khiến quái mất máu không ngừng.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t4_kat",
@@ -1236,7 +1410,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Mỗi đường chém đều sắc lẹm với sát thương bạo kích."
+    "description": "Mỗi đường chém đều sắc lẹm với sát thương bạo kích.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "assassin_t5_kat",
@@ -1257,7 +1434,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Thanh katana bậc V trứ danh gây chảy máu khủng khiếp."
+    "description": "Thanh katana bậc V trứ danh gây chảy máu khủng khiếp.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t1_scep",
@@ -1278,7 +1458,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Tăng sinh lực và độ bền cho các đệ tử triệu hồi."
+    "description": "Tăng sinh lực và độ bền cho các đệ tử triệu hồi.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t2_scep",
@@ -1299,7 +1482,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Đệ tử Golem và Sói trở nên cứng cáp vượt trội."
+    "description": "Đệ tử Golem và Sói trở nên cứng cáp vượt trội.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t3_scep",
@@ -1320,7 +1506,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Cộng hưởng linh hồn giúp đệ tử tăng mạnh HP & Giáp."
+    "description": "Cộng hưởng linh hồn giúp đệ tử tăng mạnh HP & Giáp.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t4_scep",
@@ -1341,7 +1530,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Triệu hồi đội quân tinh linh kiên cố bất khuất."
+    "description": "Triệu hồi đội quân tinh linh kiên cố bất khuất.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t5_scep",
@@ -1362,7 +1554,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Báu vật bậc V biến đệ tử thành chiến thần thực thụ."
+    "description": "Báu vật bậc V biến đệ tử thành chiến thần thực thụ.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t1_bell",
@@ -1383,7 +1578,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Tiếng chuông thúc đẩy tốc độ tấn công của đệ tử."
+    "description": "Tiếng chuông thúc đẩy tốc độ tấn công của đệ tử.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t2_bell",
@@ -1404,7 +1602,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Đệ tử di chuyển và tấn công nhanh hơn rõ rệt."
+    "description": "Đệ tử di chuyển và tấn công nhanh hơn rõ rệt.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t3_bell",
@@ -1425,7 +1626,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Âm thanh thanh thoát tăng tốc đánh toàn đội triệu hồi."
+    "description": "Âm thanh thanh thoát tăng tốc đánh toàn đội triệu hồi.",
+    "element": "poison",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t4_bell",
@@ -1446,7 +1650,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Tiếng chuông ma mị khuếch đại tốc độ đệ tử tối đa."
+    "description": "Tiếng chuông ma mị khuếch đại tốc độ đệ tử tối đa.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t5_bell",
@@ -1467,7 +1674,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Chuông linh hồn bậc V cho đệ tử ra đòn như bão."
+    "description": "Chuông linh hồn bậc V cho đệ tử ra đòn như bão.",
+    "element": "ice",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t1_tome",
@@ -1488,7 +1698,10 @@
     "sell_value": 14,
     "buy_value": 38,
     "in_shop": true,
-    "description": "Ghi chép cổ thuật tăng sát thương phép và đệ tử."
+    "description": "Ghi chép cổ thuật tăng sát thương phép và đệ tử.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t2_tome",
@@ -1509,7 +1722,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Tăng đều công kích của Triệu Hồi Sư lẫn đệ tử."
+    "description": "Tăng đều công kích của Triệu Hồi Sư lẫn đệ tử.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t3_tome",
@@ -1530,7 +1746,10 @@
     "sell_value": 130,
     "buy_value": 360,
     "in_shop": true,
-    "description": "Khuếch đại sát thương Hồn Tiễn và đội quân triệu hồi."
+    "description": "Khuếch đại sát thương Hồn Tiễn và đội quân triệu hồi.",
+    "element": "lightning",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t4_tome",
@@ -1551,7 +1770,10 @@
     "sell_value": 310,
     "buy_value": 860,
     "in_shop": true,
-    "description": "Cổ thư bậc IV truyền sức mạnh cổ long cho đệ tử."
+    "description": "Cổ thư bậc IV truyền sức mạnh cổ long cho đệ tử.",
+    "element": "shadow",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "summoner_t5_tome",
@@ -1572,7 +1794,10 @@
     "sell_value": 720,
     "buy_value": 2050,
     "in_shop": true,
-    "description": "Cổ thư bậc V tối thượng cho sức mạnh triệu hồi vô song."
+    "description": "Cổ thư bậc V tối thượng cho sức mạnh triệu hồi vô song.",
+    "element": "fire",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "cloth_tunic",
@@ -1593,7 +1818,10 @@
     "sell_value": 14,
     "buy_value": 36,
     "in_shop": true,
-    "description": "Áo vải dày dặn, chống trầy xước cơ bản."
+    "description": "Áo vải dày dặn, chống trầy xước cơ bản.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.11
   },
   {
     "id": "leather_armor",
@@ -1614,7 +1842,10 @@
     "sell_value": 40,
     "buy_value": 105,
     "in_shop": true,
-    "description": "Giáp da thuộc nhẹ, linh hoạt cho các chuyến săn quái."
+    "description": "Giáp da thuộc nhẹ, linh hoạt cho các chuyến săn quái.",
+    "element": "physical",
+    "element_resist": "fire",
+    "resist_value": 0.16
   },
   {
     "id": "chainmail_vest",
@@ -1635,7 +1866,10 @@
     "sell_value": 115,
     "buy_value": 310,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Các mắt xích thép đan dày giảm mạnh sát thương."
+    "description": "Bộ Chiến Thần: Các mắt xích thép đan dày giảm mạnh sát thương.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.21
   },
   {
     "id": "knight_plate",
@@ -1656,7 +1890,10 @@
     "sell_value": 260,
     "buy_value": 710,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Bộ giáp tấm sáng bóng đứng vững trước Boss."
+    "description": "Bộ Chiến Thần: Bộ giáp tấm sáng bóng đứng vững trước Boss.",
+    "element": "physical",
+    "element_resist": "fire",
+    "resist_value": 0.26
   },
   {
     "id": "obsidian_aegis",
@@ -1677,7 +1914,10 @@
     "sell_value": 580,
     "buy_value": 1650,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Rèn từ đá hắc diện núi lửa, gần như bất khả xâm phạm."
+    "description": "Bộ Chiến Thần: Rèn từ đá hắc diện núi lửa, gần như bất khả xâm phạm.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.31
   },
   {
     "id": "shadow_cloak_armor",
@@ -1698,7 +1938,10 @@
     "sell_value": 265,
     "buy_value": 720,
     "in_shop": true,
-    "description": "Bộ Sát Ảnh: Áo choàng bóng đêm tăng chí mạng và tốc độ."
+    "description": "Bộ Sát Ảnh: Áo choàng bóng đêm tăng chí mạng và tốc độ.",
+    "element": "physical",
+    "element_resist": "fire",
+    "resist_value": 0.26
   },
   {
     "id": "fortune_mantle",
@@ -1719,7 +1962,10 @@
     "sell_value": 125,
     "buy_value": 330,
     "in_shop": true,
-    "description": "Bộ Hoàng Kim: Dệt chỉ vàng thu hút Vàng và chiến lợi phẩm."
+    "description": "Bộ Hoàng Kim: Dệt chỉ vàng thu hút Vàng và chiến lợi phẩm.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.21
   },
   {
     "id": "scout_hood",
@@ -1740,7 +1986,10 @@
     "sell_value": 14,
     "buy_value": 36,
     "in_shop": true,
-    "description": "Mũ vải nhẹ giúp giữ tầm nhìn thoáng khi săn quái."
+    "description": "Mũ vải nhẹ giúp giữ tầm nhìn thoáng khi săn quái.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "iron_helm",
@@ -1761,7 +2010,10 @@
     "sell_value": 38,
     "buy_value": 100,
     "in_shop": true,
-    "description": "Mũ sắt gia cố che chắn tốt trước đòn tấn công tầm xa."
+    "description": "Mũ sắt gia cố che chắn tốt trước đòn tấn công tầm xa.",
+    "element": "physical",
+    "element_resist": "fire",
+    "resist_value": 0.16
   },
   {
     "id": "crystal_circlet",
@@ -1782,7 +2034,10 @@
     "sell_value": 110,
     "buy_value": 295,
     "in_shop": true,
-    "description": "Bộ Sát Ảnh: Đính mảnh pha lê giúp tăng độ chính xác chí mạng."
+    "description": "Bộ Sát Ảnh: Đính mảnh pha lê giúp tăng độ chính xác chí mạng.",
+    "element": "physical",
+    "element_resist": "lightning",
+    "resist_value": 0.21
   },
   {
     "id": "valkyrie_helm",
@@ -1803,7 +2058,10 @@
     "sell_value": 250,
     "buy_value": 680,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Biểu tượng của các chiến binh bất khuất."
+    "description": "Bộ Chiến Thần: Biểu tượng của các chiến binh bất khuất.",
+    "element": "physical",
+    "element_resist": "shadow",
+    "resist_value": 0.26
   },
   {
     "id": "abyssal_crown",
@@ -1824,7 +2082,10 @@
     "sell_value": 560,
     "buy_value": 1580,
     "in_shop": true,
-    "description": "Bộ Hoàng Kim: Cổ vật biển sâu lan tỏa uy áp và tài lộc."
+    "description": "Bộ Hoàng Kim: Cổ vật biển sâu lan tỏa uy áp và tài lộc.",
+    "element": "physical",
+    "element_resist": "fire",
+    "resist_value": 0.31
   },
   {
     "id": "worn_boots",
@@ -1845,7 +2106,10 @@
     "sell_value": 14,
     "buy_value": 36,
     "in_shop": true,
-    "description": "Đôi giày đơn giản giúp bước chân êm ái trên Taskbar."
+    "description": "Đôi giày đơn giản giúp bước chân êm ái trên Taskbar.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.11
   },
   {
     "id": "hunter_greaves",
@@ -1866,7 +2130,10 @@
     "sell_value": 38,
     "buy_value": 98,
     "in_shop": true,
-    "description": "Ủng nhẹ tăng sự linh hoạt khi né tránh đòn đánh."
+    "description": "Ủng nhẹ tăng sự linh hoạt khi né tránh đòn đánh.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.16
   },
   {
     "id": "wind_striders",
@@ -1887,7 +2154,10 @@
     "sell_value": 112,
     "buy_value": 305,
     "in_shop": true,
-    "description": "Bộ Sát Ảnh: Khảm lông chim gió giúp truy đuổi cực nhanh."
+    "description": "Bộ Sát Ảnh: Khảm lông chim gió giúp truy đuổi cực nhanh.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.21
   },
   {
     "id": "shadow_treads",
@@ -1908,7 +2178,10 @@
     "sell_value": 245,
     "buy_value": 670,
     "in_shop": true,
-    "description": "Bộ Sát Ảnh: Bước chân vô thanh của sát thủ đêm Huyết Nguyệt."
+    "description": "Bộ Sát Ảnh: Bước chân vô thanh của sát thủ đêm Huyết Nguyệt.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.26
   },
   {
     "id": "celestial_sabaton",
@@ -1929,7 +2202,10 @@
     "sell_value": 560,
     "buy_value": 1550,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Chiến ngoa ánh kim cho sức mạnh thần thánh."
+    "description": "Bộ Chiến Thần: Chiến ngoa ánh kim cho sức mạnh thần thánh.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.31
   },
   {
     "id": "fortune_boots",
@@ -1950,7 +2226,10 @@
     "sell_value": 250,
     "buy_value": 680,
     "in_shop": true,
-    "description": "Bộ Hoàng Kim: Bước đi mang lại vận may và kho báu."
+    "description": "Bộ Hoàng Kim: Bước đi mang lại vận may và kho báu.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.26
   },
   {
     "id": "copper_ring",
@@ -1971,7 +2250,10 @@
     "sell_value": 16,
     "buy_value": 44,
     "in_shop": true,
-    "description": "Chiếc nhẫn đồng giản dị mang lại chút may mắn."
+    "description": "Chiếc nhẫn đồng giản dị mang lại chút may mắn.",
+    "element": "physical",
+    "element_resist": null,
+    "resist_value": 0.0
   },
   {
     "id": "silver_band",
@@ -1992,7 +2274,10 @@
     "sell_value": 42,
     "buy_value": 115,
     "in_shop": true,
-    "description": "Khắc phù văn dũng khí, tăng sức đánh ổn định."
+    "description": "Khắc phù văn dũng khí, tăng sức đánh ổn định.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.16
   },
   {
     "id": "emerald_ring",
@@ -2013,7 +2298,10 @@
     "sell_value": 118,
     "buy_value": 315,
     "in_shop": true,
-    "description": "Bộ Hoàng Kim: Viên ngọc lục bảo tăng sinh lực và tài lộc."
+    "description": "Bộ Hoàng Kim: Viên ngọc lục bảo tăng sinh lực và tài lộc.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.21
   },
   {
     "id": "ruby_crit_ring",
@@ -2034,7 +2322,10 @@
     "sell_value": 255,
     "buy_value": 690,
     "in_shop": true,
-    "description": "Bộ Sát Ảnh: Rực cháy năng lượng bạo kích."
+    "description": "Bộ Sát Ảnh: Rực cháy năng lượng bạo kích.",
+    "element": "physical",
+    "element_resist": "poison",
+    "resist_value": 0.26
   },
   {
     "id": "phantom_ring",
@@ -2055,7 +2346,10 @@
     "sell_value": 580,
     "buy_value": 1620,
     "in_shop": true,
-    "description": "Bộ Sát Ảnh: Di vật huyền thoại khuếch đại toàn diện sức mạnh."
+    "description": "Bộ Sát Ảnh: Di vật huyền thoại khuếch đại toàn diện sức mạnh.",
+    "element": "physical",
+    "element_resist": "shadow",
+    "resist_value": 0.31
   },
   {
     "id": "warlord_ring",
@@ -2076,7 +2370,10 @@
     "sell_value": 260,
     "buy_value": 700,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Khắc ấn chiến tranh tăng mạnh ATK & HP."
+    "description": "Bộ Chiến Thần: Khắc ấn chiến tranh tăng mạnh ATK & HP.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.26
   },
   {
     "id": "bone_charm",
@@ -2097,7 +2394,10 @@
     "sell_value": 16,
     "buy_value": 44,
     "in_shop": true,
-    "description": "Mặt dây chuyền khắc tay mang chút sinh khí."
+    "description": "Mặt dây chuyền khắc tay mang chút sinh khí.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.11
   },
   {
     "id": "amber_pendant",
@@ -2118,7 +2418,10 @@
     "sell_value": 44,
     "buy_value": 118,
     "in_shop": true,
-    "description": "Viên hổ phách ấm áp gia tăng thể lực và công kích."
+    "description": "Viên hổ phách ấm áp gia tăng thể lực và công kích.",
+    "element": "physical",
+    "element_resist": "physical",
+    "resist_value": 0.16
   },
   {
     "id": "sapphire_amulet",
@@ -2139,7 +2442,10 @@
     "sell_value": 122,
     "buy_value": 330,
     "in_shop": true,
-    "description": "Bộ Hoàng Kim: Ánh sáng lam ngọc hỗ trợ hồi phục và tung chiêu."
+    "description": "Bộ Hoàng Kim: Ánh sáng lam ngọc hỗ trợ hồi phục và tung chiêu.",
+    "element": "physical",
+    "element_resist": "ice",
+    "resist_value": 0.21
   },
   {
     "id": "bloodmoon_talisman",
@@ -2160,7 +2466,10 @@
     "sell_value": 270,
     "buy_value": 720,
     "in_shop": true,
-    "description": "Bộ Hoàng Kim: Hấp thụ sức mạnh Huyết Nguyệt, tăng mạnh vận may."
+    "description": "Bộ Hoàng Kim: Hấp thụ sức mạnh Huyết Nguyệt, tăng mạnh vận may.",
+    "element": "physical",
+    "element_resist": "poison",
+    "resist_value": 0.26
   },
   {
     "id": "heart_of_dragon",
@@ -2181,6 +2490,9 @@
     "sell_value": 620,
     "buy_value": 1750,
     "in_shop": true,
-    "description": "Bộ Chiến Thần: Cổ vật kết tinh từ trái tim Rồng Cổ Đại."
+    "description": "Bộ Chiến Thần: Cổ vật kết tinh từ trái tim Rồng Cổ Đại.",
+    "element": "physical",
+    "element_resist": "lightning",
+    "resist_value": 0.31
   }
 ]

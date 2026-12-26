@@ -2,6 +2,7 @@ import type {
   AffixKind,
   BalanceConfig,
   ClassId,
+  ElementType,
   EquipSlot,
   ItemAffix,
   ItemRarity,
@@ -11,6 +12,54 @@ import type {
 
 export const POPUP_WIDTH = 880;
 export const POPUP_HEIGHT = 254;
+
+export const ELEMENT_META: Record<
+  ElementType,
+  { icon: string; label: string; badge: string; counters: string }
+> = {
+  physical: {
+    icon: "⚔",
+    label: "Vật Lý",
+    badge: "bg-slate-800 border-slate-400/50 text-slate-200",
+    counters: "Khắc Bóng Tối (+25%)",
+  },
+  fire: {
+    icon: "🔥",
+    label: "Lửa",
+    badge: "bg-orange-950/90 border-orange-400/60 text-orange-300",
+    counters: "Khắc Băng (+25%)",
+  },
+  ice: {
+    icon: "❄",
+    label: "Băng",
+    badge: "bg-sky-950/90 border-sky-400/60 text-sky-300",
+    counters: "Khắc Sét (+25%)",
+  },
+  lightning: {
+    icon: "⚡",
+    label: "Sét",
+    badge: "bg-yellow-950/90 border-yellow-400/60 text-yellow-300",
+    counters: "Khắc Độc (+25%)",
+  },
+  poison: {
+    icon: "☠",
+    label: "Độc",
+    badge: "bg-emerald-950/90 border-emerald-400/60 text-emerald-300",
+    counters: "Khắc Vật Lý (+25%)",
+  },
+  shadow: {
+    icon: "🌑",
+    label: "Bóng Tối",
+    badge: "bg-purple-950/90 border-purple-400/60 text-purple-300",
+    counters: "Khắc Lửa (+25%)",
+  },
+};
+
+export function renderElementBadge(el?: ElementType | null, compact = false): string {
+  const key: ElementType = el && ELEMENT_META[el] ? el : "physical";
+  const m = ELEMENT_META[key];
+  return `<span title="${m.label} — ${m.counters}" class="px-1 py-0.2 rounded border text-[8px] font-bold ${m.badge}">${m.icon}${compact ? "" : ` ${m.label}`}</span>`;
+}
 
 export const ALL_SLOTS: EquipSlot[] = ["weapon", "armor", "helmet", "boots", "ring", "amulet"];
 

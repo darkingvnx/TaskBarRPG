@@ -365,6 +365,10 @@ async function bootstrap(): Promise<void> {
     base.threat_next_ms = d.threat_next_ms;
     base.boss_spawn_remaining_ms = d.boss_spawn_remaining_ms;
     base.shop.refresh_remaining_ms = d.shop_refresh_remaining_ms;
+    base.active_dungeon = d.active_dungeon;
+    base.portal_active = d.portal_active;
+    base.portal_target_zone_name = d.portal_target_zone_name;
+    base.lan_pvp = d.lan_pvp;
     base.events = d.events;
     base.paused = d.paused;
     base.playfield_width = d.playfield_width;
@@ -404,6 +408,14 @@ async function bootstrap(): Promise<void> {
       }
     });
     pushInteractiveHitboxes(true);
+  };
+
+  const updateLanInSnapshot = (lanState: import("./types").LanPvpState) => {
+    if (currentSnapshot) {
+      currentSnapshot = { ...currentSnapshot, lan_pvp: lanState };
+      popup.updateSnapshot(currentSnapshot);
+    }
+    return lanState;
   };
 
   popup = new PopupUI(popupLayerEl, {
@@ -525,6 +537,12 @@ async function bootstrap(): Promise<void> {
       applyAll(out.snapshot);
       return out.message;
     },
+    onBuyDungeonKey: async () => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.buyDungeonKey();
+      applyAll(out.snapshot);
+      return out.message;
+    },
     onClaimBounty: async (bountyId) => {
       if (!isTauriRuntime()) return "Preview mode";
       const out = await tauriBridge.claimBounty(bountyId);
@@ -538,6 +556,42 @@ async function bootstrap(): Promise<void> {
     onSelectZone: async (zoneId) => {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.selectZone(zoneId));
+    },
+    onEnterPortal: async () => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.enterPortal();
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onEnterDungeon: async (kind) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.enterDungeon(kind);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onExitDungeon: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.exitDungeon());
+    },
+    onLanHost: async (port) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanHostRoom(port));
+    },
+    onLanJoin: async (addr) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanJoinRoom(addr));
+    },
+    onLanReady: async (ready) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanSetReady(ready));
+    },
+    onLanLeave: async () => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanLeaveRoom());
+    },
+    onLanRefresh: async () => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanGetState());
     },
     onTogglePause: async (paused) => {
       const snap = previewMock
@@ -572,6 +626,16 @@ async function bootstrap(): Promise<void> {
     onLootClick: async (uid: number) => {
       if (previewMock) return;
       applyAll(await tauriBridge.pickupLoot(uid));
+    },
+    onPortalClick: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const out = await tauriBridge.enterPortal();
+        applyAll(out.snapshot);
+        popup.showToast(out.message);
+      } catch {
+        // Ignore if portal not yet unlocked
+      }
     },
   });
   renderer.setZoneEnvironments(

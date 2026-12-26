@@ -17,7 +17,8 @@
     "preferred_weapons": [
       "sword",
       "greatsword"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "knight_shield_bash",
@@ -37,7 +38,8 @@
     "preferred_weapons": [
       "sword",
       "spear"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "knight_whirlwind",
@@ -57,7 +59,8 @@
     "preferred_weapons": [
       "greatsword",
       "sword"
-    ]
+    ],
+    "element": "ice"
   },
   {
     "id": "knight_holy_guard",
@@ -74,7 +77,8 @@
     "rage_gain": 15.0,
     "vfx_type": "holy_aura",
     "summon_kind": null,
-    "preferred_weapons": []
+    "preferred_weapons": [],
+    "element": "fire"
   },
   {
     "id": "knight_heavy_cleave",
@@ -93,7 +97,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "greatsword"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "knight_lance_thrust",
@@ -112,7 +117,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "spear"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "knight_ult_judgment",
@@ -132,7 +138,8 @@
     "preferred_weapons": [
       "sword",
       "greatsword"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "knight_ult_valkyrie_spear",
@@ -152,7 +159,8 @@
     "preferred_weapons": [
       "spear",
       "greatsword"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "archer_pierce",
@@ -172,7 +180,8 @@
     "preferred_weapons": [
       "longbow",
       "crossbow"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "archer_multishot",
@@ -192,7 +201,8 @@
     "preferred_weapons": [
       "twin_bow",
       "longbow"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "archer_frost_arrow",
@@ -212,7 +222,8 @@
     "preferred_weapons": [
       "longbow",
       "crossbow"
-    ]
+    ],
+    "element": "ice"
   },
   {
     "id": "archer_wind_step",
@@ -232,7 +243,8 @@
     "preferred_weapons": [
       "longbow",
       "twin_bow"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "archer_heavy_bolt",
@@ -251,7 +263,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "crossbow"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "archer_twin_barrage",
@@ -270,7 +283,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "twin_bow"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "archer_ult_rain",
@@ -290,7 +304,8 @@
     "preferred_weapons": [
       "longbow",
       "crossbow"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "archer_ult_tempest",
@@ -310,7 +325,8 @@
     "preferred_weapons": [
       "twin_bow",
       "longbow"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "mage_fireball",
@@ -330,7 +346,8 @@
     "preferred_weapons": [
       "staff",
       "grimoire"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "mage_lightning",
@@ -350,7 +367,8 @@
     "preferred_weapons": [
       "staff",
       "wand"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "mage_frost_nova",
@@ -370,7 +388,8 @@
     "preferred_weapons": [
       "staff",
       "grimoire"
-    ]
+    ],
+    "element": "ice"
   },
   {
     "id": "mage_arcane_missiles",
@@ -389,7 +408,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "wand"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "mage_chain_spark",
@@ -409,7 +429,8 @@
     "preferred_weapons": [
       "wand",
       "staff"
-    ]
+    ],
+    "element": "lightning"
   },
   {
     "id": "mage_forbidden_seal",
@@ -428,7 +449,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "grimoire"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "mage_ult_meteor",
@@ -448,7 +470,8 @@
     "preferred_weapons": [
       "staff",
       "grimoire"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "mage_ult_starfall",
@@ -468,7 +491,8 @@
     "preferred_weapons": [
       "grimoire",
       "wand"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "assassin_shadow_strike",
@@ -488,7 +512,8 @@
     "preferred_weapons": [
       "dagger",
       "twin_blades"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "assassin_fan_knives",
@@ -507,7 +532,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "dagger"
-    ]
+    ],
+    "element": "poison"
   },
   {
     "id": "assassin_venom_cut",
@@ -527,7 +553,8 @@
     "preferred_weapons": [
       "dagger",
       "twin_blades"
-    ]
+    ],
+    "element": "poison"
   },
   {
     "id": "assassin_mirage",
@@ -547,7 +574,8 @@
     "preferred_weapons": [
       "twin_blades",
       "katana"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "assassin_iaido_bleed",
@@ -566,7 +594,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "katana"
-    ]
+    ],
+    "element": "physical"
   },
   {
     "id": "assassin_twin_cyclone",
@@ -585,7 +614,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "twin_blades"
-    ]
+    ],
+    "element": "ice"
   },
   {
     "id": "assassin_ult_phantom",
@@ -605,7 +635,8 @@
     "preferred_weapons": [
       "dagger",
       "twin_blades"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "assassin_ult_blood_moon",
@@ -624,7 +655,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "katana"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "summoner_wolf",
@@ -644,7 +676,8 @@
     "preferred_weapons": [
       "spirit_bell",
       "scepter"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "summoner_spirit",
@@ -664,7 +697,8 @@
     "preferred_weapons": [
       "ancient_tome",
       "spirit_bell"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "summoner_golem",
@@ -683,7 +717,8 @@
     "summon_kind": "golem",
     "preferred_weapons": [
       "scepter"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "summoner_soul_bolt",
@@ -703,7 +738,8 @@
     "preferred_weapons": [
       "ancient_tome",
       "scepter"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "summoner_bell_frenzy",
@@ -722,7 +758,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "spirit_bell"
-    ]
+    ],
+    "element": "fire"
   },
   {
     "id": "summoner_soul_nova",
@@ -741,7 +778,8 @@
     "summon_kind": null,
     "preferred_weapons": [
       "ancient_tome"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "summoner_ult_legion",
@@ -761,7 +799,8 @@
     "preferred_weapons": [
       "scepter",
       "spirit_bell"
-    ]
+    ],
+    "element": "shadow"
   },
   {
     "id": "summoner_ult_astral",
@@ -781,6 +820,7 @@
     "preferred_weapons": [
       "ancient_tome",
       "spirit_bell"
-    ]
+    ],
+    "element": "shadow"
   }
 ]

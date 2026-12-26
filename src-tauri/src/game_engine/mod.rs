@@ -1,4 +1,5 @@
 mod combat;
+mod dungeon;
 mod economy;
 mod save;
 mod stats;
@@ -12,13 +13,14 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::models::{
-    AffixKind, BalanceConfig, BountyKind, BountyQuest, BountyRewardKind, ClassDef, CombatEvent,
-    DerivedStats, DroppedLoot, EliteTrait, EnvironmentSettings, EquipSlot, Facing, GameCatalog,
-    GameSnapshot, GameTickDelta, GameTickPacket, GroundTrap, HeroAnimState, HitRect, InventoryItem,
-    ItemAffix, ItemDef, ItemRarity, LootKind, MonsterBehavior, MonsterDef, MonsterInstance,
-    MonsterSkillDef, MonsterSkillKind, MonsterState, PlayerState, SaveData, SetBonusStatus,
-    ShopOffer, ShopState, SkillDef, SkillLoadout, SummonInstance, TalentBranch, TimePhase,
-    VfxSettings, WeaponPassive, WeaponType, ZoneDef,
+    ActiveDungeonState, AffixKind, BalanceConfig, BountyKind, BountyQuest, BountyRewardKind,
+    ClassDef, CombatEvent, DerivedStats, DroppedLoot, Element, EliteTrait, EnvironmentSettings,
+    EquipSlot, Facing, GameCatalog, GameSnapshot, GameTickDelta, GameTickPacket, GroundTrap,
+    HeroAnimState, HitRect, InventoryItem, ItemAffix, ItemDef, ItemRarity, LanPvpState, LootKind,
+    MonsterBehavior, MonsterDef, MonsterInstance, MonsterSkillDef, MonsterSkillKind, MonsterState,
+    PlayerState, SaveData, SetBonusStatus, ShopOffer, ShopState, SkillDef, SkillLoadout,
+    StoryQuestDef, SummonInstance, TalentBranch, TimePhase, VfxSettings, WeaponPassive, WeaponType,
+    ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../../assets/data/zones.json");
@@ -27,9 +29,10 @@ const EMBEDDED_ITEMS_JSON: &str = include_str!("../../../assets/data/items.json"
 const EMBEDDED_CLASSES_JSON: &str = include_str!("../../../assets/data/classes.json");
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../../assets/data/skills.json");
 const EMBEDDED_MONSTER_SKILLS_JSON: &str = include_str!("../../../assets/data/monster_skills.json");
+const EMBEDDED_QUESTS_JSON: &str = include_str!("../../../assets/data/quests.json");
 const EMBEDDED_BALANCE_JSON: &str = include_str!("../../../assets/data/balance.json");
 
-const SAVE_VERSION: u32 = 6;
+const SAVE_VERSION: u32 = 7;
 const BASE_HERO_MOVE_SPEED: f32 = 76.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
@@ -79,6 +82,9 @@ pub struct GameEngine {
     pub threat_timer_ms: u32,
     pub boss_spawn_remaining_ms: u32,
 
+    pub active_dungeon: Option<ActiveDungeonState>,
+    pub lan_pvp_cache: LanPvpState,
+
     pub pending_events: Vec<CombatEvent>,
     pub paused: bool,
     pub playfield_width: f32,
@@ -88,6 +94,7 @@ pub struct GameEngine {
     hero_attack_anim_ms: u32,
     hero_hit_flash_ms: u32,
     hero_regen_accum_ms: u32,
+    biome_burn_accum_ms: u32,
     in_combat_ms: u32,
     skill_gcd_ms: u32,
     skill_rotation_idx: usize,
@@ -177,6 +184,8 @@ impl GameEngine {
             threat_level: 0,
             threat_timer_ms: THREAT_STEP_INTERVAL_MS,
             boss_spawn_remaining_ms: BOSS_SPAWN_INTERVAL_MS,
+            active_dungeon: None,
+            lan_pvp_cache: LanPvpState::default(),
             pending_events: Vec::new(),
             paused: false,
             playfield_width: 1920.0,
@@ -185,6 +194,7 @@ impl GameEngine {
             hero_attack_anim_ms: 0,
             hero_hit_flash_ms: 0,
             hero_regen_accum_ms: 0,
+            biome_burn_accum_ms: 0,
             in_combat_ms: 0,
             skill_gcd_ms: 400,
             skill_rotation_idx: 0,
@@ -209,11 +219,13 @@ impl GameEngine {
             engine.player.exp_to_next = engine.exp_curve_for(engine.player.level);
             engine.ensure_all_class_loadouts();
             engine.ensure_bounties();
+            engine.ensure_campaign_initialized();
             let stats = engine.derived_stats();
             engine.player.current_hp = stats.max_hp;
         } else {
             engine.ensure_all_class_loadouts();
             engine.ensure_bounties();
+            engine.ensure_campaign_initialized();
         }
 
         engine.roll_shop_offers();
@@ -239,6 +251,8 @@ impl GameEngine {
             Self::read_data_file("skills.json").unwrap_or_else(|| EMBEDDED_SKILLS_JSON.to_string());
         let monster_skills_str = Self::read_data_file("monster_skills.json")
             .unwrap_or_else(|| EMBEDDED_MONSTER_SKILLS_JSON.to_string());
+        let quests_str =
+            Self::read_data_file("quests.json").unwrap_or_else(|| EMBEDDED_QUESTS_JSON.to_string());
         let balance_str = Self::read_data_file("balance.json")
             .unwrap_or_else(|| EMBEDDED_BALANCE_JSON.to_string());
 
@@ -262,6 +276,9 @@ impl GameEngine {
                 serde_json::from_str(EMBEDDED_MONSTER_SKILLS_JSON)
                     .expect("valid embedded monster_skills.json")
             });
+        let quests: Vec<StoryQuestDef> = serde_json::from_str(&quests_str).unwrap_or_else(|_| {
+            serde_json::from_str(EMBEDDED_QUESTS_JSON).expect("valid embedded quests.json")
+        });
         let balance: BalanceConfig = serde_json::from_str(&balance_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_BALANCE_JSON).unwrap_or_default()
         });
@@ -273,6 +290,7 @@ impl GameEngine {
             classes,
             skills,
             monster_skills,
+            quests,
             balance,
         }
     }
@@ -409,11 +427,72 @@ impl GameEngine {
             });
         }
 
+        // Right-edge glowing Portal hitbox when next campaign map is unlocked
+        if self.portal_status().0 {
+            let px = (self.playfield_width as f64 - 44.0).max(120.0);
+            rects.push(HitRect {
+                x: px - 18.0,
+                y: (ground_y - 46.0).max(0.0),
+                width: 36.0,
+                height: 48.0,
+            });
+        }
+
         rects
+    }
+
+    pub fn active_skill_defs(&self) -> (Vec<SkillDef>, Option<SkillDef>) {
+        let loadout = self.active_loadout();
+        let actives: Vec<SkillDef> = loadout
+            .active_skills
+            .iter()
+            .filter_map(|id| self.skills_map.get(id).cloned())
+            .collect();
+        let ult = self.skills_map.get(&loadout.ultimate_skill).cloned();
+        (actives, ult)
+    }
+
+    pub fn build_pvp_profile(&self) -> crate::lan_pvp::FighterProfile {
+        let stats = self.derived_stats();
+        let weapon_rarity = self
+            .player
+            .equipment
+            .weapon
+            .as_ref()
+            .and_then(|w| self.items_map.get(&w.item_id))
+            .map(|d| d.rarity);
+        crate::lan_pvp::FighterProfile::from_engine(
+            &self.player.name,
+            &self.player.class_id,
+            self.player.level,
+            &stats,
+            weapon_rarity,
+        )
+    }
+
+    pub fn apply_pvp_match_result(&mut self, won: bool) {
+        if won {
+            self.player.pvp_record.wins += 1;
+            let gold = 180 + (self.player.level as u64) * 35;
+            self.player.gold = self.player.gold.saturating_add(gold);
+            self.player.dungeon.dungeon_keys =
+                (self.player.dungeon.dungeon_keys + 1).min(self.player.dungeon.max_dungeon_keys);
+            self.pending_events.push(CombatEvent::QuestBanner {
+                x: self.player.x,
+                label: format!("🏆 THẮNG PVP LAN! +{gold}🪙 +1🔑"),
+                color: "#facc15".to_string(),
+            });
+        } else {
+            self.player.pvp_record.losses += 1;
+            let gold = 60 + (self.player.level as u64) * 12;
+            self.player.gold = self.player.gold.saturating_add(gold);
+        }
+        self.bump_revision();
     }
 
     pub fn take_delta_packet(&mut self, last_emitted_rev: u64) -> GameTickPacket {
         let events = std::mem::take(&mut self.pending_events);
+        let (portal_active, portal_target_zone_name) = self.portal_status();
         let delta = GameTickDelta {
             state_revision: self.state_revision,
             player_x: self.player.x,
@@ -443,6 +522,10 @@ impl GameEngine {
             paused: self.paused,
             playfield_width: self.playfield_width,
             hero_hit_flash_ms: self.hero_hit_flash_ms,
+            active_dungeon: self.active_dungeon.clone(),
+            portal_active,
+            portal_target_zone_name,
+            lan_pvp: self.lan_pvp_cache.clone(),
         };
         let full_snapshot = if self.state_revision != last_emitted_rev {
             Some(self.peek_snapshot())
@@ -457,6 +540,7 @@ impl GameEngine {
 
     pub fn take_snapshot(&mut self) -> GameSnapshot {
         let events = std::mem::take(&mut self.pending_events);
+        let (portal_active, portal_target_zone_name) = self.portal_status();
         GameSnapshot {
             player: self.player.clone(),
             derived_stats: self.derived_stats(),
@@ -479,10 +563,15 @@ impl GameEngine {
             playfield_width: self.playfield_width,
             hero_hit_flash_ms: self.hero_hit_flash_ms,
             state_revision: self.state_revision,
+            active_dungeon: self.active_dungeon.clone(),
+            portal_active,
+            portal_target_zone_name,
+            lan_pvp: self.lan_pvp_cache.clone(),
         }
     }
 
     pub fn peek_snapshot(&self) -> GameSnapshot {
+        let (portal_active, portal_target_zone_name) = self.portal_status();
         GameSnapshot {
             player: self.player.clone(),
             derived_stats: self.derived_stats(),
@@ -505,6 +594,10 @@ impl GameEngine {
             playfield_width: self.playfield_width,
             hero_hit_flash_ms: self.hero_hit_flash_ms,
             state_revision: self.state_revision,
+            active_dungeon: self.active_dungeon.clone(),
+            portal_active,
+            portal_target_zone_name,
+            lan_pvp: self.lan_pvp_cache.clone(),
         }
     }
 }

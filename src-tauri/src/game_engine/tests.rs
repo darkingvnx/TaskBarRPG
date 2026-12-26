@@ -1,12 +1,13 @@
 use super::*;
 
 #[test]
-fn loads_v40_catalog_with_balance_and_40_skills() {
+fn loads_v50_catalog_with_8_zones_24_quests_and_40_skills() {
     let engine = GameEngine::new_fresh();
-    assert_eq!(engine.catalog.zones.len(), 6);
+    assert_eq!(engine.catalog.zones.len(), 8);
+    assert_eq!(engine.catalog.quests.len(), 24);
     assert_eq!(engine.catalog.classes.len(), 5);
     assert_eq!(engine.catalog.skills.len(), 40);
-    assert!(engine.catalog.monsters.len() >= 31);
+    assert!(engine.catalog.monsters.len() >= 40);
     assert!(engine.catalog.items.len() >= 100);
     assert!(engine.catalog.monster_skills.len() >= 30);
     assert_eq!(engine.player.bounties.len(), 3);
@@ -245,5 +246,207 @@ fn vfx_settings_focus_mode_and_legacy_deserialization() {
     assert!(!engine.vfx_settings.fullscreen_enabled);
     assert!((engine.vfx_settings.vfx_opacity - 0.25).abs() < 1e-5);
     assert!(engine.vfx_settings.focus_mode);
+}
+
+#[test]
+fn elemental_counter_cycle_and_legacy_parsing() {
+    use crate::models::Element;
+
+    // Symmetric 6-element counter cycle: Fire > Ice > Lightning > Poison > Physical > Shadow > Fire
+    let cycle = [
+        (Element::Fire, Element::Ice),
+        (Element::Ice, Element::Lightning),
+        (Element::Lightning, Element::Poison),
+        (Element::Poison, Element::Physical),
+        (Element::Physical, Element::Shadow),
+        (Element::Shadow, Element::Fire),
+    ];
+    for (strong, weak) in cycle {
+        assert!(
+            (Element::counter_multiplier(strong, weak) - 1.25).abs() < 1e-5,
+            "{strong:?} should deal +25% to {weak:?}"
+        );
+        assert!(
+            (Element::counter_multiplier(weak, strong) - 0.85).abs() < 1e-5,
+            "{weak:?} should deal -15% to {strong:?}"
+        );
+        assert!(
+            (Element::counter_multiplier(strong, strong) - 1.0).abs() < 1e-5,
+            "{strong:?} vs self should be 1.0"
+        );
+        assert!(!strong.label().is_empty());
+    }
+
+    assert_eq!(Element::from_str_lossy("nature"), Element::Poison);
+    assert_eq!(Element::from_str_lossy("water"), Element::Ice);
+    assert_eq!(Element::from_str_lossy("void"), Element::Shadow);
+    assert_eq!(Element::from_str_lossy("fire"), Element::Fire);
+    assert_eq!(Element::from_str_lossy("unknown"), Element::Physical);
+}
+
+#[test]
+fn campaign_story_quests_unlock_portal_and_next_map() {
+    let mut engine = GameEngine::new_fresh();
+    let zone1 = engine.catalog.zones[0].id.clone();
+    let zone2 = engine.catalog.zones[1].id.clone();
+
+    assert_eq!(engine.active_zone_id, zone1);
+    assert!(engine.is_zone_unlocked(&zone1));
+    assert!(!engine.is_zone_unlocked(&zone2));
+    assert!(engine.select_zone(&zone2).is_err());
+    assert!(!engine.portal_status().0);
+
+    // Complete Stage 1 (kill_zone_monsters), Stage 2 (collect_quest_relic), Stage 3 (defeat_zone_boss)
+    let z1_quests: Vec<StoryQuestDef> = engine
+        .catalog
+        .quests
+        .iter()
+        .filter(|q| q.zone_id == zone1)
+        .cloned()
+        .collect();
+    assert_eq!(z1_quests.len(), 3);
+
+    // Stage 1
+    for _ in 0..z1_quests[0].target {
+        engine.record_campaign_kill(false, 220.0);
+    }
+    assert!(engine
+        .player
+        .campaign
+        .completed_quest_ids
+        .contains(&z1_quests[0].id));
+
+    // Stage 2 (collect relic has 55% drop per kill -> loop until Stage 2 finishes)
+    for _ in 0..80 {
+        if engine
+            .player
+            .campaign
+            .completed_quest_ids
+            .contains(&z1_quests[1].id)
+        {
+            break;
+        }
+        engine.record_campaign_kill(false, 220.0);
+    }
+    assert!(engine
+        .player
+        .campaign
+        .completed_quest_ids
+        .contains(&z1_quests[1].id));
+
+    // Stage 3: Defeat Zone Boss -> unlocks Map 2 + opens Portal!
+    engine.record_campaign_kill(true, 300.0);
+    assert!(engine
+        .player
+        .campaign
+        .completed_quest_ids
+        .contains(&z1_quests[2].id));
+    assert!(engine.is_zone_unlocked(&zone2));
+    assert!(engine.portal_status().0);
+
+    // Ensure level requirement met, then enter Portal to warp to Map 2!
+    engine.player.level = engine.catalog.zones[1].min_level.max(engine.player.level);
+    engine.enter_portal().expect("enter unlocked portal");
+    assert_eq!(engine.active_zone_id, zone2);
+}
+
+#[test]
+fn player_dungeons_key_economy_waves_and_exit() {
+    use crate::models::DungeonKind;
+
+    let mut engine = GameEngine::new_fresh();
+    let start_zone = engine.active_zone_id.clone();
+    let init_keys = engine.player.dungeon.dungeon_keys;
+    assert!(init_keys >= 1);
+
+    // Enter Endless Tower -> consumes 1 key & spawns Wave 1 monsters
+    engine
+        .enter_dungeon(DungeonKind::EndlessTower)
+        .expect("enter endless tower");
+    assert_eq!(engine.player.dungeon.dungeon_keys, init_keys - 1);
+    assert!(engine.active_dungeon.is_some());
+    assert!(!engine.monsters.is_empty());
+
+    // Cannot enter a second dungeon while already inside one
+    assert!(engine.enter_dungeon(DungeonKind::GoldVault).is_err());
+
+    // Clear all 3 waves of Floor 1 -> advances to Floor 2 and records highest_tower_floor = 1
+    for _ in 0..3 {
+        engine.monsters.clear();
+        engine.tick(100);
+    }
+    assert_eq!(engine.player.dungeon.highest_tower_floor, 1);
+    assert_eq!(engine.active_dungeon.as_ref().unwrap().floor, 2);
+
+    // Exit cleanly back to outdoor map
+    engine.exit_dungeon(None);
+    assert!(engine.active_dungeon.is_none());
+    assert_eq!(engine.active_zone_id, start_zone);
+
+    // Buy Dungeon Key with Gold
+    engine.player.gold = 5000;
+    let keys_before = engine.player.dungeon.dungeon_keys;
+    engine.buy_dungeon_key().expect("buy dungeon key");
+    assert_eq!(engine.player.dungeon.dungeon_keys, keys_before + 1);
+}
+
+#[test]
+fn lan_pvp_wire_protocol_damage_scaling_and_rewards() {
+    use crate::lan_pvp::{compute_pvp_damage, LanWireMessage, PVP_HP_MULTIPLIER};
+    use crate::models::{Element, Facing, HeroAnimState};
+
+    let mut engine = GameEngine::new_fresh();
+    let stats = engine.derived_stats();
+    let profile = engine.build_pvp_profile();
+    let expected_hp = ((stats.max_hp as f32) * PVP_HP_MULTIPLIER).round().max(150.0) as i32;
+    assert_eq!(profile.max_hp, expected_hp);
+
+    // Wire protocol JSON roundtrip
+    let hello = LanWireMessage::Hello {
+        profile: profile.clone(),
+    };
+    let json = serde_json::to_string(&hello).expect("serialize Hello");
+    let decoded: LanWireMessage = serde_json::from_str(&json).expect("deserialize Hello");
+    match decoded {
+        LanWireMessage::Hello { profile: p } => {
+            assert_eq!(p.name, profile.name);
+            assert_eq!(p.max_hp, profile.max_hp);
+        }
+        _ => panic!("expected Hello variant"),
+    }
+
+    let sync = LanWireMessage::StateSync {
+        x: 320.0,
+        facing: Facing::Right,
+        anim_state: HeroAnimState::Attack,
+        hp: 200,
+        max_hp: 300,
+        rage: 40.0,
+        damage_dealt: 18,
+        is_crit: true,
+        skill_vfx: Some("slash_wave".to_string()),
+        skill_label: Some("Kiếm Khí".to_string()),
+        is_ultimate: false,
+    };
+    let sync_json = serde_json::to_string(&sync).expect("serialize StateSync");
+    let _: LanWireMessage = serde_json::from_str(&sync_json).expect("deserialize StateSync");
+
+    // PvP balanced damage scaling + elemental advantage (Fire > Ice > Fire)
+    let strong_dmg = compute_pvp_damage(&profile, 10, Element::Ice, 1.0, Element::Fire, false);
+    let weak_dmg = compute_pvp_damage(&profile, 10, Element::Fire, 1.0, Element::Ice, false);
+    assert!(strong_dmg > weak_dmg);
+    assert!(strong_dmg < profile.max_hp, "PvP should never 1-shot");
+
+    // Match result records Wins/Losses and grants Gold + Dungeon Key on victory
+    let gold_before = engine.player.gold;
+    engine.player.dungeon.dungeon_keys = 0;
+    engine.apply_pvp_match_result(true);
+    assert_eq!(engine.player.pvp_record.wins, 1);
+    assert_eq!(engine.player.pvp_record.losses, 0);
+    assert!(engine.player.gold > gold_before);
+    assert_eq!(engine.player.dungeon.dungeon_keys, 1);
+
+    engine.apply_pvp_match_result(false);
+    assert_eq!(engine.player.pvp_record.losses, 1);
 }
 

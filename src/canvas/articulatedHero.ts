@@ -1,4 +1,5 @@
 import { Container, Graphics } from "pixi.js";
+import { safeArc, safePolyline } from "./safeGraphics";
 import type {
   ClassId,
   HeroAnimState,
@@ -695,7 +696,7 @@ export class ArticulatedHeroRig {
           .fill({ color: 0x78350f })
           .stroke({ color: OUTLINE, width: 1.1 });
         // Ornate gold cradle + glowing crystal orb
-        wg.arc(0, -16, 4.4, 0.2, Math.PI - 0.2).stroke({ color: pal.trim, width: 1.8 });
+        safeArc(wg, 0, -16, 4.4, 0.2, Math.PI - 0.2, { color: pal.trim, width: 1.8 }, { local: true });
         wg.circle(0, -17.5, 3.8)
           .fill({ color: rarityCol })
           .stroke({ color: OUTLINE, width: 1.0 });
@@ -861,15 +862,12 @@ export class ArticulatedHeroRig {
         }
       }
 
-      // +15: Sweeping Luminous Weapon Trail when swinging or casting!
+      // +15: Sweeping Luminous Weapon Trail when swinging or casting (safeArc prevents stray (0,0) line!)
       if (enh >= 15 && (isAttacking || isCasting)) {
         const trailLen = Math.hypot(tipX, tipY) || 16;
-        tg.arc(0, 0, trailLen + 2, -Math.PI * 0.85, -Math.PI * 0.12)
-          .stroke({ color: 0xf59e0b, width: 6.5, alpha: 0.65 });
-        tg.arc(0, 0, trailLen + 1, -Math.PI * 0.82, -Math.PI * 0.14)
-          .stroke({ color: 0xfef08a, width: 3.5, alpha: 0.88 });
-        tg.arc(0, 0, trailLen, -Math.PI * 0.78, -Math.PI * 0.16)
-          .stroke({ color: 0xffffff, width: 1.5, alpha: 0.95 });
+        safeArc(tg, 0, 0, trailLen + 2, -Math.PI * 0.85, -Math.PI * 0.12, { color: 0xf59e0b, width: 4.5, alpha: 0.45 }, { local: true });
+        safeArc(tg, 0, 0, trailLen + 1, -Math.PI * 0.82, -Math.PI * 0.14, { color: 0xfef08a, width: 2.5, alpha: 0.58 }, { local: true });
+        safeArc(tg, 0, 0, trailLen, -Math.PI * 0.78, -Math.PI * 0.16, { color: 0xffffff, width: 1.2, alpha: 0.62 }, { local: true });
       }
     }
 
@@ -881,12 +879,18 @@ export class ArticulatedHeroRig {
         const px = tipX * 0.8 + Math.sin(this.time * 8 + i * 3.1) * 4.5;
         const py = tipY * 0.8 - p * 10;
         if (state.weaponPassive === "chain_lightning") {
-          eg.moveTo(tipX * 0.5, tipY * 0.5)
-            .lineTo(px, py)
-            .lineTo(tipX, tipY)
-            .stroke({ color: pCol, width: 1.3, alpha: 0.85 });
+          safePolyline(
+            eg,
+            [
+              [tipX * 0.5, tipY * 0.5],
+              [px, py],
+              [tipX, tipY],
+            ],
+            { color: pCol, width: 1.2, alpha: 0.6 },
+            { local: true }
+          );
         } else {
-          eg.circle(px, py, 1.8).fill({ color: pCol, alpha: (1 - p) * 0.9 });
+          eg.beginPath().circle(px, py, 1.8).fill({ color: pCol, alpha: (1 - p) * 0.65 });
         }
       }
     }
