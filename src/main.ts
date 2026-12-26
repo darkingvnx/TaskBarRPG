@@ -563,9 +563,21 @@ async function bootstrap(): Promise<void> {
       applyAll(out.snapshot);
       return out.message;
     },
-    onEnterDungeon: async (kind) => {
+    onRebirth: async (nextBaseClass, nextAdvancedClass) => {
       if (!isTauriRuntime()) return "Preview mode";
-      const out = await tauriBridge.enterDungeon(kind);
+      const out = await tauriBridge.rebirth(nextBaseClass, nextAdvancedClass);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onCraftRelic: async (itemId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.craftRelic(itemId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onEnterDungeon: async (kind, tier) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.enterDungeon(kind, tier);
       applyAll(out.snapshot);
       return out.message;
     },

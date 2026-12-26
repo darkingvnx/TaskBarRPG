@@ -28,20 +28,24 @@ export function isTauriRuntime(): boolean {
 export const tauriBridge = {
   async getGameData(): Promise<GameCatalog> {
     if (!isTauriRuntime()) {
-      const [zones, monsters, items, classes, skills, monster_skills, quests] = await Promise.all([
-        fetch("/data/zones.json").then((r) => r.json()),
-        fetch("/data/monsters.json").then((r) => r.json()),
-        fetch("/data/items.json").then((r) => r.json()),
-        fetch("/data/classes.json").then((r) => r.json()),
-        fetch("/data/skills.json").then((r) => r.json()),
-        fetch("/data/monster_skills.json")
-          .then((r) => r.json())
-          .catch(() => []),
-        fetch("/data/quests.json")
-          .then((r) => r.json())
-          .catch(() => []),
-      ]);
-      return { zones, monsters, items, classes, skills, monster_skills, quests };
+      const [zones, monsters, items, classes, advanced_classes, skills, monster_skills, quests] =
+        await Promise.all([
+          fetch("/data/zones.json").then((r) => r.json()),
+          fetch("/data/monsters.json").then((r) => r.json()),
+          fetch("/data/items.json").then((r) => r.json()),
+          fetch("/data/classes.json").then((r) => r.json()),
+          fetch("/data/advanced_classes.json")
+            .then((r) => r.json())
+            .catch(() => []),
+          fetch("/data/skills.json").then((r) => r.json()),
+          fetch("/data/monster_skills.json")
+            .then((r) => r.json())
+            .catch(() => []),
+          fetch("/data/quests.json")
+            .then((r) => r.json())
+            .catch(() => []),
+        ]);
+      return { zones, monsters, items, classes, advanced_classes, skills, monster_skills, quests };
     }
     return invoke<GameCatalog>("get_game_data");
   },
@@ -245,8 +249,22 @@ export const tauriBridge = {
     return invoke<ActionOutcome>("enter_portal");
   },
 
-  async enterDungeon(kind: DungeonKind): Promise<ActionOutcome> {
-    return invoke<ActionOutcome>("enter_dungeon", { kind });
+  async rebirth(
+    nextBaseClass: string | null,
+    nextAdvancedClass: string | null
+  ): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("rebirth", {
+      nextBaseClass,
+      nextAdvancedClass,
+    });
+  },
+
+  async craftRelic(itemId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("craft_relic", { itemId });
+  },
+
+  async enterDungeon(kind: DungeonKind, tier = 1): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("enter_dungeon", { kind, tier });
   },
 
   async exitDungeon(): Promise<GameSnapshot> {

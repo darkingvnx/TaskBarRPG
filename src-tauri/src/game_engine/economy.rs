@@ -13,7 +13,7 @@ impl GameEngine {
         let weapon_passive = if is_weapon
             && matches!(
                 rarity,
-                ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary
+                ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary | ItemRarity::Mythic
             ) {
             Some(Self::roll_weapon_passive(weapon_type))
         } else {
@@ -55,13 +55,14 @@ impl GameEngine {
         all[rng.gen_range(0..all.len())]
     }
 
-    /// Rare -> 1 random affix, Epic -> 2 random affixes, Legendary -> 3 random affixes.
+    /// Rare -> 1 affix, Epic -> 2 affixes, Legendary -> 3 affixes, Mythic -> 4 affixes.
     fn roll_affixes(rarity: ItemRarity) -> Vec<ItemAffix> {
         let count = match rarity {
             ItemRarity::Common | ItemRarity::Uncommon => 0,
             ItemRarity::Rare => 1,
             ItemRarity::Epic => 2,
             ItemRarity::Legendary => 3,
+            ItemRarity::Mythic => 4,
         };
         if count == 0 {
             return Vec::new();
@@ -70,6 +71,7 @@ impl GameEngine {
             ItemRarity::Rare => 1.0,
             ItemRarity::Epic => 1.45,
             ItemRarity::Legendary => 2.0,
+            ItemRarity::Mythic => 2.6,
             _ => 1.0,
         };
 
@@ -165,6 +167,7 @@ impl GameEngine {
             ItemRarity::Rare => cfg.rarity_base_cost.rare,
             ItemRarity::Epic => cfg.rarity_base_cost.epic,
             ItemRarity::Legendary => cfg.rarity_base_cost.legendary,
+            ItemRarity::Mythic => cfg.rarity_base_cost.mythic,
         };
         let next = (item.enhance_level as f64) + 1.0;
         let high_tier_mult = if next > 10.0 {
@@ -182,6 +185,7 @@ impl GameEngine {
             ItemRarity::Rare => 90,
             ItemRarity::Epic => 220,
             ItemRarity::Legendary => 460,
+            ItemRarity::Mythic => 920,
         };
         Some(base + (def.tier as u64) * 35)
     }
@@ -238,20 +242,16 @@ impl GameEngine {
         }
     }
 
-    fn roll_shop_rarity(&self) -> ItemRarity {
+    /// V6.0: Shop is strictly capped at Epic — Legendary & Mythic are Dungeon-exclusive!
+    pub(crate) fn roll_shop_rarity(&self) -> ItemRarity {
         let lv = (self.shop_level.saturating_sub(1)) as f32; // 0..=9
-        let leg = (0.4 + lv * 1.05).min(10.0);
-        let epic = (2.5 + lv * 2.5).min(25.0);
-        let rare = (11.0 + lv * 3.2).min(38.0);
-        let uncommon = (32.0 - lv * 0.8).max(20.0);
-        let common = (100.0 - leg - epic - rare - uncommon).max(5.0);
+        let epic = (3.5 + lv * 3.1).min(32.0);
+        let rare = (14.0 + lv * 3.2).min(42.0);
+        let uncommon = (34.0 - lv * 1.0).max(20.0);
+        let common = (100.0 - epic - rare - uncommon).max(6.0);
 
-        let total = common + uncommon + rare + epic + leg;
+        let total = common + uncommon + rare + epic;
         let mut roll = rand::thread_rng().gen_range(0.0..total);
-        if roll < leg {
-            return ItemRarity::Legendary;
-        }
-        roll -= leg;
         if roll < epic {
             return ItemRarity::Epic;
         }
@@ -266,6 +266,12 @@ impl GameEngine {
         ItemRarity::Common
     }
 
+    pub(crate) fn effective_progression_level(&self) -> u32 {
+        self.player
+            .level
+            .saturating_add(self.player.rebirth_count.saturating_mul(50))
+    }
+
     /// Computes maximum `req_level` allowed to drop/appear in Shop based on player level & active zone.
     pub fn max_allowed_req_level(&self, is_boss: bool) -> u32 {
         let zone_rec = self
@@ -273,7 +279,7 @@ impl GameEngine {
             .get(&self.active_zone_id)
             .map(|z| z.recommended_level)
             .unwrap_or(1);
-        let eff = self.player.level.max(zone_rec);
+        let eff = self.effective_progression_level().max(zone_rec);
         let buf = if is_boss {
             self.catalog.balance.drop_gating.boss_level_buffer
         } else {
@@ -284,6 +290,14 @@ impl GameEngine {
 
     fn rarity_step_down(r: ItemRarity) -> &'static [ItemRarity] {
         match r {
+            ItemRarity::Mythic => &[
+                ItemRarity::Mythic,
+                ItemRarity::Legendary,
+                ItemRarity::Epic,
+                ItemRarity::Rare,
+                ItemRarity::Uncommon,
+                ItemRarity::Common,
+            ],
             ItemRarity::Legendary => &[
                 ItemRarity::Legendary,
                 ItemRarity::Epic,
@@ -303,8 +317,8 @@ impl GameEngine {
         }
     }
 
-    /// V4.0 Tier-Gated item picker: filters strictly by `req_level <= max_allowed_req_level(is_boss)`
-    /// and steps down rarity gracefully if higher tiers aren't unlocked yet.
+    /// V6.0 Tier-Gated item picker: filters strictly by `req_level`, excludes craft-only Relics,
+    /// and respects `advanced_class_req` for exclusive Legendary items.
     pub(crate) fn pick_item_id_for_rarity_filtered(
         &self,
         rarity: ItemRarity,
@@ -312,14 +326,27 @@ impl GameEngine {
         is_boss: bool,
     ) -> Option<String> {
         let mut rng = rand::thread_rng();
-        let max_req = self.max_allowed_req_level(is_boss);
+        let max_req = if self.active_dungeon.is_some()
+            && matches!(rarity, ItemRarity::Legendary | ItemRarity::Mythic)
+        {
+            self.max_allowed_req_level(true).max(65)
+        } else {
+            self.max_allowed_req_level(is_boss)
+        };
+        let player_adv = self.player.advanced_class.as_deref();
 
         for &candidate_rarity in Self::rarity_step_down(rarity) {
             let eligible: Vec<&ItemDef> = self
                 .catalog
                 .items
                 .iter()
-                .filter(|i| i.rarity == candidate_rarity && i.req_level <= max_req)
+                .filter(|i| {
+                    i.rarity == candidate_rarity
+                        && i.slot != EquipSlot::Relic
+                        && i.req_level <= max_req
+                        && (i.advanced_class_req.is_none()
+                            || i.advanced_class_req.as_deref() == player_adv)
+                })
                 .collect();
             if eligible.is_empty() {
                 continue;
@@ -340,7 +367,7 @@ impl GameEngine {
         self.catalog
             .items
             .iter()
-            .find(|i| i.req_level <= max_req)
+            .find(|i| i.slot != EquipSlot::Relic && i.req_level <= max_req)
             .or_else(|| self.catalog.items.first())
             .map(|i| i.id.clone())
     }
@@ -408,25 +435,184 @@ impl GameEngine {
     }
 
 
+    /// V6.0 Class Lock: Players may choose & lock their starting Class once at Lv.1.
+    /// After locking (or reaching Lv.2+), changing Class requires Rebirth (Trọng Sinh).
     pub fn select_class(&mut self, class_id: &str) -> Result<(), String> {
         if !self.classes_map.contains_key(class_id) {
             return Err("Hệ phái không tồn tại".to_string());
         }
-        if self.player.class_id != class_id {
-            self.player.class_id = class_id.to_string();
-            self.skill_cooldowns.clear();
-            self.skill_rotation_idx = 0;
-            if class_id != "summoner" {
-                self.summons.clear();
-            }
-            self.ensure_all_class_loadouts();
-            let max_hp = self.derived_stats().max_hp;
-            if self.player.respawn_remaining_ms == 0 {
-                self.player.current_hp = self.player.current_hp.min(max_hp).max(1);
-            }
-            self.bump_revision();
+        if self.player.class_locked || self.player.level > 1 || self.player.rebirth_count > 0 {
+            return Err(
+                "Hệ phái đã bị khóa cố định! Đạt cấp Trọng Sinh để đổi Hệ phái hoặc thăng Class Cao Cấp."
+                    .to_string(),
+            );
         }
+        self.player.class_id = class_id.to_string();
+        self.player.class_locked = true;
+        self.skill_cooldowns.clear();
+        self.skill_rotation_idx = 0;
+        if class_id != "summoner" {
+            self.summons.clear();
+        }
+        self.ensure_all_class_loadouts();
+        let max_hp = self.derived_stats().max_hp;
+        if self.player.respawn_remaining_ms == 0 {
+            self.player.current_hp = self.player.current_hp.min(max_hp).max(1);
+        }
+        self.bump_revision();
         Ok(())
+    }
+
+    /// V6.0 Rebirth (Trọng Sinh): Unlocks at `Lv.50 + rebirth_count * 15`.
+    /// Resets Level to 1 while keeping ALL gear, inventory, gold, Shop level, maps, shards & honor.
+    /// Permanently grants +25% all base stats + 1 Breakthrough Point, increases max level cap,
+    /// and allows switching Base Class OR ascending to one of 2 Advanced Classes!
+    pub fn rebirth(
+        &mut self,
+        next_base_class: Option<String>,
+        next_advanced_class: Option<String>,
+    ) -> Result<String, String> {
+        let req = self.rebirth_required_level();
+        if self.player.level < req {
+            return Err(format!(
+                "Cần đạt Lv.{req} để Trọng Sinh (hiện tại Lv.{})!",
+                self.player.level
+            ));
+        }
+
+        let target_base = next_base_class.unwrap_or_else(|| self.player.class_id.clone());
+        if !self.classes_map.contains_key(&target_base) {
+            return Err("Hệ phái cơ bản không tồn tại!".to_string());
+        }
+
+        let validated_adv = if let Some(adv_id) = next_advanced_class.filter(|s| !s.is_empty()) {
+            let Some(adv) = self.advanced_classes_map.get(&adv_id) else {
+                return Err("Class Cao Cấp không tồn tại!".to_string());
+            };
+            if adv.base_class != target_base {
+                return Err(format!(
+                    "{} chỉ dành cho nhánh hệ phái {}!",
+                    adv.name, adv.base_class
+                ));
+            }
+            Some(adv_id)
+        } else {
+            None
+        };
+
+        self.player.rebirth_count = self.player.rebirth_count.saturating_add(1);
+        self.player.breakthrough_points = self.player.breakthrough_points.saturating_add(1);
+        self.player.level = 1;
+        self.player.exp = 0;
+        self.player.exp_to_next = self.exp_curve_for(1);
+        self.player.class_id = target_base.clone();
+        self.player.advanced_class = validated_adv.clone();
+        self.player.class_locked = true;
+        self.player.rage = 0.0;
+        self.player.ultimate_cooldown_ms = 0;
+        self.player.respawn_remaining_ms = 0;
+        self.skill_cooldowns.clear();
+        self.skill_rotation_idx = 0;
+        if target_base != "summoner" {
+            self.summons.clear();
+        }
+
+        self.ensure_all_class_loadouts();
+
+        // If ascending to an Advanced Class, auto-slot its exclusive active/ultimate skills so the player sees them immediately!
+        if let Some(ref adv_id) = validated_adv {
+            let adv_skills: Vec<SkillDef> = self
+                .catalog
+                .skills
+                .iter()
+                .filter(|s| s.advanced_class_req.as_deref() == Some(adv_id.as_str()))
+                .cloned()
+                .collect();
+            if let Some(loadout) = self.player.class_loadouts.get_mut(&target_base) {
+                for sk in adv_skills {
+                    if sk.is_ultimate {
+                        loadout.ultimate_skill = sk.id;
+                    } else if !loadout.active_skills.contains(&sk.id) {
+                        if loadout.active_skills.len() < 4 {
+                            loadout.active_skills.push(sk.id);
+                        } else if let Some(last) = loadout.active_skills.last_mut() {
+                            *last = sk.id;
+                        }
+                    }
+                }
+            }
+        }
+
+        let max_hp = self.derived_stats().max_hp;
+        self.player.current_hp = max_hp;
+
+        let title = if let Some(ref adv_id) = validated_adv {
+            self.advanced_classes_map
+                .get(adv_id)
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| adv_id.clone())
+        } else {
+            self.classes_map
+                .get(&target_base)
+                .map(|c| c.name.clone())
+                .unwrap_or(target_base)
+        };
+        let msg = format!(
+            "✨ TRỌNG SINH LẦN {}! Chuyển chức: {} (+25% Toàn chỉ số)",
+            self.player.rebirth_count, title
+        );
+        self.pending_events.push(CombatEvent::QuestBanner {
+            x: self.player.x,
+            label: msg.clone(),
+            color: "#f472b6".to_string(),
+        });
+        self.bump_revision();
+        Ok(msg)
+    }
+
+    /// V6.0 Relic & PvP Sigil Forge: Crafts a 7th-slot Relic using Relic Shards + PvP Honor + Gold.
+    pub fn craft_relic(&mut self, item_id: &str) -> Result<String, String> {
+        if self.player.inventory.len() >= self.player.inventory_capacity {
+            return Err("Kho đồ đã đầy! Hãy mở rộng kho hoặc bán bớt đồ.".to_string());
+        }
+        let Some(def) = self.items_map.get(item_id).cloned() else {
+            return Err("Công thức Cổ Vật không tồn tại!".to_string());
+        };
+        if def.slot != EquipSlot::Relic {
+            return Err("Vật phẩm này không phải Cổ Vật chế tạo!".to_string());
+        }
+        if self.player.relic_shards < def.craft_shards {
+            return Err(format!(
+                "Cần {} Mảnh Cổ Vật (hiện có {}) — Farm Hầm Ngục Tier IV–V!",
+                def.craft_shards, self.player.relic_shards
+            ));
+        }
+        if self.player.pvp_honor < def.craft_honor {
+            return Err(format!(
+                "Cần {} Điểm Vinh Quang PvP (hiện có {}) — Tham gia đấu PvP LAN!",
+                def.craft_honor, self.player.pvp_honor
+            ));
+        }
+        if self.player.gold < def.craft_gold {
+            return Err(format!(
+                "Cần {} Vàng để chế tạo {}",
+                def.craft_gold, def.name
+            ));
+        }
+
+        self.player.relic_shards -= def.craft_shards;
+        self.player.pvp_honor -= def.craft_honor;
+        self.player.gold -= def.craft_gold;
+        let crafted = self.create_inventory_item(item_id);
+        self.player.inventory.push(crafted);
+        let msg = format!("🔱 CHẾ TẠO THÀNH CÔNG: {}!", def.name);
+        self.pending_events.push(CombatEvent::QuestBanner {
+            x: self.player.x,
+            label: msg.clone(),
+            color: "#fbbf24".to_string(),
+        });
+        self.bump_revision();
+        Ok(msg)
     }
 
     pub fn set_skill_loadout(
@@ -438,9 +624,10 @@ impl GameEngine {
         if !self.classes_map.contains_key(class_id) {
             return Err("Hệ phái không tồn tại".to_string());
         }
-        if active_skills.is_empty() || active_skills.len() > 3 {
-            return Err("Cần chọn từ 1 đến 3 chiêu thường".to_string());
+        if active_skills.is_empty() || active_skills.len() > 4 {
+            return Err("Cần chọn từ 1 đến 4 chiêu thường".to_string());
         }
+        let player_adv = self.player.advanced_class.as_deref();
         let mut seen = HashSet::new();
         for sid in &active_skills {
             if !seen.insert(sid) {
@@ -452,12 +639,22 @@ impl GameEngine {
             if def.class_id != class_id || def.is_ultimate {
                 return Err("Chiêu thường không thuộc hệ phái đang chọn".to_string());
             }
+            if let Some(ref req_adv) = def.advanced_class_req {
+                if player_adv != Some(req_adv.as_str()) {
+                    return Err("Kỹ năng này yêu cầu thăng Class Cao Cấp tương ứng!".to_string());
+                }
+            }
         }
         let Some(ult_def) = self.skills_map.get(&ultimate_skill) else {
             return Err("Chiêu cuối không tồn tại".to_string());
         };
         if ult_def.class_id != class_id || !ult_def.is_ultimate {
             return Err("Chiêu cuối không hợp lệ cho hệ phái này".to_string());
+        }
+        if let Some(ref req_adv) = ult_def.advanced_class_req {
+            if player_adv != Some(req_adv.as_str()) {
+                return Err("Chiêu cuối này yêu cầu thăng Class Cao Cấp tương ứng!".to_string());
+            }
         }
 
         self.player.class_loadouts.insert(
@@ -533,12 +730,28 @@ impl GameEngine {
             return Err("Dữ liệu vật phẩm không hợp lệ".to_string());
         };
 
-        // V4.0: Enforce req_level strictly when equipping gear
-        if self.player.level < def.req_level {
+        // V6.0: Reborn characters keep effective progression level so high-tier gear remains equippable
+        let eff_level = self.effective_progression_level();
+        if eff_level < def.req_level {
             return Err(format!(
                 "Yêu cầu cấp {} để mặc {} (hiện tại Lv.{})",
                 def.req_level, def.name, self.player.level
             ));
+        }
+
+        // Enforce Advanced Class exclusive gear requirement
+        if let Some(ref adv_req) = def.advanced_class_req {
+            if self.player.advanced_class.as_deref() != Some(adv_req.as_str()) {
+                let adv_name = self
+                    .advanced_classes_map
+                    .get(adv_req)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| adv_req.clone());
+                return Err(format!(
+                    "{} chỉ dành riêng cho Class Cao Cấp: {}!",
+                    def.name, adv_name
+                ));
+            }
         }
 
         let inv_item = self.player.inventory.remove(idx);
@@ -987,28 +1200,22 @@ impl GameEngine {
         self.grant_mystery_box_item(class_focused)
     }
 
-    fn grant_mystery_box_item(&mut self, class_focused: bool) -> Result<String, String> {
-        // Mystery Box scales Rare/Epic/Legendary odds with Shop Level while respecting Tier gating!
+    pub(crate) fn grant_mystery_box_item(&mut self, class_focused: bool) -> Result<String, String> {
+        // V6.0: Mystery Box is strictly capped at Epic — Legendary & Mythic are Dungeon-exclusive!
         let lv = (self.shop_level.saturating_sub(1)) as f32;
-        let w_leg = (1.5 + lv * 1.45).min(15.0);
-        let w_epi = (8.0 + lv * 3.0).min(34.0);
-        let w_rar = (32.0 + lv * 2.5).min(52.0);
-        let w_unc = (100.0 - w_leg - w_epi - w_rar).max(12.0);
-        let total = w_leg + w_epi + w_rar + w_unc;
+        let w_epi = (11.0 + lv * 3.6).min(42.0);
+        let w_rar = (38.0 + lv * 2.2).min(55.0);
+        let w_unc = (100.0 - w_epi - w_rar).max(12.0);
+        let total = w_epi + w_rar + w_unc;
         let mut roll = rand::thread_rng().gen_range(0.0..total);
-        let rarity = if roll < w_leg {
-            ItemRarity::Legendary
+        let rarity = if roll < w_epi {
+            ItemRarity::Epic
         } else {
-            roll -= w_leg;
-            if roll < w_epi {
-                ItemRarity::Epic
+            roll -= w_epi;
+            if roll < w_rar {
+                ItemRarity::Rare
             } else {
-                roll -= w_epi;
-                if roll < w_rar {
-                    ItemRarity::Rare
-                } else {
-                    ItemRarity::Uncommon
-                }
+                ItemRarity::Uncommon
             }
         };
 
@@ -1206,7 +1413,7 @@ impl GameEngine {
                 zone.name
             ));
         }
-        if self.player.level < zone.min_level {
+        if self.effective_progression_level() < zone.min_level {
             return Err(format!(
                 "Cần cấp {} để vào {}",
                 zone.min_level, zone.name

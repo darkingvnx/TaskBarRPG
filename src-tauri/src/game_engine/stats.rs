@@ -54,8 +54,29 @@ impl GameEngine {
         }
     }
 
+    pub fn rebirth_required_level(&self) -> u32 {
+        50 + self.player.rebirth_count * 15
+    }
+
+    pub fn max_level_cap(&self) -> u32 {
+        self.rebirth_required_level()
+    }
+
+    pub fn max_active_summons(&self) -> usize {
+        if self.player.advanced_class.as_deref() == Some("ancient_overlord") {
+            5
+        } else {
+            MAX_ACTIVE_SUMMONS
+        }
+    }
+
     pub fn derived_stats(&self) -> DerivedStats {
         let class_def = self.active_class();
+        let adv_def = self
+            .player
+            .advanced_class
+            .as_deref()
+            .and_then(|id| self.advanced_classes_map.get(id));
 
         let mut raw_max_hp = self.player.base_max_hp;
         let mut raw_atk = self.player.base_atk;
@@ -73,6 +94,14 @@ impl GameEngine {
         let mut summon_hp_mult = 1.0_f32;
         let mut summon_speed_mult = 1.0_f32;
         let mut summon_atk_mult = 1.0_f32;
+        let mut dodge_rate = 0.0_f32;
+        let mut skill_damage_mult = 1.0_f32;
+        let mut pvp_crit_resist = 0.0_f32;
+        let mut pvp_armor_pen = 0.0_f32;
+        let mut pvp_heal_cut = 0.0_f32;
+        let mut active_mythic_passives: Vec<crate::models::MythicPassive> = Vec::new();
+        let mut has_legendary_gear = false;
+        let mut has_mythic_gear = false;
 
         let mut set_counts: HashMap<String, u8> = HashMap::new();
         let mut element_resists: HashMap<String, f32> = HashMap::new();
@@ -85,6 +114,19 @@ impl GameEngine {
                 raw_atk += ((item_def.atk_bonus as f32) * enh_mult).round() as i32;
                 raw_def += ((item_def.def_bonus as f32) * enh_mult).round() as i32;
                 crit_rate += item_def.crit_rate_bonus * enh_mult;
+                if item_def.rarity == ItemRarity::Legendary {
+                    has_legendary_gear = true;
+                } else if item_def.rarity == ItemRarity::Mythic {
+                    has_mythic_gear = true;
+                }
+                if let Some(mp) = item_def.mythic_passive {
+                    if !active_mythic_passives.contains(&mp) {
+                        active_mythic_passives.push(mp);
+                    }
+                }
+                pvp_crit_resist += item_def.pvp_crit_resist;
+                pvp_armor_pen += item_def.pvp_armor_pen;
+                pvp_heal_cut += item_def.pvp_heal_cut;
                 if item_def.slot == EquipSlot::Weapon {
                     attack_element = item_def.element;
                 }
@@ -130,7 +172,6 @@ impl GameEngine {
                 if let Some(wtype) = w_def.weapon_type {
                     if wtype.owner_class() == self.player.class_id {
                         weapon_compatible = true;
-                        // Specialized weapon_type identity
                         match wtype {
                             WeaponType::Sword => {
                                 weapon_atk_mult *= 1.05;
@@ -192,7 +233,6 @@ impl GameEngine {
                             }
                         }
 
-                        // +15% Class Resonance reward for matching class weapon
                         let res_text = match self.player.class_id.as_str() {
                             "knight" => {
                                 weapon_atk_mult *= 1.15;
@@ -224,7 +264,6 @@ impl GameEngine {
                         };
                         weapon_resonance = Some(format!("{} • {}", wtype.label(), res_text));
                     } else {
-                        // Wrong class weapon penalty: -65% actual damage & disables resonance!
                         weapon_compatible = false;
                         weapon_atk_mult *= 0.35;
                         weapon_warning = Some(
@@ -319,6 +358,55 @@ impl GameEngine {
         atk_speed_bonus += 0.04 * (t.agility as f32);
         cdr += 0.02 * (t.agility as f32);
 
+        // V6.0 Rebirth Permanent Bonus (+25% ALL base stats per Rebirth + 5% per Breakthrough point)
+        let rebirth_mult = 1.0 + 0.25 * (self.player.rebirth_count as f32);
+        let breakthrough_mult = 1.0 + 0.05 * (self.player.breakthrough_points as f32);
+
+        // V6.0 Advanced Class Multipliers & Exclusive Passives
+        let mut adv_hp_mult = 1.0_f32;
+        let mut adv_atk_mult = 1.0_f32;
+        let mut adv_def_mult = 1.0_f32;
+        let mut adv_spd_mult = 1.0_f32;
+        let mut advanced_class_aura: Option<String> = None;
+
+        if let Some(adv) = adv_def {
+            adv_hp_mult = adv.hp_mult;
+            adv_atk_mult = adv.atk_mult;
+            adv_def_mult = adv.def_mult;
+            adv_spd_mult = adv.speed_mult;
+            crit_rate += adv.crit_rate_bonus;
+            advanced_class_aura = Some(adv.aura_color.clone());
+            match adv.id.as_str() {
+                "berserker" => {
+                    lifesteal += 0.08;
+                }
+                "sniper" => {
+                    armor_pen += 0.25;
+                    crit_damage += 0.35;
+                }
+                "shadow_hunter" => {
+                    dodge_rate += 0.18;
+                }
+                "archmage" => {
+                    skill_damage_mult += 0.25;
+                    cdr += 0.12;
+                    ult_damage_mult += 0.20;
+                }
+                "necromancer" => {
+                    lifesteal += 0.08;
+                }
+                "ancient_overlord" => {
+                    summon_atk_mult += 0.45;
+                    summon_hp_mult += 0.45;
+                }
+                "spirit_master" => {
+                    summon_speed_mult += 0.30;
+                    summon_atk_mult += 0.20;
+                }
+                _ => {}
+            }
+        }
+
         // Elixir Buffs (5 min ATK +25% & Luck +30% Magic Find)
         let atk_elixir_active =
             self.player.consumables.atk_buff_remaining_ms > 0 || self.player.buff_remaining_ms > 0;
@@ -331,20 +419,39 @@ impl GameEngine {
             * class_def.hp_mult
             * weapon_hp_mult
             * set_hp_mult
-            * talent_hp_mult)
+            * talent_hp_mult
+            * rebirth_mult
+            * breakthrough_mult
+            * adv_hp_mult)
             .round() as i32;
+
+        // Berserker passive: Blood Fury — lower HP grants up to +60% bonus ATK!
+        let mut berserk_low_hp_mult = 1.0_f32;
+        if self.player.advanced_class.as_deref() == Some("berserker") && max_hp > 0 {
+            let missing_ratio =
+                (1.0 - (self.player.current_hp as f32 / max_hp as f32)).clamp(0.0, 1.0);
+            berserk_low_hp_mult = 1.0 + missing_ratio * 0.60;
+        }
+
         let atk = ((raw_atk as f32)
             * class_def.atk_mult
             * weapon_atk_mult
             * set_atk_mult
             * talent_atk_mult
-            * buff_atk_mult)
+            * buff_atk_mult
+            * rebirth_mult
+            * breakthrough_mult
+            * adv_atk_mult
+            * berserk_low_hp_mult)
             .round() as i32;
         let def = ((raw_def as f32)
             * class_def.def_mult
             * weapon_def_mult
             * set_def_mult
-            * talent_def_mult)
+            * talent_def_mult
+            * rebirth_mult
+            * breakthrough_mult
+            * adv_def_mult)
             .round() as i32;
 
         // V5.0 Biome Attributes: Magic Find bonus + Speed penalty (mitigated by matching Element Resist)
@@ -364,19 +471,26 @@ impl GameEngine {
             }
         }
 
+        let undying_ready = active_mythic_passives
+            .contains(&crate::models::MythicPassive::UndyingWill)
+            && self.player.undying_cooldown_ms == 0;
+
         DerivedStats {
             max_hp: max_hp.max(20),
             atk: atk.max(1),
             def: def.max(0),
             crit_rate: crit_rate.clamp(0.05, 0.95),
-            crit_damage: crit_damage.clamp(1.5, 3.5),
-            speed: (class_def.speed_mult * (1.0 + atk_speed_bonus) * biome_speed_mult)
-                .clamp(0.65, 2.8),
+            crit_damage: crit_damage.clamp(1.5, 4.0),
+            speed: (class_def.speed_mult
+                * adv_spd_mult
+                * (1.0 + atk_speed_bonus)
+                * biome_speed_mult)
+                .clamp(0.65, 3.2),
             attack_range: (class_def.attack_range + range_bonus).clamp(36.0, 220.0),
-            lifesteal: lifesteal.clamp(0.0, 0.30),
-            gold_find: gold_find.clamp(0.0, 3.5),
-            magic_find: magic_find.clamp(0.0, 3.5),
-            cdr: cdr.clamp(0.0, 0.50),
+            lifesteal: lifesteal.clamp(0.0, 0.35),
+            gold_find: gold_find.clamp(0.0, 4.0),
+            magic_find: magic_find.clamp(0.0, 4.0),
+            cdr: cdr.clamp(0.0, 0.55),
             weapon_compatible,
             weapon_warning,
             weapon_resonance,
@@ -388,9 +502,21 @@ impl GameEngine {
             summon_hp_mult,
             summon_speed_mult,
             summon_atk_mult,
-            armor_pen: armor_pen.clamp(0.0, 0.50),
+            armor_pen: armor_pen.clamp(0.0, 0.65),
             attack_element,
             element_resists,
+            dodge_rate: dodge_rate.clamp(0.0, 0.45),
+            skill_damage_mult,
+            pvp_crit_resist: pvp_crit_resist.clamp(0.0, 0.60),
+            pvp_armor_pen: pvp_armor_pen.clamp(0.0, 0.60),
+            pvp_heal_cut: pvp_heal_cut.clamp(0.0, 0.65),
+            active_mythic_passives,
+            has_legendary_gear,
+            has_mythic_gear,
+            advanced_class_aura,
+            rebirth_required_level: self.rebirth_required_level(),
+            max_level_cap: self.max_level_cap(),
+            undying_ready,
         }
     }
 

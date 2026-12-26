@@ -8,15 +8,22 @@
   },
   "enhance": {
     "max_level": 15,
-    "stat_per_level": 0.10,
+    "stat_per_level": 0.1,
     "pity_bonus_per_fail": 0.12,
-    "rates_above_10": [0.80, 0.65, 0.50, 0.38, 0.28],
+    "rates_above_10": [
+      0.8,
+      0.65,
+      0.5,
+      0.38,
+      0.28
+    ],
     "rarity_base_cost": {
       "common": 32.0,
       "uncommon": 65.0,
       "rare": 130.0,
       "epic": 260.0,
-      "legendary": 480.0
+      "legendary": 480.0,
+      "mythic": 920
     },
     "cost_exponent": 1.55,
     "high_tier_cost_step": 0.35
@@ -39,11 +46,11 @@
   },
   "combat_balance": {
     "normal_exp_scale": 0.45,
-    "normal_gold_scale": 0.50,
-    "common_uncommon_sell_mult": 0.70,
+    "normal_gold_scale": 0.5,
+    "common_uncommon_sell_mult": 0.7,
     "melee_trap_damage_mult": 0.72,
     "melee_aoe_damage_mult": 0.78,
-    "summon_lifesteal_ratio": 0.50,
+    "summon_lifesteal_ratio": 0.5,
     "summon_passive_proc_chance": 0.35
   },
   "summons": {
@@ -59,7 +66,7 @@
     "spirit": {
       "name": "Tinh Linh Lửa",
       "hp_mult": 0.65,
-      "atk_mult": 0.90,
+      "atk_mult": 0.9,
       "move_speed": 70.0,
       "attack_range": 136.0,
       "attack_cooldown_ms": 960,

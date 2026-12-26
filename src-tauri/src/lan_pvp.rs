@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 
 use crate::models::{
     CombatEvent, DerivedStats, Element, Facing, HeroAnimState, ItemRarity, LanPvpPhase,
-    LanPvpState, LanRoomInfo, PvpFighterSnapshot, SkillDef, WeaponType,
+    LanPvpState, LanRoomInfo, MythicPassive, PvpFighterSnapshot, SkillDef, WeaponType,
 };
 
 pub const DEFAULT_LAN_TCP_PORT: u16 = 24680;
@@ -28,7 +28,11 @@ pub const PVP_RETURN_DELAY_MS: u32 = 4500;
 pub struct FighterProfile {
     pub name: String,
     pub class_id: String,
+    #[serde(default)]
+    pub advanced_class: Option<String>,
     pub level: u32,
+    #[serde(default)]
+    pub rebirth_count: u32,
     pub max_hp: i32,
     pub atk: i32,
     pub def: i32,
@@ -40,13 +44,31 @@ pub struct FighterProfile {
     pub weapon_rarity: Option<ItemRarity>,
     pub weapon_enhance: u8,
     pub element: Element,
+    #[serde(default)]
+    pub has_legendary: bool,
+    #[serde(default)]
+    pub has_mythic: bool,
+    #[serde(default)]
+    pub pvp_crit_resist: f32,
+    #[serde(default)]
+    pub pvp_armor_pen: f32,
+    #[serde(default)]
+    pub pvp_heal_cut: f32,
+    #[serde(default)]
+    pub has_pvp_thorns: bool,
+    #[serde(default)]
+    pub has_undying_will: bool,
+    #[serde(default)]
+    pub has_executioner: bool,
 }
 
 impl FighterProfile {
     pub fn from_engine(
         name: &str,
         class_id: &str,
+        advanced_class: Option<String>,
         level: u32,
+        rebirth_count: u32,
         stats: &DerivedStats,
         weapon_rarity: Option<ItemRarity>,
     ) -> Self {
@@ -54,18 +76,34 @@ impl FighterProfile {
         Self {
             name: name.to_string(),
             class_id: class_id.to_string(),
+            advanced_class,
             level,
+            rebirth_count,
             max_hp: scaled_hp,
             atk: stats.atk.max(5),
             def: stats.def.max(0),
-            crit_rate: stats.crit_rate.clamp(0.05, 0.75),
-            crit_damage: stats.crit_damage.clamp(1.3, 3.0),
-            speed: stats.speed.clamp(0.6, 2.2),
-            attack_range: stats.attack_range.clamp(38.0, 210.0),
+            crit_rate: stats.crit_rate.clamp(0.05, 0.78),
+            crit_damage: stats.crit_damage.clamp(1.3, 3.4),
+            speed: stats.speed.clamp(0.6, 2.4),
+            attack_range: stats.attack_range.clamp(38.0, 220.0),
             weapon_type: stats.equipped_weapon_type,
             weapon_rarity,
             weapon_enhance: stats.equipped_weapon_enhance,
             element: stats.attack_element,
+            has_legendary: stats.has_legendary_gear,
+            has_mythic: stats.has_mythic_gear,
+            pvp_crit_resist: stats.pvp_crit_resist,
+            pvp_armor_pen: stats.pvp_armor_pen,
+            pvp_heal_cut: stats.pvp_heal_cut,
+            has_pvp_thorns: stats
+                .active_mythic_passives
+                .contains(&MythicPassive::PvpThorns),
+            has_undying_will: stats
+                .active_mythic_passives
+                .contains(&MythicPassive::UndyingWill),
+            has_executioner: stats
+                .active_mythic_passives
+                .contains(&MythicPassive::Executioner),
         }
     }
 
@@ -73,7 +111,9 @@ impl FighterProfile {
         PvpFighterSnapshot {
             name: self.name.clone(),
             class_id: self.class_id.clone(),
+            advanced_class: self.advanced_class.clone(),
             level: self.level,
+            rebirth_count: self.rebirth_count,
             x,
             facing,
             anim_state: HeroAnimState::Idle,
@@ -83,6 +123,8 @@ impl FighterProfile {
             weapon_type: self.weapon_type,
             weapon_rarity: self.weapon_rarity,
             weapon_enhance: self.weapon_enhance,
+            has_legendary: self.has_legendary,
+            has_mythic: self.has_mythic,
             element: self.element,
             ready,
         }
@@ -143,7 +185,8 @@ pub fn detect_local_lan_ip() -> String {
     "127.0.0.1".to_string()
 }
 
-/// Compute balanced PvP damage between two fighters using 6-element counter + 0.35x scaling.
+/// Compute balanced PvP damage between two fighters using 6-element counter, Relic PvP stats & Mythic passives.
+#[allow(dead_code)]
 pub fn compute_pvp_damage(
     attacker: &FighterProfile,
     defender_def: i32,
@@ -152,10 +195,44 @@ pub fn compute_pvp_damage(
     skill_element: Element,
     is_crit: bool,
 ) -> i32 {
+    compute_pvp_damage_v6(
+        attacker,
+        defender_def,
+        defender_element,
+        0.0,
+        1.0,
+        skill_mult,
+        skill_element,
+        is_crit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_pvp_damage_v6(
+    attacker: &FighterProfile,
+    defender_def: i32,
+    defender_element: Element,
+    defender_crit_resist: f32,
+    defender_hp_ratio: f32,
+    skill_mult: f32,
+    skill_element: Element,
+    is_crit: bool,
+) -> i32 {
     let elem_mult = Element::counter_multiplier(skill_element, defender_element);
-    let raw = (attacker.atk as f32) * skill_mult * elem_mult;
-    let mitigation = 100.0 / (100.0 + (defender_def.max(0) as f32) * 1.4);
-    let crit_mult = if is_crit { attacker.crit_damage } else { 1.0 };
+    let exec_mult = if attacker.has_executioner && defender_hp_ratio <= 0.35 {
+        1.35
+    } else {
+        1.0
+    };
+    let raw = (attacker.atk as f32) * skill_mult * elem_mult * exec_mult;
+    let eff_def = (defender_def.max(0) as f32) * (1.0 - attacker.pvp_armor_pen.clamp(0.0, 0.55));
+    let mitigation = 100.0 / (100.0 + eff_def * 1.4);
+    let crit_mult = if is_crit {
+        let bonus = (attacker.crit_damage - 1.0) * (1.0 - defender_crit_resist.clamp(0.0, 0.60));
+        1.0 + bonus.max(0.15)
+    } else {
+        1.0
+    };
     (raw * mitigation * crit_mult * PVP_DAMAGE_MULTIPLIER)
         .round()
         .max(2.0) as i32
@@ -580,6 +657,11 @@ impl LanPvpManager {
                 }
                 if g.state.phase == LanPvpPhase::InMatch && damage_dealt > 0 {
                     let opp_x = g.state.opponent.as_ref().map(|o| o.x).unwrap_or(500.0);
+                    let has_thorns = g
+                        .local_profile
+                        .as_ref()
+                        .map(|p| p.has_pvp_thorns)
+                        .unwrap_or(false);
                     let mut local_dead = false;
                     let mut local_x = 300.0;
                     if let Some(ref mut lf) = g.state.local_fighter {
@@ -597,6 +679,22 @@ impl LanPvpManager {
                         is_player_hit: true,
                         from_click: false,
                     });
+                    // Mythic PvpThorns: reflect 30% incoming PvP damage right back at the opponent!
+                    if has_thorns && !local_dead {
+                        let thorns_dmg = ((damage_dealt as f32) * 0.30).round().max(2.0) as i32;
+                        g.pending_damage_to_send += thorns_dmg;
+                        if let Some(ref mut opp) = g.state.opponent {
+                            opp.hp = (opp.hp - thorns_dmg).max(0);
+                        }
+                        g.pending_events.push(CombatEvent::Damage {
+                            target_uid: None,
+                            x: opp_x,
+                            amount: thorns_dmg,
+                            is_crit: false,
+                            is_player_hit: false,
+                            from_click: false,
+                        });
+                    }
                     if let Some(vfx) = skill_vfx {
                         g.pending_events.push(CombatEvent::SkillCast {
                             skill_id: "pvp_remote".to_string(),
@@ -810,11 +908,19 @@ impl LanPvpManager {
                     let idx = rng.gen_range(0..active_skills.len());
                     (&active_skills[idx], false)
                 };
+                let opp_hp_ratio = inner
+                    .state
+                    .opponent
+                    .as_ref()
+                    .map(|o| (o.hp.max(0) as f32) / (o.max_hp.max(1) as f32))
+                    .unwrap_or(1.0);
                 crit_now = chosen_skill.guaranteed_crit || rng.gen::<f32>() < local_prof.crit_rate;
-                dealt_now = compute_pvp_damage(
+                dealt_now = compute_pvp_damage_v6(
                     &local_prof,
                     remote_prof.def,
                     opp_elem,
+                    remote_prof.pvp_crit_resist,
+                    opp_hp_ratio,
                     chosen_skill.damage_mult.max(0.8),
                     chosen_skill.element,
                     crit_now,
@@ -830,12 +936,20 @@ impl LanPvpManager {
                     is_ult,
                 ));
             } else if inner.attack_cd_ms == 0 {
+                let opp_hp_ratio = inner
+                    .state
+                    .opponent
+                    .as_ref()
+                    .map(|o| (o.hp.max(0) as f32) / (o.max_hp.max(1) as f32))
+                    .unwrap_or(1.0);
                 let mut rng = rand::thread_rng();
                 crit_now = rng.gen::<f32>() < local_prof.crit_rate;
-                dealt_now = compute_pvp_damage(
+                dealt_now = compute_pvp_damage_v6(
                     &local_prof,
                     remote_prof.def,
                     opp_elem,
+                    remote_prof.pvp_crit_resist,
+                    opp_hp_ratio,
                     1.0,
                     local_prof.element,
                     crit_now,

@@ -1,6 +1,6 @@
 [package]
 name = "taskbar-rpg"
-version = "5.0.0"
+version = "6.0.0"
 description = "Ultra-lightweight Windows Taskbar Pixel Art Idle RPG"
 authors = ["TaskbarRPG"]
 edition = "2021"

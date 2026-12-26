@@ -6,6 +6,7 @@ import type {
   EquipSlot,
   ItemAffix,
   ItemRarity,
+  MythicPassive,
   WeaponPassive,
   WeaponType,
 } from "../types";
@@ -61,7 +62,15 @@ export function renderElementBadge(el?: ElementType | null, compact = false): st
   return `<span title="${m.label} — ${m.counters}" class="px-1 py-0.2 rounded border text-[8px] font-bold ${m.badge}">${m.icon}${compact ? "" : ` ${m.label}`}</span>`;
 }
 
-export const ALL_SLOTS: EquipSlot[] = ["weapon", "armor", "helmet", "boots", "ring", "amulet"];
+export const ALL_SLOTS: EquipSlot[] = [
+  "weapon",
+  "armor",
+  "helmet",
+  "boots",
+  "ring",
+  "amulet",
+  "relic",
+];
 
 export const RARITY_STYLES: Record<
   ItemRarity,
@@ -95,7 +104,13 @@ export const RARITY_STYLES: Record<
     border: "border-amber-400/90",
     text: "text-amber-300",
     badge: "bg-amber-950 text-amber-300",
-    label: "Cam",
+    label: "Huyền Thoại",
+  },
+  mythic: {
+    border: "border-red-500 ring-1 ring-red-500/50",
+    text: "text-red-400",
+    badge: "bg-red-950 text-red-300 border border-red-500/60",
+    label: "Thần Thoại",
   },
 };
 
@@ -105,7 +120,8 @@ export const SLOT_LABELS: Record<EquipSlot, string> = {
   helmet: "Mũ",
   boots: "Giày",
   ring: "Nhẫn",
-  amulet: "Cổ vật",
+  amulet: "Dây chuyền",
+  relic: "Cổ Vật PvP",
 };
 
 export const SLOT_ICONS: Record<EquipSlot, string> = {
@@ -115,7 +131,67 @@ export const SLOT_ICONS: Record<EquipSlot, string> = {
   boots: "🥾",
   ring: "💍",
   amulet: "📿",
+  relic: "🔱",
 };
+
+export const MYTHIC_PASSIVE_LABELS: Record<MythicPassive, string> = {
+  undying_will: "🔥 Ý Chí Bất Tử: Sống sót 1 HP trong 2.5s (CD 60s)",
+  crit_ult_cdr: "⚡ Bạo Kích Tụ Nộ: Mỗi Crit giảm 1s hồi Chiêu cuối",
+  pvp_thorns: "🛡 Phản Chấn Thần Thoại: Phản 30% DMG trong PvP (15% PvE)",
+  executioner: "☠ Kết Liễu: +35% sát thương lên mục tiêu < 35% HP",
+  astral_echo: "✨ Vọng Âm Tinh Tú: 25% vọng lại kỹ năng gây 50% DMG",
+  soul_harvest: "💀 Thu Hoạch Linh Hồn: Hạ quái hồi 8% HP & +15 Nộ",
+};
+
+export const DUNGEON_TIER_INFO: {
+  tier: number;
+  roman: string;
+  reqLabel: string;
+  scaleLabel: string;
+  dropLabel: string;
+  color: string;
+}[] = [
+  {
+    tier: 1,
+    roman: "I",
+    reqLabel: "Lv.20+",
+    scaleLabel: "HP ×2.5 • ATK ×1.8",
+    dropLabel: "🟠1.5% Huyền Thoại",
+    color: "border-emerald-500/60 text-emerald-300",
+  },
+  {
+    tier: 2,
+    roman: "II",
+    reqLabel: "Lv.35+",
+    scaleLabel: "HP ×5 • ATK ×2.8",
+    dropLabel: "🟠3.5% Huyền Thoại",
+    color: "border-sky-500/60 text-sky-300",
+  },
+  {
+    tier: 3,
+    roman: "III",
+    reqLabel: "Lv.50+ (R1 hoặc Epic+10)",
+    scaleLabel: "HP ×10 • ATK ×4.5",
+    dropLabel: "🟠7% Huyền Thoại",
+    color: "border-purple-500/60 text-purple-300",
+  },
+  {
+    tier: 4,
+    roman: "IV",
+    reqLabel: "Lv.65+ • R1+",
+    scaleLabel: "HP ×22 • ATK ×7.5 • 2 Nội tại",
+    dropLabel: "🟠12% • 🔴0.15% Thần Thoại • 1-2🔮",
+    color: "border-amber-500/70 text-amber-300",
+  },
+  {
+    tier: 5,
+    roman: "V",
+    reqLabel: "ĐỊA NGỤC • R2+",
+    scaleLabel: "HP ×50 • ATK ×12 • Boss 3 Phase",
+    dropLabel: "🟠20% • 🔴0.5% Thần Thoại • 3-5🔮",
+    color: "border-red-500/80 text-red-400",
+  },
+];
 
 export const WEAPON_LABELS: Record<WeaponType, string> = {
   sword: "Kiếm",

@@ -24,6 +24,9 @@ export interface HeroRigState {
   weaponPassive: WeaponPassive | null;
   weaponCompatible: boolean;
   velocityX: number;
+  advancedClassAura?: string | null;
+  hasLegendaryGear?: boolean;
+  hasMythicGear?: boolean;
 }
 
 interface RigPalette {
@@ -119,7 +122,14 @@ const RARITY_GLOW: Record<ItemRarity, number> = {
   rare: 0x38bdf8,
   epic: 0xc084fc,
   legendary: 0xf59e0b,
+  mythic: 0xdc2626,
 };
+
+function parseAuraHex(hex: string | null | undefined, fallback: number): number {
+  if (!hex) return fallback;
+  const parsed = Number.parseInt(hex.replace(/^#/, ""), 16);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
 
 function defaultWeaponForClass(classId: ClassId): WeaponType {
   switch (classId) {
@@ -137,8 +147,9 @@ function defaultWeaponForClass(classId: ClassId): WeaponType {
 }
 
 /**
- * 6-Layer Articulated Multi-Part Hero Model (v3.5)
- * Layer 1: Ground Shadow & Rotating Floor Aura
+ * 7-Layer Articulated Multi-Part Hero Model (v6.0)
+ * Layer 1: Ground Shadow & Rotating Floor Aura (Advanced Class / Legendary / Mythic crimson ring)
+ * Layer 1b: Advanced Class Energy Wings / Ascension Halo (behind cape)
  * Layer 2: Flowing Cape / Scarf (reacts to speed & wind)
  * Layer 3: Articulated Legs & 4-Tone Shaded Torso Armor + Pauldrons + Belt
  * Layer 4: Class-Signature Head / Helmet / Hood / Mask / Runic Crown
@@ -151,6 +162,7 @@ export class ArticulatedHeroRig {
   private rigPivot = new Container();
   private shadowGfx = new Graphics();
   private floorAuraGfx = new Graphics();
+  private wingsGfx = new Graphics();
   private capeGfx = new Graphics();
   private bodyGfx = new Graphics();
   private headGfx = new Graphics();
@@ -171,9 +183,11 @@ export class ArticulatedHeroRig {
   private cachedTipX = 0;
   private cachedTipY = -14;
   private floorAuraWasEmpty = true;
+  private wingsWereEmpty = true;
 
   constructor() {
     this.floorAuraGfx.blendMode = "normal";
+    this.wingsGfx.blendMode = "normal";
     this.weaponTrailGfx.blendMode = "normal";
     this.enhanceGfx.blendMode = "normal";
 
@@ -182,6 +196,7 @@ export class ArticulatedHeroRig {
 
     this.weaponPivot.addChild(this.weaponTrailGfx, this.weaponGfx, this.enhanceGfx);
     this.rigPivot.addChild(
+      this.wingsGfx,
       this.capeGfx,
       this.bodyGfx,
       this.headGfx,
@@ -233,8 +248,11 @@ export class ArticulatedHeroRig {
     this.rigPivot.y = breath;
     this.rigPivot.rotation = bodyTilt * facingDir;
 
-    // 1. Layer 1: Ground Shadow & Rotating Floor Aura
+    // 1. Layer 1: Ground Shadow & Rotating Floor Aura (Mythic / Legendary / Advanced Class)
     this.drawShadowAndFloorAura(state, pal);
+
+    // 1b. Advanced Class Energy Wings / Halo behind cape
+    this.drawAscensionWings(state);
 
     // 2. Layer 2: Flowing Cape / Scarf
     this.drawFlowingCape(state, pal, isRunning);
@@ -259,10 +277,66 @@ export class ArticulatedHeroRig {
     this.drawWeaponAndEffects(state, pal, isRunning, isAttacking, isCasting, isHurt);
   }
 
+  private drawAscensionWings(state: HeroRigState): void {
+    const hasWings = !state.isDead && Boolean(state.advancedClassAura || state.hasMythicGear);
+    if (!hasWings) {
+      if (!this.wingsWereEmpty) {
+        this.wingsGfx.clear();
+        this.wingsWereEmpty = true;
+      }
+      return;
+    }
+    this.wingsWereEmpty = false;
+    const g = this.wingsGfx;
+    g.clear();
+
+    const col = state.advancedClassAura
+      ? parseAuraHex(state.advancedClassAura, 0xfacc15)
+      : 0xdc2626;
+    const flap = Math.sin(this.time * 6.2) * 2.6;
+    const pulse = 0.32 + 0.14 * Math.sin(this.time * 4.5);
+
+    // Swept translucent pixel-vector energy wing pair behind shoulders
+    g.beginPath()
+      .poly([
+        -4, -22,
+        -16, -31 + flap,
+        -21, -24 + flap * 0.7,
+        -14, -18 + flap * 0.4,
+        -18, -13 + flap * 0.3,
+        -6, -15,
+      ])
+      .fill({ color: col, alpha: pulse })
+      .stroke({ color: 0xffffff, width: 0.9, alpha: pulse * 1.1 });
+
+    // Subtle secondary inner feather wing
+    g.beginPath()
+      .poly([
+        -2, -21,
+        -11, -27 + flap * 0.8,
+        -13, -19 + flap * 0.5,
+        -4, -17,
+      ])
+      .fill({ color: 0xffffff, alpha: pulse * 0.65 });
+
+    // Small ascension halo floating behind helmet for Advanced Classes
+    if (state.advancedClassAura) {
+      g.beginPath()
+        .ellipse(-1, -37 + Math.sin(this.time * 4.0) * 0.8, 7.5, 2.0)
+        .stroke({ color: col, width: 1.4, alpha: 0.55 });
+    }
+  }
+
   private drawShadowAndFloorAura(state: HeroRigState, pal: RigPalette): void {
     const needsAura =
       !state.isDead &&
-      (!state.weaponCompatible || state.level >= 10 || state.hasBuff || state.rageReady);
+      (!state.weaponCompatible ||
+        state.level >= 10 ||
+        state.hasBuff ||
+        state.rageReady ||
+        Boolean(state.advancedClassAura) ||
+        Boolean(state.hasLegendaryGear) ||
+        Boolean(state.hasMythicGear));
 
     if (!needsAura) {
       if (!this.floorAuraWasEmpty) {
@@ -284,21 +358,32 @@ export class ArticulatedHeroRig {
       return;
     }
 
-    // Rotating light ring for high-level (Lv.10+), buffed, or full-rage Hero
-    const col = state.rageReady ? 0xfacc15 : state.hasBuff ? 0xf97316 : pal.hi;
-    const alpha = state.rageReady ? 0.65 : 0.42;
-    const r = state.rageReady ? 17 : 15;
+    // Priority aura color: Mythic crimson > Legendary gold > Advanced Class > Rage > Buff > Class
+    const col = state.hasMythicGear
+      ? 0xdc2626
+      : state.hasLegendaryGear
+        ? 0xf59e0b
+        : state.advancedClassAura
+          ? parseAuraHex(state.advancedClassAura, pal.hi)
+          : state.rageReady
+            ? 0xfacc15
+            : state.hasBuff
+              ? 0xf97316
+              : pal.hi;
+    const alpha = state.hasMythicGear ? 0.68 : state.hasLegendaryGear || state.rageReady ? 0.58 : 0.42;
+    const r = state.hasMythicGear ? 18 : state.rageReady ? 17 : 15;
     this.floorAuraGfx
       .ellipse(0, -1.5, r, 4.2)
-      .stroke({ color: col, width: 1.6, alpha });
+      .stroke({ color: col, width: state.hasMythicGear ? 2.0 : 1.6, alpha });
     // Rotating runic ticks on floor ring
-    for (let i = 0; i < 4; i++) {
-      const ang = this.time * 2.4 + (i * Math.PI) / 2;
+    const tickCount = state.hasMythicGear ? 6 : 4;
+    for (let i = 0; i < tickCount; i++) {
+      const ang = this.time * 2.4 + (i * Math.PI * 2) / tickCount;
       const rx = Math.cos(ang) * r;
       const ry = -1.5 + Math.sin(ang) * 4.2;
       this.floorAuraGfx
-        .circle(rx, ry, 1.6)
-        .fill({ color: 0xffffff, alpha: alpha * 1.2 });
+        .circle(rx, ry, state.hasMythicGear ? 1.8 : 1.6)
+        .fill({ color: state.hasMythicGear ? 0xfca5a5 : 0xffffff, alpha: alpha * 1.15 });
     }
   }
 

@@ -97,6 +97,20 @@ const RARITY_HEX: Record<ItemRarity, number> = {
   rare: 0x38bdf8,
   epic: 0xc084fc,
   legendary: 0xfacc15,
+  mythic: 0xdc2626,
+};
+
+const ADV_CLASS_VISUALS: Record<string, { name: string; aura: string }> = {
+  paladin: { name: "Thánh Kỵ Sĩ", aura: "#facc15" },
+  berserker: { name: "Huyết Chiến Sĩ", aura: "#ef4444" },
+  sniper: { name: "Thần Tiễn Thủ", aura: "#38bdf8" },
+  shadow_hunter: { name: "Thợ Săn Bóng Đêm", aura: "#10b981" },
+  archmage: { name: "Đại Pháp Sư", aura: "#60a5fa" },
+  necromancer: { name: "Hắc Pháp Sư", aura: "#a855f7" },
+  phantom_blade: { name: "Ảnh Đế", aura: "#e879f9" },
+  venom_lord: { name: "Độc Sát Vương", aura: "#4ade80" },
+  ancient_overlord: { name: "Chúa Tể Cổ Thần", aura: "#f97316" },
+  spirit_master: { name: "Linh Hồn Sư", aura: "#2dd4bf" },
 };
 
 const ELITE_TRAIT_HEX: Record<EliteTrait, number> = {
@@ -619,6 +633,18 @@ export class TaskbarRenderer {
 
     if (isDead) {
       this.heroStatusText.text = `☠ Hồi sinh ${(hero.respawn_remaining_ms / 1000).toFixed(1)}s`;
+      this.heroStatusText.style.fill = 0xf87171;
+      this.heroStatusText.visible = true;
+    } else if (inPvp) {
+      const rTag = (hero.rebirth_count ?? 0) > 0 ? `[R${hero.rebirth_count}] ` : "";
+      const advTag = hero.advanced_class ? `${ADV_CLASS_VISUALS[hero.advanced_class]?.name ?? hero.advanced_class} ` : "";
+      const gearTag = snapshot.derived_stats.has_mythic_gear
+        ? "🔴"
+        : snapshot.derived_stats.has_legendary_gear
+          ? "🟠"
+          : "";
+      this.heroStatusText.text = `${gearTag}${rTag}${advTag}${hero.name}`;
+      this.heroStatusText.style.fill = 0x4ade80;
       this.heroStatusText.visible = true;
     } else {
       this.heroStatusText.visible = false;
@@ -705,7 +731,12 @@ export class TaskbarRenderer {
     this.opponentHpFill
       .rect(-14, -41, Math.round(28 * oppRatio), 2)
       .fill({ color: 0xf43f5e });
-    this.opponentNameText.text = `⚔ ${opp.name} Lv.${opp.level}`;
+    const rTag = (opp.rebirth_count ?? 0) > 0 ? `[R${opp.rebirth_count}] ` : "";
+    const advTag = opp.advanced_class
+      ? `${ADV_CLASS_VISUALS[opp.advanced_class]?.name ?? opp.advanced_class} `
+      : "";
+    const gearTag = opp.has_mythic ? "🔴" : opp.has_legendary ? "🟠" : "⚔";
+    this.opponentNameText.text = `${gearTag} ${rTag}${advTag}${opp.name} Lv.${opp.level}`;
   }
 
   private syncPortal(snapshot: GameSnapshot): void {
@@ -1349,28 +1380,36 @@ export class TaskbarRenderer {
 
   private drawLootBeam(lv: LootVisual): void {
     lv.beam.clear();
-    if (lv.rarity !== "rare" && lv.rarity !== "epic" && lv.rarity !== "legendary") return;
+    if (
+      lv.rarity !== "rare" &&
+      lv.rarity !== "epic" &&
+      lv.rarity !== "legendary" &&
+      lv.rarity !== "mythic"
+    ) {
+      return;
+    }
 
     const col = RARITY_HEX[lv.rarity];
+    const isMythic = lv.rarity === "mythic";
     const isLeg = lv.rarity === "legendary";
     const isEpic = lv.rarity === "epic";
     // Compact height fits cleanly inside the 110px bottom overlay strip
-    const beamH = isLeg ? 78 : isEpic ? 64 : 50;
-    const halfW = isLeg ? 6.5 : isEpic ? 5 : 4;
-    const pulse = 0.72 + 0.24 * Math.sin(this.elapsedSec * 4.5 + lv.seed);
+    const beamH = isMythic ? 90 : isLeg ? 78 : isEpic ? 64 : 50;
+    const halfW = isMythic ? 8.0 : isLeg ? 6.5 : isEpic ? 5 : 4;
+    const pulse = 0.72 + 0.24 * Math.sin(this.elapsedSec * (isMythic ? 6.0 : 4.5) + lv.seed);
 
     // Gentle Diablo-style vertical light beam (strictly alpha <= 0.35!)
     lv.beam
       .poly([-halfW, -2, -halfW * 0.28, -beamH, halfW * 0.28, -beamH, halfW, -2])
-      .fill({ color: col, alpha: (isLeg ? 0.26 : isEpic ? 0.2 : 0.16) * pulse });
+      .fill({ color: col, alpha: (isMythic ? 0.32 : isLeg ? 0.26 : isEpic ? 0.2 : 0.16) * pulse });
     lv.beam
       .rect(-1.0, -beamH * 0.9, 2.0, beamH * 0.88)
-      .fill({ color: 0xffffff, alpha: (isLeg ? 0.34 : 0.24) * pulse });
+      .fill({ color: isMythic ? 0xfca5a5 : 0xffffff, alpha: (isMythic || isLeg ? 0.34 : 0.24) * pulse });
     lv.beam
       .ellipse(0, -1, halfW + 3, 2.5)
-      .stroke({ color: col, width: 1.2, alpha: 0.34 * pulse });
+      .stroke({ color: col, width: isMythic ? 1.6 : 1.2, alpha: 0.34 * pulse });
 
-    const glints = isLeg ? 3 : 2;
+    const glints = isMythic ? 4 : isLeg ? 3 : 2;
     for (let i = 0; i < glints; i++) {
       const p = (this.elapsedSec * 1.05 + i / glints + lv.seed) % 1;
       const gx = Math.sin(this.elapsedSec * 3.6 + i * 2.3 + lv.seed) * (halfW * 0.7);
@@ -1660,7 +1699,7 @@ export class TaskbarRenderer {
           (hero.consumables?.luck_buff_remaining_ms ?? 0) > 0 ||
           hero.buff_remaining_ms > 0;
 
-        // Update Articulated 6-Layer Hero Rig!
+        // Update Articulated 7-Layer Hero Rig!
         this.heroRig.update(dt, {
           classId: hero.class_id,
           facing: hero.facing,
@@ -1677,6 +1716,11 @@ export class TaskbarRenderer {
           weaponPassive: stats.equipped_weapon_passive,
           weaponCompatible: stats.weapon_compatible,
           velocityX: this.heroVelocityX,
+          advancedClassAura:
+            stats.advanced_class_aura ??
+            (hero.advanced_class ? ADV_CLASS_VISUALS[hero.advanced_class]?.aura ?? null : null),
+          hasLegendaryGear: stats.has_legendary_gear ?? false,
+          hasMythicGear: stats.has_mythic_gear ?? false,
         });
       } else {
         this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
@@ -1712,6 +1756,11 @@ export class TaskbarRenderer {
           weaponPassive: null,
           weaponCompatible: true,
           velocityX: oppVel,
+          advancedClassAura: opp.advanced_class
+            ? ADV_CLASS_VISUALS[opp.advanced_class]?.aura ?? null
+            : null,
+          hasLegendaryGear: opp.has_legendary ?? false,
+          hasMythicGear: opp.has_mythic ?? false,
         });
       }
     }

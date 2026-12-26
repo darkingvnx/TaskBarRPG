@@ -284,10 +284,99 @@ impl GameEngine {
         Ok("🔑 Đã mua +1 Chìa Khóa Hầm Ngục!".to_string())
     }
 
-    pub fn enter_dungeon(&mut self, kind: DungeonKind) -> Result<String, String> {
+    /// Returns `(hp_mult, atk_mult, legendary_chance, mythic_chance, shard_min, shard_max)` for Dungeon Tier 1..=5.
+    pub fn dungeon_tier_profile(tier: u8) -> (f32, f32, f32, f32, u32, u32) {
+        match tier.clamp(1, 5) {
+            1 => (2.5, 1.8, 0.015, 0.0, 0, 0),
+            2 => (5.0, 2.8, 0.035, 0.0, 0, 0),
+            3 => (10.0, 4.5, 0.070, 0.0, 0, 0),
+            4 => (22.0, 7.5, 0.120, 0.0015, 1, 2),
+            _ => (50.0, 12.0, 0.200, 0.0050, 3, 5),
+        }
+    }
+
+    pub fn has_epic_plus10_gear(&self) -> bool {
+        let count = self
+            .player
+            .equipment
+            .iter()
+            .filter(|item| {
+                let is_epic_plus = self
+                    .items_map
+                    .get(&item.item_id)
+                    .map(|d| {
+                        matches!(
+                            d.rarity,
+                            ItemRarity::Epic | ItemRarity::Legendary | ItemRarity::Mythic
+                        )
+                    })
+                    .unwrap_or(false);
+                is_epic_plus && item.enhance_level >= 10
+            })
+            .count();
+        count >= 4
+    }
+
+    pub fn validate_dungeon_tier_entry(&self, tier: u8) -> Result<(), String> {
+        let t = tier.clamp(1, 5);
+        let eff_lv = self.effective_progression_level();
+        match t {
+            1 => {
+                if eff_lv < 20 {
+                    return Err(format!(
+                        "Hầm Ngục Tier I yêu cầu Lv.20+ (hiện tại Lv.{})!",
+                        self.player.level
+                    ));
+                }
+            }
+            2 => {
+                if eff_lv < 35 {
+                    return Err(format!(
+                        "Hầm Ngục Tier II yêu cầu Lv.35+ (hiện tại Lv.{})!",
+                        self.player.level
+                    ));
+                }
+            }
+            3 => {
+                if eff_lv < 50 {
+                    return Err(format!(
+                        "Hầm Ngục Tier III yêu cầu Lv.50+ (hiện tại Lv.{})!",
+                        self.player.level
+                    ));
+                }
+                if self.player.rebirth_count == 0 && !self.has_epic_plus10_gear() {
+                    return Err(
+                        "Tier III yêu cầu đã Trọng Sinh 1+ HOẶC mặc ít nhất 4 món Epic+ cường hóa +10!"
+                            .to_string(),
+                    );
+                }
+            }
+            4 => {
+                if self.player.rebirth_count < 1 || eff_lv < 65 {
+                    return Err(
+                        "Hầm Ngục Tier IV yêu cầu Trọng Sinh 1+ (cấp tiến trình 65+)!".to_string(),
+                    );
+                }
+            }
+            _ => {
+                if self.player.rebirth_count < 2 || eff_lv < 80 {
+                    return Err(
+                        "Hầm Ngục Tier V (Địa Ngục) yêu cầu Trọng Sinh 2+ (cấp tiến trình 80+)!"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn enter_dungeon(&mut self, kind: DungeonKind, tier: u8) -> Result<String, String> {
         if self.active_dungeon.is_some() {
             return Err("Bạn đang ở trong một Hầm Ngục rồi!".to_string());
         }
+        let tier = tier.clamp(1, 5);
+        self.validate_dungeon_tier_entry(tier)?;
+
         if self.player.dungeon.dungeon_keys == 0 {
             return Err(
                 "Hết Chìa Khóa Hầm Ngục! Chờ hồi (15 phút), hạ Boss hoặc mua trong Cửa Hàng."
@@ -296,23 +385,42 @@ impl GameEngine {
         }
         self.player.dungeon.dungeon_keys -= 1;
 
+        let tier_roman = match tier {
+            1 => "I",
+            2 => "II",
+            3 => "III",
+            4 => "IV",
+            _ => "V (Địa Ngục)",
+        };
+
         let (name, floor, total_waves, time_limit) = match kind {
             DungeonKind::EndlessTower => {
                 let start_floor = (self.player.dungeon.highest_tower_floor + 1).max(1);
-                ("Tháp Vô Tận".to_string(), start_floor, 3, None)
+                (
+                    format!("Tháp Vô Tận • Tier {tier_roman}"),
+                    start_floor,
+                    3,
+                    None,
+                )
             }
             DungeonKind::GoldVault => (
-                "Kho Báu Cổ Đại".to_string(),
+                format!("Kho Báu Cổ Đại • Tier {tier_roman}"),
                 1,
                 1,
                 Some(GOLD_VAULT_DURATION_MS),
             ),
-            DungeonKind::BossRush => ("Đấu Trường Boss".to_string(), 1, 4, None),
+            DungeonKind::BossRush => (
+                format!("Đấu Trường Boss • Tier {tier_roman}"),
+                1,
+                4,
+                None,
+            ),
         };
 
         let return_zone_id = self.active_zone_id.clone();
         self.active_dungeon = Some(ActiveDungeonState {
             kind,
+            tier,
             name: name.clone(),
             floor,
             wave: 1,
@@ -337,7 +445,11 @@ impl GameEngine {
         self.pending_events.push(CombatEvent::QuestBanner {
             x: self.player.x,
             label: format!("🏰 VÀO HẦM NGỤC: {}!", name.to_uppercase()),
-            color: "#c084fc".to_string(),
+            color: if tier >= 5 {
+                "#ef4444".to_string()
+            } else {
+                "#c084fc".to_string()
+            },
         });
         self.bump_revision();
         Ok(format!("Đã tiến vào {name}!"))
@@ -373,6 +485,7 @@ impl GameEngine {
             return;
         };
         let kind = d.kind;
+        let tier = d.tier;
 
         // Handle timed dungeons (Gold Vault 60s countdown)
         if let Some(ref mut rem) = d.time_remaining_ms {
@@ -383,8 +496,9 @@ impl GameEngine {
                 let earned = d.gold_earned;
                 let killed = d.enemies_killed;
                 self.player.dungeon.total_clears += 1;
+                let reward_note = self.grant_dungeon_completion_chest(tier, killed >= 6);
                 self.exit_dungeon(Some(format!(
-                    "💰 HẾT GIỜ KHO BÁU! Hạ {killed} mục tiêu • +{earned}🪙"
+                    "💰 HẾT GIỜ KHO BÁU! Hạ {killed} mục tiêu • +{earned}🪙{reward_note}"
                 )));
                 return;
             }
@@ -409,7 +523,44 @@ impl GameEngine {
         }
     }
 
+    fn apply_tier_modifiers_to_last_monster(&mut self, tier: u8, is_boss: bool) {
+        let Some(m) = self.monsters.last_mut() else {
+            return;
+        };
+        // Tier IV+ monsters carry TWO distinct Elite traits for real endgame pressure!
+        if tier >= 4 {
+            let all = [
+                EliteTrait::Armored,
+                EliteTrait::Enraged,
+                EliteTrait::Vampiric,
+                EliteTrait::Swift,
+            ];
+            let mut rng = rand::thread_rng();
+            let first = m
+                .elite_trait
+                .unwrap_or_else(|| all[rng.gen_range(0..all.len())]);
+            let second_pool: Vec<EliteTrait> =
+                all.iter().copied().filter(|&t| t != first).collect();
+            let second = second_pool[rng.gen_range(0..second_pool.len())];
+            m.is_elite = m.is_elite || !m.is_boss;
+            m.elite_trait = Some(first);
+            m.secondary_trait = Some(second);
+            match second {
+                EliteTrait::Armored => m.def = ((m.def as f32) * 1.45).round() as i32,
+                EliteTrait::Enraged => m.atk = ((m.atk as f32) * 1.25).round() as i32,
+                EliteTrait::Swift => m.move_speed *= 1.25,
+                EliteTrait::Vampiric => {}
+            }
+        }
+        // Tier V (Địa Ngục) Bosses unlock 3-Phase Hellfire mechanics
+        if tier >= 5 && is_boss {
+            m.is_tier5_boss = true;
+        }
+    }
+
     fn spawn_gold_vault_mob(&mut self) {
+        let tier = self.active_dungeon.as_ref().map(|d| d.tier).unwrap_or(1);
+        let (hp_m, atk_m, _, _, _, _) = Self::dungeon_tier_profile(tier);
         let mut rng = rand::thread_rng();
         let def_id = if rng.gen::<f32>() < 0.55 {
             "treasure_goblin"
@@ -419,20 +570,27 @@ impl GameEngine {
         let Some(mut def) = self.monsters_map.get(def_id).cloned() else {
             return;
         };
-        let lv = self.player.level.max(1);
+        let lv = self.effective_progression_level().max(20);
         def.level = lv;
-        def.max_hp = ((def.max_hp as f32) * (1.0 + (lv as f32 - 1.0) * 0.24)).round() as i32;
-        def.atk = ((def.atk as f32) * (1.0 + (lv as f32 - 1.0) * 0.16)).round() as i32;
-        def.def = ((def.def as f32) * (1.0 + (lv as f32 - 1.0) * 0.14)).round() as i32;
-        def.gold_min = (def.gold_min as f32 * (1.0 + (lv as f32) * 0.22)).round() as u64;
-        def.gold_max = (def.gold_max as f32 * (1.0 + (lv as f32) * 0.22)).round() as u64;
-        self.spawn_monster_from_def(def, false, false, None);
+        def.max_hp = ((def.max_hp as f32) * (1.0 + (lv as f32 - 1.0) * 0.14) * hp_m).round() as i32;
+        def.atk = ((def.atk as f32) * (1.0 + (lv as f32 - 1.0) * 0.10) * atk_m).round() as i32;
+        def.def = ((def.def as f32) * (1.0 + (lv as f32 - 1.0) * 0.12) * (1.0 + (tier as f32 - 1.0) * 0.35))
+            .round() as i32;
+        let gold_tier_mult = 1.0 + (tier as f32 - 1.0) * 0.65;
+        def.gold_min =
+            (def.gold_min as f32 * (1.0 + (lv as f32) * 0.16) * gold_tier_mult).round() as u64;
+        def.gold_max =
+            (def.gold_max as f32 * (1.0 + (lv as f32) * 0.16) * gold_tier_mult).round() as u64;
+        self.spawn_monster_from_def(def, tier >= 4, false, None);
+        self.apply_tier_modifiers_to_last_monster(tier, false);
     }
 
     fn spawn_dungeon_wave(&mut self) {
         let Some(d) = self.active_dungeon.clone() else {
             return;
         };
+        let (hp_m, atk_m, _, _, _, _) = Self::dungeon_tier_profile(d.tier);
+        let def_m = 1.0 + (d.tier.saturating_sub(1) as f32) * 0.45;
         match d.kind {
             DungeonKind::GoldVault => {
                 for _ in 0..4 {
@@ -441,7 +599,7 @@ impl GameEngine {
             }
             DungeonKind::EndlessTower => {
                 let floor = d.floor.max(1);
-                let scale_mult = 1.0 + ((floor - 1) as f32) * 0.32;
+                let scale_mult = 1.0 + ((floor - 1) as f32) * 0.28;
                 let normal_pool: Vec<MonsterDef> = self
                     .catalog
                     .monsters
@@ -466,22 +624,24 @@ impl GameEngine {
                         let idx = ((floor as usize * 3 + i + d.wave as usize) % normal_pool.len())
                             .min(normal_pool.len() - 1);
                         let mut def = normal_pool[idx].clone();
-                        def.level = floor * 2;
-                        def.max_hp = ((85.0 * scale_mult) as i32).max(60);
-                        def.atk = ((12.0 * scale_mult) as i32).max(8);
-                        def.def = ((4.0 * scale_mult) as i32).max(2);
-                        let is_elite = d.wave == 2 && i == 0;
+                        def.level = 15 + floor * 2 + (d.tier as u32) * 10;
+                        def.max_hp = ((85.0 * scale_mult * hp_m) as i32).max(120);
+                        def.atk = ((12.0 * scale_mult * atk_m) as i32).max(12);
+                        def.def = ((4.0 * scale_mult * def_m) as i32).max(4);
+                        let is_elite = (d.wave == 2 && i == 0) || d.tier >= 4;
                         self.spawn_monster_from_def(def, is_elite, false, None);
+                        self.apply_tier_modifiers_to_last_monster(d.tier, false);
                     }
                 } else if !boss_pool.is_empty() {
                     let idx = ((floor - 1) as usize) % boss_pool.len();
                     let mut boss = boss_pool[idx].clone();
-                    boss.name = format!("{} [Tầng {}]", boss.name, floor);
-                    boss.level = floor * 3;
-                    boss.max_hp = ((240.0 * scale_mult) as i32).max(180);
-                    boss.atk = ((16.0 * scale_mult) as i32).max(12);
-                    boss.def = ((7.0 * scale_mult) as i32).max(4);
+                    boss.name = format!("{} [Tầng {} • T{}]", boss.name, floor, d.tier);
+                    boss.level = 20 + floor * 3 + (d.tier as u32) * 12;
+                    boss.max_hp = ((240.0 * scale_mult * hp_m) as i32).max(380);
+                    boss.atk = ((16.0 * scale_mult * atk_m) as i32).max(18);
+                    boss.def = ((7.0 * scale_mult * def_m) as i32).max(8);
                     self.spawn_monster_from_def(boss, false, false, None);
+                    self.apply_tier_modifiers_to_last_monster(d.tier, true);
                 }
             }
             DungeonKind::BossRush => {
@@ -493,13 +653,18 @@ impl GameEngine {
                 ];
                 let idx = ((d.wave.saturating_sub(1)) as usize).min(rush_ids.len() - 1);
                 if let Some(mut boss) = self.monsters_map.get(rush_ids[idx]).cloned() {
-                    let lv = self.player.level.max(3);
+                    let lv = self.effective_progression_level().max(20);
                     let wave_mult = 0.72 + (d.wave as f32) * 0.22;
+                    boss.name = format!("{} [T{}]", boss.name, d.tier);
                     boss.level = lv + d.wave * 2;
-                    boss.max_hp = ((190.0 * (1.0 + lv as f32 * 0.28) * wave_mult) as i32).max(220);
-                    boss.atk = ((14.0 * (1.0 + lv as f32 * 0.22) * wave_mult) as i32).max(12);
-                    boss.def = ((6.0 * (1.0 + lv as f32 * 0.16) * wave_mult) as i32).max(4);
+                    boss.max_hp =
+                        ((190.0 * (1.0 + lv as f32 * 0.16) * wave_mult * hp_m) as i32).max(450);
+                    boss.atk =
+                        ((14.0 * (1.0 + lv as f32 * 0.14) * wave_mult * atk_m) as i32).max(20);
+                    boss.def =
+                        ((6.0 * (1.0 + lv as f32 * 0.12) * wave_mult * def_m) as i32).max(8);
                     self.spawn_monster_from_def(boss, false, false, None);
+                    self.apply_tier_modifiers_to_last_monster(d.tier, true);
                 }
             }
         }
@@ -524,6 +689,8 @@ impl GameEngine {
         }
 
         // Cleared all waves of current floor/dungeon!
+        let tier = d.tier;
+        let tier_gold_mult = 1.0 + (tier.saturating_sub(1) as f32) * 0.75;
         match d.kind {
             DungeonKind::EndlessTower => {
                 let cleared_floor = d.floor;
@@ -531,20 +698,18 @@ impl GameEngine {
                     self.player.dungeon.highest_tower_floor = cleared_floor;
                 }
                 self.player.dungeon.total_clears += 1;
-                let bonus_gold = 180 * (cleared_floor as u64) + 80;
-                let bonus_exp = 220 * (cleared_floor as u64) + 100;
+                let bonus_gold =
+                    ((180 * (cleared_floor as u64) + 80) as f32 * tier_gold_mult).round() as u64;
+                let bonus_exp =
+                    ((220 * (cleared_floor as u64) + 100) as f32 * tier_gold_mult).round() as u64;
                 self.player.gold = self.player.gold.saturating_add(bonus_gold);
                 self.grant_exp(bonus_exp);
 
-                // Heal 35% HP between tower floors & roll guaranteed Rare+ item
+                // Heal 35% HP between tower floors & roll Dungeon Tier completion chest!
                 let max_hp = self.derived_stats().max_hp;
                 self.player.current_hp =
                     (self.player.current_hp + (max_hp as f32 * 0.35).round() as i32).min(max_hp);
-                if let Some(item) = self.roll_dungeon_reward_item(true) {
-                    if self.player.inventory.len() < self.player.inventory_capacity {
-                        self.player.inventory.push(item);
-                    }
-                }
+                let chest_note = self.grant_dungeon_completion_chest(tier, true);
 
                 d.floor += 1;
                 d.wave = 1;
@@ -553,7 +718,7 @@ impl GameEngine {
                 self.pending_events.push(CombatEvent::QuestBanner {
                     x: self.player.x,
                     label: format!(
-                        "🏆 VƯỢT TẦNG {cleared_floor}! (+{bonus_gold}🪙) → LÊN TẦNG {}",
+                        "🏆 VƯỢT TẦNG {cleared_floor}! (+{bonus_gold}🪙{chest_note}) → TẦNG {}",
                         d.floor
                     ),
                     color: "#facc15".to_string(),
@@ -563,17 +728,15 @@ impl GameEngine {
             }
             DungeonKind::BossRush => {
                 self.player.dungeon.total_clears += 1;
-                let bonus_gold = 650 + (self.player.level as u64) * 95;
-                let bonus_exp = 800 + (self.player.level as u64) * 120;
+                let bonus_gold = ((650 + (self.player.level as u64) * 95) as f32 * tier_gold_mult)
+                    .round() as u64;
+                let bonus_exp = ((800 + (self.player.level as u64) * 120) as f32 * tier_gold_mult)
+                    .round() as u64;
                 self.player.gold = self.player.gold.saturating_add(bonus_gold);
                 self.grant_exp(bonus_exp);
-                if let Some(item) = self.roll_dungeon_reward_item(true) {
-                    if self.player.inventory.len() < self.player.inventory_capacity {
-                        self.player.inventory.push(item);
-                    }
-                }
+                let chest_note = self.grant_dungeon_completion_chest(tier, true);
                 self.exit_dungeon(Some(format!(
-                    "👑 CHINH PHỤC ĐẤU TRƯỜNG BOSS! (+{bonus_gold}🪙 + Trang bị Hiếm/Set)"
+                    "👑 CHINH PHỤC ĐẤU TRƯỜNG BOSS T{tier}! (+{bonus_gold}🪙{chest_note})"
                 )));
             }
             DungeonKind::GoldVault => {
@@ -582,24 +745,65 @@ impl GameEngine {
         }
     }
 
-    pub(crate) fn roll_dungeon_reward_item(&mut self, high_tier: bool) -> Option<InventoryItem> {
-        let min_rarities = if high_tier {
-            vec![ItemRarity::Rare, ItemRarity::Epic, ItemRarity::Legendary]
+    /// V6.0 Exclusive Legendary / Mythic & Relic Shard reward roller for Dungeon completion chests & Final Bosses.
+    pub(crate) fn roll_dungeon_tier_rarity(tier: u8, mf_bonus: f32) -> ItemRarity {
+        let (_, _, leg_base, myth_base, _, _) = Self::dungeon_tier_profile(tier);
+        let mf_mult = 1.0 + (mf_bonus * 0.25).min(0.45);
+        let myth_chance = myth_base * mf_mult;
+        let leg_chance = leg_base * mf_mult;
+        let epic_chance = (0.30 + (tier as f32) * 0.08).min(0.62);
+
+        let roll: f32 = rand::thread_rng().gen();
+        if myth_chance > 0.0 && roll < myth_chance {
+            ItemRarity::Mythic
+        } else if roll < myth_chance + leg_chance {
+            ItemRarity::Legendary
+        } else if roll < myth_chance + leg_chance + epic_chance {
+            ItemRarity::Epic
         } else {
-            vec![ItemRarity::Uncommon, ItemRarity::Rare, ItemRarity::Epic]
-        };
-        let max_req = self.player.level.saturating_add(8);
-        let candidates: Vec<&ItemDef> = self
-            .catalog
-            .items
-            .iter()
-            .filter(|it| it.req_level <= max_req && min_rarities.contains(&it.rarity))
-            .collect();
-        if candidates.is_empty() {
-            return None;
+            ItemRarity::Rare
         }
-        let mut rng = rand::thread_rng();
-        let chosen = candidates[rng.gen_range(0..candidates.len())].id.clone();
-        Some(self.create_inventory_item(&chosen))
+    }
+
+    pub(crate) fn grant_dungeon_completion_chest(
+        &mut self,
+        tier: u8,
+        roll_gear: bool,
+    ) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let (_, _, _, _, s_min, s_max) = Self::dungeon_tier_profile(tier);
+        if s_max > 0 {
+            let shards = rand::thread_rng().gen_range(s_min..=s_max);
+            self.player.relic_shards = self.player.relic_shards.saturating_add(shards);
+            parts.push(format!("+{shards}🔮"));
+        }
+
+        if roll_gear {
+            let mf = self.derived_stats().magic_find;
+            let rarity = Self::roll_dungeon_tier_rarity(tier, mf);
+            if let Some(item_id) = self.pick_item_id_for_rarity_with_context(rarity, true) {
+                let item = self.create_inventory_item(&item_id);
+                let (name, actual_rarity) = self
+                    .items_map
+                    .get(&item_id)
+                    .map(|d| (d.name.clone(), d.rarity))
+                    .unwrap_or_else(|| (item_id.clone(), rarity));
+                let mut label = name;
+                self.add_item_or_salvage(item, &mut label);
+                let tag = match actual_rarity {
+                    ItemRarity::Mythic => "🔴THẦN THOẠI ",
+                    ItemRarity::Legendary => "🟠HUYỀN THOẠI ",
+                    ItemRarity::Epic => "🟣",
+                    _ => "🔵",
+                };
+                parts.push(format!("{tag}{label}"));
+            }
+        }
+
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" • {}", parts.join(" "))
+        }
     }
 }

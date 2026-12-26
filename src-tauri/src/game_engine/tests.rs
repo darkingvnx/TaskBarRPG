@@ -1,14 +1,15 @@
 use super::*;
 
 #[test]
-fn loads_v50_catalog_with_8_zones_24_quests_and_40_skills() {
+fn loads_v60_catalog_with_10_adv_classes_110_skills_and_mythics() {
     let engine = GameEngine::new_fresh();
     assert_eq!(engine.catalog.zones.len(), 8);
     assert_eq!(engine.catalog.quests.len(), 24);
     assert_eq!(engine.catalog.classes.len(), 5);
-    assert_eq!(engine.catalog.skills.len(), 40);
+    assert_eq!(engine.catalog.advanced_classes.len(), 10);
+    assert!(engine.catalog.skills.len() >= 110);
     assert!(engine.catalog.monsters.len() >= 40);
-    assert!(engine.catalog.items.len() >= 100);
+    assert!(engine.catalog.items.len() >= 130);
     assert!(engine.catalog.monster_skills.len() >= 30);
     assert_eq!(engine.player.bounties.len(), 3);
     assert_eq!(engine.catalog.balance.exp_curve.pivot_level, 25);
@@ -356,20 +357,21 @@ fn player_dungeons_key_economy_waves_and_exit() {
     use crate::models::DungeonKind;
 
     let mut engine = GameEngine::new_fresh();
+    engine.player.level = 20; // Tier I requires Lv.20+
     let start_zone = engine.active_zone_id.clone();
     let init_keys = engine.player.dungeon.dungeon_keys;
     assert!(init_keys >= 1);
 
-    // Enter Endless Tower -> consumes 1 key & spawns Wave 1 monsters
+    // Enter Endless Tower Tier I -> consumes 1 key & spawns Wave 1 monsters
     engine
-        .enter_dungeon(DungeonKind::EndlessTower)
-        .expect("enter endless tower");
+        .enter_dungeon(DungeonKind::EndlessTower, 1)
+        .expect("enter endless tower tier 1");
     assert_eq!(engine.player.dungeon.dungeon_keys, init_keys - 1);
     assert!(engine.active_dungeon.is_some());
     assert!(!engine.monsters.is_empty());
 
     // Cannot enter a second dungeon while already inside one
-    assert!(engine.enter_dungeon(DungeonKind::GoldVault).is_err());
+    assert!(engine.enter_dungeon(DungeonKind::GoldVault, 1).is_err());
 
     // Clear all 3 waves of Floor 1 -> advances to Floor 2 and records highest_tower_floor = 1
     for _ in 0..3 {
@@ -438,16 +440,200 @@ fn lan_pvp_wire_protocol_damage_scaling_and_rewards() {
     assert!(strong_dmg > weak_dmg);
     assert!(strong_dmg < profile.max_hp, "PvP should never 1-shot");
 
-    // Match result records Wins/Losses and grants Gold + Dungeon Key on victory
+    // Match result records Wins/Losses and grants Gold + PvP Honor + Dungeon Key on victory
     let gold_before = engine.player.gold;
     engine.player.dungeon.dungeon_keys = 0;
     engine.apply_pvp_match_result(true);
     assert_eq!(engine.player.pvp_record.wins, 1);
     assert_eq!(engine.player.pvp_record.losses, 0);
     assert!(engine.player.gold > gold_before);
+    assert_eq!(engine.player.pvp_honor, 25);
     assert_eq!(engine.player.dungeon.dungeon_keys, 1);
 
     engine.apply_pvp_match_result(false);
     assert_eq!(engine.player.pvp_record.losses, 1);
+    assert_eq!(engine.player.pvp_honor, 35);
+}
+
+#[test]
+fn no_legendary_or_mythic_drops_outside_dungeons() {
+    let mut engine = GameEngine::new_fresh();
+    engine.player.level = 50;
+    engine.shop_level = 10;
+    assert!(engine.active_dungeon.is_none());
+
+    // 500 outdoor normal, elite & World Boss rolls + Shop rolls MUST NEVER produce Legendary or Mythic!
+    for i in 0..500 {
+        let is_boss = i % 3 == 0;
+        let is_elite = i % 3 == 1;
+        let r = engine.roll_drop_rarity(is_boss, is_elite, 1.5, true);
+        assert!(
+            !matches!(r, ItemRarity::Legendary | ItemRarity::Mythic),
+            "Outdoor drop leaked restricted rarity {r:?}"
+        );
+        let sr = engine.roll_shop_rarity();
+        assert!(
+            !matches!(sr, ItemRarity::Legendary | ItemRarity::Mythic),
+            "Shop rolled restricted rarity {sr:?}"
+        );
+    }
+
+    // Mystery Box also strictly capped at Epic
+    engine.player.inventory_capacity = 100;
+    for _ in 0..40 {
+        engine.player.inventory.clear();
+        engine.grant_mystery_box_item(true).expect("mystery box");
+        for item in &engine.player.inventory {
+            let r = engine.items_map.get(&item.item_id).unwrap().rarity;
+            assert!(
+                !matches!(r, ItemRarity::Legendary | ItemRarity::Mythic),
+                "Mystery Box leaked restricted rarity {r:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_weapon_type_has_at_least_6_skills() {
+    let engine = GameEngine::new_fresh();
+    let all_weapons = [
+        WeaponType::Sword,
+        WeaponType::Greatsword,
+        WeaponType::Spear,
+        WeaponType::Longbow,
+        WeaponType::Crossbow,
+        WeaponType::TwinBow,
+        WeaponType::Staff,
+        WeaponType::Wand,
+        WeaponType::Grimoire,
+        WeaponType::Dagger,
+        WeaponType::TwinBlades,
+        WeaponType::Katana,
+        WeaponType::Scepter,
+        WeaponType::SpiritBell,
+        WeaponType::AncientTome,
+    ];
+
+    for wt in all_weapons {
+        let matching: Vec<&SkillDef> = engine
+            .catalog
+            .skills
+            .iter()
+            .filter(|s| s.advanced_class_req.is_none() && s.preferred_weapons.contains(&wt))
+            .collect();
+        let normals = matching.iter().filter(|s| !s.is_ultimate).count();
+        let ults = matching.iter().filter(|s| s.is_ultimate).count();
+        assert!(
+            normals >= 5 && ults >= 1 && matching.len() >= 6,
+            "WeaponType {wt:?} needs >=5 normal + >=1 ult (>=6 total), found {normals} normal + {ults} ult"
+        );
+    }
+}
+
+#[test]
+fn class_lock_rebirth_and_advanced_class_ascension() {
+    let mut engine = GameEngine::new_fresh();
+    assert!(!engine.player.class_locked);
+    assert_eq!(engine.rebirth_required_level(), 50);
+
+    // First Lv.1 class selection succeeds and permanently locks the class
+    engine.select_class("knight").expect("initial lock knight");
+    assert!(engine.player.class_locked);
+    assert!(
+        engine.select_class("mage").is_err(),
+        "Locked class must reject free switching"
+    );
+
+    // Rebirth blocked below Lv.50
+    assert!(engine
+        .rebirth(Some("knight".to_string()), Some("paladin".to_string()))
+        .is_err());
+
+    // Reach Lv.50 cap, preserve Gold & Shards, ascend to Paladin!
+    engine.player.level = 50;
+    engine.player.gold = 12_345;
+    engine.player.relic_shards = 9;
+    engine.player.pvp_honor = 110;
+    let stats_before = engine.derived_stats();
+
+    engine
+        .rebirth(Some("knight".to_string()), Some("paladin".to_string()))
+        .expect("rebirth to paladin");
+
+    assert_eq!(engine.player.level, 1);
+    assert_eq!(engine.player.rebirth_count, 1);
+    assert_eq!(engine.player.breakthrough_points, 1);
+    assert_eq!(engine.player.advanced_class.as_deref(), Some("paladin"));
+    assert_eq!(engine.player.gold, 12_345);
+    assert_eq!(engine.player.relic_shards, 9);
+    assert_eq!(engine.player.pvp_honor, 110);
+    assert_eq!(engine.rebirth_required_level(), 65);
+    assert_eq!(engine.max_level_cap(), 65);
+
+    // Reborn Paladin gets permanent +25% base stat boost + Paladin bonus + aura
+    let stats_after = engine.derived_stats();
+    assert!(stats_after.advanced_class_aura.is_some());
+    assert!(stats_after.max_hp > stats_before.max_hp);
+    assert!(stats_after.def > stats_before.def);
+
+    // Paladin exclusive Legendary weapon can now be equipped!
+    let pal_leg = engine.create_inventory_item("adv_leg_paladin_blade");
+    let pal_id = pal_leg.instance_id.clone();
+    engine.player.inventory.push(pal_leg);
+    engine
+        .equip_item(&pal_id)
+        .expect("Paladin equips exclusive Legendary");
+    assert!(engine.derived_stats().has_legendary_gear);
+}
+
+#[test]
+fn five_dungeon_tiers_mythic_drops_and_relic_forging() {
+    use crate::models::DungeonKind;
+
+    let mut engine = GameEngine::new_fresh();
+    // Lv.1 cannot enter Tier I (requires Lv.20+)
+    assert!(engine.enter_dungeon(DungeonKind::EndlessTower, 1).is_err());
+
+    // Lv.50 without Rebirth and without 4x Epic +10 cannot enter Tier III
+    engine.player.level = 50;
+    assert!(engine.enter_dungeon(DungeonKind::BossRush, 3).is_err());
+    assert!(engine.enter_dungeon(DungeonKind::BossRush, 4).is_err());
+
+    // Rebirth 2 + Lv.1 (effective progression level = 101) unlocks Tier V (Địa Ngục)!
+    engine.player.rebirth_count = 2;
+    engine.player.level = 1;
+    engine.player.dungeon.dungeon_keys = 5;
+    engine
+        .enter_dungeon(DungeonKind::BossRush, 5)
+        .expect("Rebirth 2 enters Tier V Hell Boss Rush");
+    let boss = engine
+        .monsters
+        .iter()
+        .find(|m| m.is_boss)
+        .expect("Tier V boss spawned");
+    assert!(boss.is_tier5_boss);
+    assert!(boss.secondary_trait.is_some());
+    engine.exit_dungeon(None);
+
+    // Verify Relic & PvP Sigil Crafting into 7th Equipment Slot (`EquipSlot::Relic`)
+    engine.player.relic_shards = 20;
+    engine.player.pvp_honor = 300;
+    engine.player.gold = 50_000;
+    engine
+        .craft_relic("pvp_relic_warlord")
+        .expect("craft PvP Relic");
+    let relic_id = engine
+        .player
+        .inventory
+        .iter()
+        .find(|i| i.item_id == "pvp_relic_warlord")
+        .expect("crafted relic in inventory")
+        .instance_id
+        .clone();
+    engine.equip_item(&relic_id).expect("equip 7th slot Relic");
+    let stats = engine.derived_stats();
+    assert!(stats.pvp_crit_resist > 0.0);
+    assert!(stats.pvp_armor_pen > 0.0);
+    assert!(stats.pvp_heal_cut > 0.0);
 }
 

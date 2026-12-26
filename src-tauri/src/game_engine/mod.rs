@@ -13,26 +13,28 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::models::{
-    ActiveDungeonState, AffixKind, BalanceConfig, BountyKind, BountyQuest, BountyRewardKind,
-    ClassDef, CombatEvent, DerivedStats, DroppedLoot, Element, EliteTrait, EnvironmentSettings,
-    EquipSlot, Facing, GameCatalog, GameSnapshot, GameTickDelta, GameTickPacket, GroundTrap,
-    HeroAnimState, HitRect, InventoryItem, ItemAffix, ItemDef, ItemRarity, LanPvpState, LootKind,
-    MonsterBehavior, MonsterDef, MonsterInstance, MonsterSkillDef, MonsterSkillKind, MonsterState,
-    PlayerState, SaveData, SetBonusStatus, ShopOffer, ShopState, SkillDef, SkillLoadout,
-    StoryQuestDef, SummonInstance, TalentBranch, TimePhase, VfxSettings, WeaponPassive, WeaponType,
-    ZoneDef,
+    ActiveDungeonState, AdvancedClassDef, AffixKind, BalanceConfig, BountyKind, BountyQuest,
+    BountyRewardKind, ClassDef, CombatEvent, DerivedStats, DroppedLoot, Element, EliteTrait,
+    EnvironmentSettings, EquipSlot, Facing, GameCatalog, GameSnapshot, GameTickDelta,
+    GameTickPacket, GroundTrap, HeroAnimState, HitRect, InventoryItem, ItemAffix, ItemDef,
+    ItemRarity, LanPvpState, LootKind, MonsterBehavior, MonsterDef, MonsterInstance,
+    MonsterSkillDef, MonsterSkillKind, MonsterState, MythicPassive, PlayerState, SaveData,
+    SetBonusStatus, ShopOffer, ShopState, SkillDef, SkillLoadout, StoryQuestDef, SummonInstance,
+    TalentBranch, TimePhase, VfxSettings, WeaponPassive, WeaponType, ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../../assets/data/zones.json");
 const EMBEDDED_MONSTERS_JSON: &str = include_str!("../../../assets/data/monsters.json");
 const EMBEDDED_ITEMS_JSON: &str = include_str!("../../../assets/data/items.json");
 const EMBEDDED_CLASSES_JSON: &str = include_str!("../../../assets/data/classes.json");
+const EMBEDDED_ADVANCED_CLASSES_JSON: &str =
+    include_str!("../../../assets/data/advanced_classes.json");
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../../assets/data/skills.json");
 const EMBEDDED_MONSTER_SKILLS_JSON: &str = include_str!("../../../assets/data/monster_skills.json");
 const EMBEDDED_QUESTS_JSON: &str = include_str!("../../../assets/data/quests.json");
 const EMBEDDED_BALANCE_JSON: &str = include_str!("../../../assets/data/balance.json");
 
-const SAVE_VERSION: u32 = 7;
+const SAVE_VERSION: u32 = 8;
 const BASE_HERO_MOVE_SPEED: f32 = 76.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
@@ -63,6 +65,7 @@ pub struct GameEngine {
     monsters_map: HashMap<String, MonsterDef>,
     items_map: HashMap<String, ItemDef>,
     classes_map: HashMap<String, ClassDef>,
+    advanced_classes_map: HashMap<String, AdvancedClassDef>,
     skills_map: HashMap<String, SkillDef>,
     monster_skills_map: HashMap<String, MonsterSkillDef>,
 
@@ -142,6 +145,12 @@ impl GameEngine {
             .cloned()
             .map(|c| (c.id.clone(), c))
             .collect();
+        let advanced_classes_map: HashMap<String, AdvancedClassDef> = catalog
+            .advanced_classes
+            .iter()
+            .cloned()
+            .map(|c| (c.id.clone(), c))
+            .collect();
         let skills_map: HashMap<String, SkillDef> = catalog
             .skills
             .iter()
@@ -167,6 +176,7 @@ impl GameEngine {
             monsters_map,
             items_map,
             classes_map,
+            advanced_classes_map,
             skills_map,
             monster_skills_map,
             active_zone_id: default_zone,
@@ -223,6 +233,10 @@ impl GameEngine {
             let stats = engine.derived_stats();
             engine.player.current_hp = stats.max_hp;
         } else {
+            // V6.0: Legacy saves above Lv.1 or already reborn automatically lock their Class
+            if engine.player.level > 1 || engine.player.rebirth_count > 0 {
+                engine.player.class_locked = true;
+            }
             engine.ensure_all_class_loadouts();
             engine.ensure_bounties();
             engine.ensure_campaign_initialized();
@@ -247,6 +261,8 @@ impl GameEngine {
             Self::read_data_file("items.json").unwrap_or_else(|| EMBEDDED_ITEMS_JSON.to_string());
         let classes_str = Self::read_data_file("classes.json")
             .unwrap_or_else(|| EMBEDDED_CLASSES_JSON.to_string());
+        let advanced_classes_str = Self::read_data_file("advanced_classes.json")
+            .unwrap_or_else(|| EMBEDDED_ADVANCED_CLASSES_JSON.to_string());
         let skills_str =
             Self::read_data_file("skills.json").unwrap_or_else(|| EMBEDDED_SKILLS_JSON.to_string());
         let monster_skills_str = Self::read_data_file("monster_skills.json")
@@ -268,6 +284,11 @@ impl GameEngine {
         let classes: Vec<ClassDef> = serde_json::from_str(&classes_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_CLASSES_JSON).expect("valid embedded classes.json")
         });
+        let advanced_classes: Vec<AdvancedClassDef> = serde_json::from_str(&advanced_classes_str)
+            .unwrap_or_else(|_| {
+                serde_json::from_str(EMBEDDED_ADVANCED_CLASSES_JSON)
+                    .expect("valid embedded advanced_classes.json")
+            });
         let skills: Vec<SkillDef> = serde_json::from_str(&skills_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_SKILLS_JSON).expect("valid embedded skills.json")
         });
@@ -288,6 +309,7 @@ impl GameEngine {
             monsters,
             items,
             classes,
+            advanced_classes,
             skills,
             monster_skills,
             quests,
@@ -464,7 +486,9 @@ impl GameEngine {
         crate::lan_pvp::FighterProfile::from_engine(
             &self.player.name,
             &self.player.class_id,
+            self.player.advanced_class.clone(),
             self.player.level,
+            self.player.rebirth_count,
             &stats,
             weapon_rarity,
         )
@@ -474,18 +498,22 @@ impl GameEngine {
         if won {
             self.player.pvp_record.wins += 1;
             let gold = 180 + (self.player.level as u64) * 35;
+            let honor = 25u32;
             self.player.gold = self.player.gold.saturating_add(gold);
+            self.player.pvp_honor = self.player.pvp_honor.saturating_add(honor);
             self.player.dungeon.dungeon_keys =
                 (self.player.dungeon.dungeon_keys + 1).min(self.player.dungeon.max_dungeon_keys);
             self.pending_events.push(CombatEvent::QuestBanner {
                 x: self.player.x,
-                label: format!("🏆 THẮNG PVP LAN! +{gold}🪙 +1🔑"),
+                label: format!("🏆 THẮNG PVP LAN! +{gold}🪙 +{honor}🏅 +1🔑"),
                 color: "#facc15".to_string(),
             });
         } else {
             self.player.pvp_record.losses += 1;
             let gold = 60 + (self.player.level as u64) * 12;
+            let honor = 10u32;
             self.player.gold = self.player.gold.saturating_add(gold);
+            self.player.pvp_honor = self.player.pvp_honor.saturating_add(honor);
         }
         self.bump_revision();
     }

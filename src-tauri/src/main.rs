@@ -479,9 +479,41 @@ fn enter_portal(state: State<'_, AppState>) -> Result<ActionOutcome, String> {
 }
 
 #[tauri::command]
-fn enter_dungeon(state: State<'_, AppState>, kind: DungeonKind) -> Result<ActionOutcome, String> {
+fn rebirth(
+    state: State<'_, AppState>,
+    next_base_class: Option<String>,
+    next_advanced_class: Option<String>,
+) -> Result<ActionOutcome, String> {
     mutate_and_save(&state.engine, |engine| {
-        let msg = engine.enter_dungeon(kind)?;
+        let msg = engine.rebirth(next_base_class, next_advanced_class)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn craft_relic(state: State<'_, AppState>, item_id: String) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.craft_relic(&item_id)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn enter_dungeon(
+    state: State<'_, AppState>,
+    kind: DungeonKind,
+    tier: Option<u8>,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.enter_dungeon(kind, tier.unwrap_or(1))?;
         Ok(ActionOutcome {
             snapshot: engine.peek_snapshot(),
             message: msg,
@@ -660,7 +692,7 @@ fn setup_system_tray(
         .or_else(|| app.default_window_icon().cloned());
 
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG v5.0 — Chuột phải để mở menu")
+        .tooltip("Taskbar RPG v6.0 — Chuột phải để mở menu")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
@@ -919,6 +951,8 @@ fn main() {
             summon_world_boss,
             select_zone,
             enter_portal,
+            rebirth,
+            craft_relic,
             enter_dungeon,
             exit_dungeon,
             buy_dungeon_key,

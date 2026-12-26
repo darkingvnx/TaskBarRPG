@@ -1,5 +1,13 @@
-export type EquipSlot = "weapon" | "armor" | "helmet" | "boots" | "ring" | "amulet";
-export type ItemRarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
+export type EquipSlot = "weapon" | "armor" | "helmet" | "boots" | "ring" | "amulet" | "relic";
+export type ItemRarity = "common" | "uncommon" | "rare" | "epic" | "legendary" | "mythic";
+
+export type MythicPassive =
+  | "undying_will"
+  | "crit_ult_cdr"
+  | "pvp_thorns"
+  | "executioner"
+  | "astral_echo"
+  | "soul_harvest";
 
 export type WeaponType =
   | "sword"
@@ -82,7 +90,8 @@ export interface BiomeEffect {
   monster_def_bonus: number;
   monster_atk_bonus: number;
   player_speed_penalty: number;
-  burn_dps_pct: number;
+  burn_dps_pct?: number;
+  burn_hp_pct?: number;
   magic_find_bonus: number;
   resist_element: ElementType | null;
   summary: string;
@@ -119,6 +128,7 @@ export interface DungeonProgress {
 
 export interface ActiveDungeonState {
   kind: DungeonKind;
+  tier: number;
   name: string;
   floor: number;
   wave: number;
@@ -146,7 +156,9 @@ export interface LanRoomInfo {
 export interface PvpFighterSnapshot {
   name: string;
   class_id: ClassId | string;
+  advanced_class?: string | null;
   level: number;
+  rebirth_count?: number;
   x: number;
   facing: Facing;
   anim_state: HeroAnimState;
@@ -156,6 +168,8 @@ export interface PvpFighterSnapshot {
   weapon_type: WeaponType | null;
   weapon_rarity: ItemRarity | null;
   weapon_enhance: number;
+  has_legendary?: boolean;
+  has_mythic?: boolean;
   element: ElementType;
   ready: boolean;
 }
@@ -228,10 +242,18 @@ export interface ItemDef {
   req_level: number;
   weapon_type: WeaponType | null;
   class_req: ClassId | null;
+  advanced_class_req?: string | null;
   set_id: "warlord" | "shadow" | "fortune" | string | null;
   element?: ElementType;
   element_resist?: ElementType | null;
   resist_value?: number;
+  mythic_passive?: MythicPassive | null;
+  pvp_crit_resist?: number;
+  pvp_armor_pen?: number;
+  pvp_heal_cut?: number;
+  craft_shards?: number;
+  craft_honor?: number;
+  craft_gold?: number;
   atk_bonus: number;
   def_bonus: number;
   hp_bonus: number;
@@ -278,9 +300,28 @@ export interface ClassDef {
   default_ultimate_skill: string;
 }
 
+export interface AdvancedClassDef {
+  id: string;
+  base_class: ClassId;
+  name: string;
+  title: string;
+  description: string;
+  passive_id: string;
+  passive_name: string;
+  passive_desc: string;
+  aura_color: string;
+  hp_bonus_mult: number;
+  atk_bonus_mult: number;
+  def_bonus_mult: number;
+  crit_rate_bonus: number;
+  crit_damage_bonus: number;
+  speed_bonus: number;
+}
+
 export interface SkillDef {
   id: string;
   class_id: ClassId;
+  advanced_class_req?: string | null;
   name: string;
   description: string;
   element?: ElementType;
@@ -316,6 +357,7 @@ export interface RarityBaseCost {
   rare: number;
   epic: number;
   legendary: number;
+  mythic?: number;
 }
 
 export interface EnhanceBalanceConfig {
@@ -380,6 +422,7 @@ export interface GameCatalog {
   monsters: MonsterDef[];
   items: ItemDef[];
   classes: ClassDef[];
+  advanced_classes?: AdvancedClassDef[];
   skills: SkillDef[];
   monster_skills?: MonsterSkillDef[];
   quests?: StoryQuestDef[];
@@ -403,6 +446,7 @@ export interface EquipmentSlots {
   boots: InventoryItem | null;
   ring: InventoryItem | null;
   amulet: InventoryItem | null;
+  relic?: InventoryItem | null;
 }
 
 export interface SetBonusStatus {
@@ -467,11 +511,31 @@ export interface DerivedStats {
   armor_pen: number;
   attack_element?: ElementType;
   element_resists?: Record<string, number>;
+  pvp_crit_resist?: number;
+  pvp_armor_pen?: number;
+  pvp_heal_cut?: number;
+  active_mythic_passives?: MythicPassive[];
+  dodge_rate?: number;
+  skill_damage_mult?: number;
+  has_legendary_gear?: boolean;
+  has_mythic_gear?: boolean;
+  advanced_class_aura?: string | null;
+  rebirth_required_level?: number;
+  max_level_cap?: number;
+  undying_ready?: boolean;
 }
 
 export interface PlayerState {
   name: string;
   class_id: ClassId;
+  class_locked?: boolean;
+  rebirth_count?: number;
+  breakthrough_points?: number;
+  advanced_class?: string | null;
+  relic_shards?: number;
+  pvp_honor?: number;
+  undying_cooldown_ms?: number;
+  undying_active_ms?: number;
   level: number;
   exp: number;
   exp_to_next: number;
@@ -552,8 +616,10 @@ export interface MonsterInstance {
   is_boss: boolean;
   boss_phase: number;
   boss_enraged: boolean;
+  is_tier5_boss?: boolean;
   is_elite: boolean;
   elite_trait: EliteTrait | null;
+  secondary_trait?: EliteTrait | null;
   escape_remaining_ms: number | null;
   is_mini_split: boolean;
   skills: string[];

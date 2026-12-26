@@ -10,6 +10,7 @@ pub enum EquipSlot {
     Boots,
     Ring,
     Amulet,
+    Relic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -20,6 +21,7 @@ pub enum ItemRarity {
     Rare,
     Epic,
     Legendary,
+    Mythic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -88,6 +90,23 @@ pub enum WeaponPassive {
     BloodCrit,
     ArmorBreak,
     BleedSlash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MythicPassive {
+    /// When HP drops to 0, survive immortal for 2.5s at 1 HP (60s CD)
+    UndyingWill,
+    /// Each Critical Hit reduces Ultimate hard cooldown by 1s
+    CritUltCdr,
+    /// Reflect 30% of incoming damage in PvP (15% in PvE)
+    PvpThorns,
+    /// Deal +35% bonus damage to targets below 35% HP
+    Executioner,
+    /// 25% chance to echo an active skill cast for 50% damage
+    AstralEcho,
+    /// Heal 8% HP & gain +15 Rage on kill or heavy crit
+    SoulHarvest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -333,6 +352,8 @@ pub struct ItemDef {
     #[serde(default)]
     pub class_req: Option<String>,
     #[serde(default)]
+    pub advanced_class_req: Option<String>,
+    #[serde(default)]
     pub set_id: Option<String>,
     #[serde(default = "default_element_enum")]
     pub element: Element,
@@ -340,6 +361,20 @@ pub struct ItemDef {
     pub element_resist: Option<Element>,
     #[serde(default)]
     pub resist_value: f32,
+    #[serde(default)]
+    pub mythic_passive: Option<MythicPassive>,
+    #[serde(default)]
+    pub pvp_crit_resist: f32,
+    #[serde(default)]
+    pub pvp_armor_pen: f32,
+    #[serde(default)]
+    pub pvp_heal_cut: f32,
+    #[serde(default)]
+    pub craft_shards: u32,
+    #[serde(default)]
+    pub craft_honor: u32,
+    #[serde(default)]
+    pub craft_gold: u64,
     pub atk_bonus: i32,
     pub def_bonus: i32,
     pub hp_bonus: i32,
@@ -454,6 +489,24 @@ pub struct ClassDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdvancedClassDef {
+    pub id: String,
+    pub base_class: String,
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub passive_id: String,
+    pub passive_name: String,
+    pub passive_desc: String,
+    pub aura_color: String,
+    pub hp_mult: f32,
+    pub atk_mult: f32,
+    pub def_mult: f32,
+    pub crit_rate_bonus: f32,
+    pub speed_mult: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillDef {
     pub id: String,
     pub class_id: String,
@@ -473,6 +526,8 @@ pub struct SkillDef {
     pub preferred_weapons: Vec<WeaponType>,
     #[serde(default = "default_element_enum")]
     pub element: Element,
+    #[serde(default)]
+    pub advanced_class_req: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -490,6 +545,10 @@ pub struct ExpCurveConfig {
     pub max_exponent_level: u32,
 }
 
+fn default_mythic_enhance_cost() -> f64 {
+    920.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RarityBaseCost {
     pub common: f64,
@@ -497,6 +556,8 @@ pub struct RarityBaseCost {
     pub rare: f64,
     pub epic: f64,
     pub legendary: f64,
+    #[serde(default = "default_mythic_enhance_cost")]
+    pub mythic: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -620,6 +681,7 @@ impl Default for BalanceConfig {
                     rare: 130.0,
                     epic: 260.0,
                     legendary: 480.0,
+                    mythic: 920.0,
                 },
                 cost_exponent: 1.55,
                 high_tier_cost_step: 0.35,
@@ -660,6 +722,8 @@ pub struct GameCatalog {
     pub monsters: Vec<MonsterDef>,
     pub items: Vec<ItemDef>,
     pub classes: Vec<ClassDef>,
+    #[serde(default)]
+    pub advanced_classes: Vec<AdvancedClassDef>,
     pub skills: Vec<SkillDef>,
     #[serde(default)]
     pub monster_skills: Vec<MonsterSkillDef>,
@@ -699,6 +763,8 @@ pub struct EquipmentSlots {
     pub ring: Option<InventoryItem>,
     #[serde(default)]
     pub amulet: Option<InventoryItem>,
+    #[serde(default)]
+    pub relic: Option<InventoryItem>,
 }
 
 impl EquipmentSlots {
@@ -710,6 +776,7 @@ impl EquipmentSlots {
             EquipSlot::Boots => &self.boots,
             EquipSlot::Ring => &self.ring,
             EquipSlot::Amulet => &self.amulet,
+            EquipSlot::Relic => &self.relic,
         }
     }
 
@@ -721,6 +788,7 @@ impl EquipmentSlots {
             EquipSlot::Boots => &mut self.boots,
             EquipSlot::Ring => &mut self.ring,
             EquipSlot::Amulet => &mut self.amulet,
+            EquipSlot::Relic => &mut self.relic,
         }
     }
 
@@ -732,6 +800,7 @@ impl EquipmentSlots {
             &self.boots,
             &self.ring,
             &self.amulet,
+            &self.relic,
         ]
         .into_iter()
         .flatten()
@@ -895,6 +964,8 @@ impl Default for DungeonProgress {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveDungeonState {
     pub kind: DungeonKind,
+    #[serde(default = "default_tier")]
+    pub tier: u8,
     pub name: String,
     pub floor: u32,
     pub wave: u32,
@@ -943,6 +1014,10 @@ impl Default for LanPvpPhase {
 pub struct PvpFighterSnapshot {
     pub name: String,
     pub class_id: String,
+    #[serde(default)]
+    pub advanced_class: Option<String>,
+    #[serde(default)]
+    pub rebirth_count: u32,
     pub level: u32,
     pub x: f32,
     pub facing: Facing,
@@ -953,6 +1028,10 @@ pub struct PvpFighterSnapshot {
     pub weapon_type: Option<WeaponType>,
     pub weapon_rarity: Option<ItemRarity>,
     pub weapon_enhance: u8,
+    #[serde(default)]
+    pub has_legendary: bool,
+    #[serde(default)]
+    pub has_mythic: bool,
     pub element: Element,
     pub ready: bool,
 }
@@ -1003,6 +1082,30 @@ pub struct DerivedStats {
     pub attack_element: Element,
     #[serde(default)]
     pub element_resists: HashMap<String, f32>,
+    #[serde(default)]
+    pub dodge_rate: f32,
+    #[serde(default)]
+    pub skill_damage_mult: f32,
+    #[serde(default)]
+    pub pvp_crit_resist: f32,
+    #[serde(default)]
+    pub pvp_armor_pen: f32,
+    #[serde(default)]
+    pub pvp_heal_cut: f32,
+    #[serde(default)]
+    pub active_mythic_passives: Vec<MythicPassive>,
+    #[serde(default)]
+    pub has_legendary_gear: bool,
+    #[serde(default)]
+    pub has_mythic_gear: bool,
+    #[serde(default)]
+    pub advanced_class_aura: Option<String>,
+    #[serde(default)]
+    pub rebirth_required_level: u32,
+    #[serde(default)]
+    pub max_level_cap: u32,
+    #[serde(default)]
+    pub undying_ready: bool,
 }
 
 fn default_class_id() -> String {
@@ -1022,6 +1125,22 @@ pub struct PlayerState {
     pub name: String,
     #[serde(default = "default_class_id")]
     pub class_id: String,
+    #[serde(default)]
+    pub class_locked: bool,
+    #[serde(default)]
+    pub rebirth_count: u32,
+    #[serde(default)]
+    pub breakthrough_points: u32,
+    #[serde(default)]
+    pub advanced_class: Option<String>,
+    #[serde(default)]
+    pub relic_shards: u32,
+    #[serde(default)]
+    pub pvp_honor: u32,
+    #[serde(default)]
+    pub undying_cooldown_ms: u32,
+    #[serde(default)]
+    pub undying_active_ms: u32,
     pub level: u32,
     pub exp: u64,
     pub exp_to_next: u64,
@@ -1076,6 +1195,14 @@ impl Default for PlayerState {
         Self {
             name: "Chiến Binh Taskbar".to_string(),
             class_id: default_class_id(),
+            class_locked: false,
+            rebirth_count: 0,
+            breakthrough_points: 0,
+            advanced_class: None,
+            relic_shards: 0,
+            pvp_honor: 0,
+            undying_cooldown_ms: 0,
+            undying_active_ms: 0,
             level: 1,
             exp: 0,
             exp_to_next: 150,
@@ -1168,6 +1295,10 @@ pub struct MonsterInstance {
     pub boss_enraged: bool,
     pub is_elite: bool,
     pub elite_trait: Option<EliteTrait>,
+    #[serde(default)]
+    pub secondary_trait: Option<EliteTrait>,
+    #[serde(default)]
+    pub is_tier5_boss: bool,
     pub escape_remaining_ms: Option<u32>,
     pub is_mini_split: bool,
     pub skills: Vec<String>,

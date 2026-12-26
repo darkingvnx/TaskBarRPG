@@ -34,6 +34,8 @@ impl GameEngine {
             .saturating_sub(dt_ms);
         self.player.ultimate_cooldown_ms =
             self.player.ultimate_cooldown_ms.saturating_sub(dt_ms);
+        self.player.undying_cooldown_ms = self.player.undying_cooldown_ms.saturating_sub(dt_ms);
+        self.player.undying_active_ms = self.player.undying_active_ms.saturating_sub(dt_ms);
 
         for cd in self.skill_cooldowns.values_mut() {
             *cd = cd.saturating_sub(dt_ms);
@@ -159,11 +161,17 @@ impl GameEngine {
             self.hero_regen_accum_ms = 0;
             let max_hp = self.derived_stats().max_hp;
             if self.player.current_hp < max_hp {
-                let regen = if self.in_combat_ms > 0 {
+                let mut regen = if self.in_combat_ms > 0 {
                     ((max_hp as f32) * 0.008).round().max(1.0) as i32
                 } else {
                     ((max_hp as f32) * 0.06).round().max(3.0) as i32
                 };
+                // Spirit Master passive: +2.5% Max HP/sec (+5% per 2s) while summons are active
+                if self.player.advanced_class.as_deref() == Some("spirit_master")
+                    && !self.summons.is_empty()
+                {
+                    regen += ((max_hp as f32) * 0.05).round().max(4.0) as i32;
+                }
                 self.player.current_hp = (self.player.current_hp + regen).min(max_hp);
             }
         }
@@ -474,8 +482,10 @@ impl GameEngine {
             is_boss: def.is_boss,
             boss_phase: 0,
             boss_enraged: false,
+            is_tier5_boss: false,
             is_elite,
             elite_trait: trait_opt,
+            secondary_trait: None,
             escape_remaining_ms,
             is_mini_split,
             skills: assigned_skills,
@@ -767,12 +777,13 @@ impl GameEngine {
             };
             let is_summon = skill_def.summon_kind.is_some();
             if is_summon {
+                let max_sum = self.max_active_summons();
                 let same_kind_count = self
                     .summons
                     .iter()
                     .filter(|s| Some(s.kind.as_str()) == skill_def.summon_kind.as_deref())
                     .count();
-                if self.summons.len() >= MAX_ACTIVE_SUMMONS || same_kind_count >= 2 {
+                if self.summons.len() >= max_sum || same_kind_count >= 2 {
                     continue;
                 }
             } else {
@@ -829,7 +840,9 @@ impl GameEngine {
         self.hero_attack_anim_ms = HERO_ATTACK_ANIM_MS + if is_ultimate_cast { 140 } else { 0 };
         self.skill_gcd_ms = 680;
 
-        if skill.id == "assassin_shadow_strike" && primary_pos.is_some() {
+        if (skill.id == "assassin_shadow_strike" || skill.vfx_type == "shadow_strike")
+            && primary_pos.is_some()
+        {
             let dash_offset = if target_x >= caster_x { -28.0 } else { 28.0 };
             self.player.x =
                 (target_x + dash_offset).clamp(48.0, (self.playfield_width - 48.0).max(160.0));
@@ -866,8 +879,13 @@ impl GameEngine {
         } else {
             1.0
         };
-        let eff_damage_mult = skill.damage_mult * lv_dmg_mult * weapon_synergy_mult * ult_mult;
-        let eff_heal_pct = skill.heal_percent * if skill_weapon_matched { 1.0 } else { 0.60 };
+        let eff_damage_mult =
+            skill.damage_mult * lv_dmg_mult * weapon_synergy_mult * ult_mult * stats.skill_damage_mult;
+        let mut eff_heal_pct = skill.heal_percent * if skill_weapon_matched { 1.0 } else { 0.60 };
+        // Paladin passive: +4% Max HP holy heal whenever casting any skill
+        if self.player.advanced_class.as_deref() == Some("paladin") {
+            eff_heal_pct += 0.04;
+        }
 
         // Apply cooldown scaled by SPD, Cooldown Reduction affix, and Skill Level
         if !is_ultimate_cast && skill.cooldown_ms > 0 {
@@ -889,12 +907,21 @@ impl GameEngine {
         }
 
         if let Some(ref kind) = skill.summon_kind {
+            let is_ancient_overlord =
+                self.player.advanced_class.as_deref() == Some("ancient_overlord");
             if kind == "all" {
                 self.spawn_summon("wolf", true);
                 self.spawn_summon("spirit", true);
                 self.spawn_summon("golem", true);
+                if is_ancient_overlord {
+                    self.spawn_summon("golem", true);
+                }
             } else {
-                self.spawn_summon(kind, false);
+                self.spawn_summon(kind, is_ancient_overlord && kind == "golem");
+                // Ancient Overlord Twin Titans: Golem summons spawn a second Boss Golem!
+                if is_ancient_overlord && kind == "golem" {
+                    self.spawn_summon("golem", true);
+                }
             }
         }
 
@@ -948,14 +975,37 @@ impl GameEngine {
                     );
                 }
             }
+
+            // Mythic AstralEcho: 25% chance on active skill cast to echo at 50% damage!
+            if !is_ultimate_cast
+                && stats
+                    .active_mythic_passives
+                    .contains(&MythicPassive::AstralEcho)
+                && rand::thread_rng().gen::<f32>() < 0.25
+            {
+                for uid in &target_uids {
+                    self.deal_damage_to_monster_with_element(
+                        *uid,
+                        stats.atk as f32 * eff_damage_mult * 0.50,
+                        stats.crit_rate,
+                        stats.crit_damage,
+                        stats.lifesteal * 0.5,
+                        false,
+                        false,
+                        false,
+                        Some(skill.element),
+                    );
+                }
+            }
         }
     }
 
     fn spawn_summon(&mut self, kind: &str, empowered: bool) {
         let stats = self.derived_stats();
         let mult = if empowered { 1.35 } else { 1.0 };
+        let max_sum = self.max_active_summons();
 
-        while self.summons.len() >= MAX_ACTIVE_SUMMONS {
+        while self.summons.len() >= max_sum {
             self.summons.remove(0);
         }
 
@@ -1253,10 +1303,46 @@ impl GameEngine {
         let eff_el = atk_element.unwrap_or(stats.attack_element);
         let def_el = crate::models::Element::from_str_lossy(&self.monsters[pos].element);
         let elem_mult = crate::models::Element::counter_multiplier(eff_el, def_el);
-        let damage = (base_dmg * variance * crit_mult * elem_mult).round().max(1.0) as i32;
+
+        // V6.0 Mythic Executioner: +35% DMG vs targets below 35% HP
+        let exec_mult = if stats
+            .active_mythic_passives
+            .contains(&MythicPassive::Executioner)
+            && self.monsters[pos].hp * 100 <= self.monsters[pos].max_hp.max(1) * 35
+        {
+            1.35
+        } else {
+            1.0
+        };
+        // V6.0 Venom Lord Toxic Detonate: +35% bonus poison detonation on Crit vs poisoned foes
+        let venom_mult = if is_crit
+            && self.player.advanced_class.as_deref() == Some("venom_lord")
+            && self.monsters[pos].poison_ms > 0
+        {
+            1.35
+        } else {
+            1.0
+        };
+        let mut damage = (base_dmg * variance * crit_mult * elem_mult * exec_mult * venom_mult)
+            .round()
+            .max(1.0) as i32;
+
+        // V6.0 Phantom Blade passive: 22% chance for a shadow double-strike (+65% instant bonus damage)
+        if self.player.advanced_class.as_deref() == Some("phantom_blade") && rng.gen::<f32>() < 0.22
+        {
+            damage = ((damage as f32) * 1.65).round() as i32;
+        }
 
         if is_crit {
             self.record_bounty_progress(BountyKind::DealCrits, 1);
+            // V6.0 Mythic CritUltCdr: every Crit reduces Ultimate cooldown by 1 second!
+            if stats
+                .active_mythic_passives
+                .contains(&MythicPassive::CritUltCdr)
+            {
+                self.player.ultimate_cooldown_ms =
+                    self.player.ultimate_cooldown_ms.saturating_sub(1000);
+            }
         }
 
         // Apply Lifesteal affix healing
@@ -1279,6 +1365,17 @@ impl GameEngine {
         }
         self.monsters[pos].hp -= remaining_dmg;
         self.monsters[pos].hit_flash_ms = 80;
+
+        // Shadow Hunter & Venom Lord automatic poison application
+        if matches!(
+            self.player.advanced_class.as_deref(),
+            Some("shadow_hunter" | "venom_lord")
+        ) && rng.gen::<f32>() < 0.30
+        {
+            self.monsters[pos].poison_ms = 3500;
+            self.monsters[pos].poison_dps =
+                ((stats.atk as f32) * 0.30).round().max(4.0) as i32;
+        }
 
         // Trigger Weapon Passive (Rare+ weapons when compatible with Class!)
         let mut chain_lightning_arc: Option<(u64, f32, i32)> = None;
@@ -1394,7 +1491,7 @@ impl GameEngine {
             from_click,
         });
 
-        // Check World Boss 2-Phase Combat Transitions if Boss is still alive!
+        // Check World Boss 2-Phase (or Tier V Dungeon 3-Phase!) Combat Transitions
         let mut boss_phase1_summon: Option<f32> = None;
         if self.monsters[pos].hp > 0 && self.monsters[pos].is_boss {
             let max_hp = self.monsters[pos].max_hp.max(1);
@@ -1402,37 +1499,86 @@ impl GameEngine {
             let bname = self.monsters[pos].name.clone();
             let bx = self.monsters[pos].x;
 
-            // Phase 1 (<50% HP): Energy Shield (15% Max HP) + Summon 2 support monsters
-            if self.monsters[pos].boss_phase < 1 && cur_hp * 100 <= max_hp * 50 {
-                let shield_amt = ((max_hp as f32) * 0.15).round().max(40.0) as i32;
-                self.monsters[pos].boss_phase = 1;
-                self.monsters[pos].shield_hp = self.monsters[pos].shield_hp.max(shield_amt);
-                self.monsters[pos].max_shield_hp = self.monsters[pos].max_shield_hp.max(shield_amt);
-                boss_phase1_summon = Some(bx);
-                self.pending_events.push(CombatEvent::BossPhase {
-                    name: bname.clone(),
-                    phase: 1,
-                    x: bx,
-                    label: "🛡 PHASE 2 (<50%): KHIÊN 15% HP & TRIỆU HỒI!".to_string(),
-                });
-            }
-
-            // Phase 2 (<25% HP): Enraged (+40% attack speed, +25% ATK, fiery red aura)
-            if self.monsters[pos].boss_phase < 2 && cur_hp * 100 <= max_hp * 25 {
-                self.monsters[pos].boss_phase = 2;
-                self.monsters[pos].boss_enraged = true;
-                self.monsters[pos].atk =
-                    ((self.monsters[pos].atk as f32) * 1.25).round().max(5.0) as i32;
-                self.monsters[pos].attack_cooldown_ms =
-                    ((self.monsters[pos].attack_cooldown_ms as f32) / 1.40)
-                        .round()
-                        .max(460.0) as u32;
-                self.pending_events.push(CombatEvent::BossPhase {
-                    name: bname,
-                    phase: 2,
-                    x: bx,
-                    label: "🔥 CUỒNG NỘ (<25%): +40% TỐC ĐÁNH +25% ATK!".to_string(),
-                });
+            if self.monsters[pos].is_tier5_boss {
+                // Tier V Hellfire 3-Phase Boss: <65% Shield+Adds, <40% Enrage+Shield, <15% Hellfire Berserk
+                if self.monsters[pos].boss_phase < 1 && cur_hp * 100 <= max_hp * 65 {
+                    let shield_amt = ((max_hp as f32) * 0.15).round().max(60.0) as i32;
+                    self.monsters[pos].boss_phase = 1;
+                    self.monsters[pos].shield_hp = self.monsters[pos].shield_hp.max(shield_amt);
+                    self.monsters[pos].max_shield_hp =
+                        self.monsters[pos].max_shield_hp.max(shield_amt);
+                    boss_phase1_summon = Some(bx);
+                    self.pending_events.push(CombatEvent::BossPhase {
+                        name: bname.clone(),
+                        phase: 1,
+                        x: bx,
+                        label: "🛡 ĐỊA NGỤC PHASE 1 (<65%): KHIÊN 15% & TRIỆU HỒI!".to_string(),
+                    });
+                }
+                if self.monsters[pos].boss_phase < 2 && cur_hp * 100 <= max_hp * 40 {
+                    let shield_amt = ((max_hp as f32) * 0.20).round().max(80.0) as i32;
+                    self.monsters[pos].boss_phase = 2;
+                    self.monsters[pos].boss_enraged = true;
+                    self.monsters[pos].shield_hp = self.monsters[pos].shield_hp.max(shield_amt);
+                    self.monsters[pos].max_shield_hp =
+                        self.monsters[pos].max_shield_hp.max(shield_amt);
+                    self.monsters[pos].atk =
+                        ((self.monsters[pos].atk as f32) * 1.25).round().max(5.0) as i32;
+                    self.pending_events.push(CombatEvent::BossPhase {
+                        name: bname.clone(),
+                        phase: 2,
+                        x: bx,
+                        label: "🔥 ĐỊA NGỤC PHASE 2 (<40%): KHIÊN 20% + CUỒNG NỘ!".to_string(),
+                    });
+                }
+                if self.monsters[pos].boss_phase < 3 && cur_hp * 100 <= max_hp * 15 {
+                    self.monsters[pos].boss_phase = 3;
+                    self.monsters[pos].boss_enraged = true;
+                    self.monsters[pos].atk =
+                        ((self.monsters[pos].atk as f32) * 1.35).round().max(5.0) as i32;
+                    self.monsters[pos].attack_cooldown_ms =
+                        ((self.monsters[pos].attack_cooldown_ms as f32) / 1.50)
+                            .round()
+                            .max(420.0) as u32;
+                    self.pending_events.push(CombatEvent::BossPhase {
+                        name: bname,
+                        phase: 3,
+                        x: bx,
+                        label: "☠ ĐỊA NGỤC PHASE 3 (<15%): HỦY DIỆT TỐI THƯỢNG!".to_string(),
+                    });
+                }
+            } else {
+                // Standard World Boss 2-Phase (<50% & <25%)
+                if self.monsters[pos].boss_phase < 1 && cur_hp * 100 <= max_hp * 50 {
+                    let shield_amt = ((max_hp as f32) * 0.15).round().max(40.0) as i32;
+                    self.monsters[pos].boss_phase = 1;
+                    self.monsters[pos].shield_hp = self.monsters[pos].shield_hp.max(shield_amt);
+                    self.monsters[pos].max_shield_hp =
+                        self.monsters[pos].max_shield_hp.max(shield_amt);
+                    boss_phase1_summon = Some(bx);
+                    self.pending_events.push(CombatEvent::BossPhase {
+                        name: bname.clone(),
+                        phase: 1,
+                        x: bx,
+                        label: "🛡 PHASE 2 (<50%): KHIÊN 15% HP & TRIỆU HỒI!".to_string(),
+                    });
+                }
+                if self.monsters[pos].boss_phase < 2 && cur_hp * 100 <= max_hp * 25 {
+                    self.monsters[pos].boss_phase = 2;
+                    self.monsters[pos].boss_enraged = true;
+                    self.monsters[pos].atk =
+                        ((self.monsters[pos].atk as f32) * 1.25).round().max(5.0) as i32;
+                    self.monsters[pos].attack_cooldown_ms =
+                        ((self.monsters[pos].attack_cooldown_ms as f32) / 1.40)
+                            .round()
+                            .max(460.0) as u32;
+                    self.pending_events.push(CombatEvent::BossPhase {
+                        name: bname,
+                        phase: 2,
+                        x: bx,
+                        label: "🔥 CUỒNG NỘ (<25%): +40% TỐC ĐÁNH +25% ATK!".to_string(),
+                    });
+                }
             }
         }
 
@@ -1492,49 +1638,37 @@ impl GameEngine {
         }
     }
 
-    /// Strict v3.0 Drop Rate & Rarity Rebalance:
-    /// - Normal: 12% drop -> 65% Common, 25% Uncommon, 8.5% Rare, 1.4% Epic, 0.1% Legendary
-    /// - Elite: 45% drop -> 20% Common, 40% Uncommon, 28% Rare, 10.5% Epic, 1.5% Legendary
-    /// - World Boss: 100% drop -> 10% Uncommon, 45% Rare, 35% Epic, 10% Legendary
-    /// Magic Find & Blood Moon gently boost Rare/Epic/Legendary weights without flooding Legendary.
-    fn roll_drop_rarity(
+    /// V6.0 Drop Rate & Exclusivity Rule:
+    /// - Outdoor maps (normal, elite, World Boss): STRICTLY capped at `Epic` — ZERO Legendary or Mythic drops!
+    /// - Inside Instanced Dungeons: Final Bosses roll exclusive Tier I–V Legendary/Mythic odds via `roll_dungeon_tier_rarity`.
+    pub(crate) fn roll_drop_rarity(
         &self,
         is_boss: bool,
         is_elite: bool,
         magic_find: f32,
         blood_moon: bool,
     ) -> ItemRarity {
+        // Dungeon Final Boss exclusive Legendary / Mythic roll!
+        if let Some(ref d) = self.active_dungeon {
+            if is_boss {
+                return Self::roll_dungeon_tier_rarity(d.tier, magic_find);
+            }
+        }
+
         let mf_capped = magic_find.clamp(0.0, 1.5);
         let rare_boost = 1.0 + mf_capped * 0.35;
-        let epic_boost = 1.0 + mf_capped * 0.30;
-        let leg_boost = 1.0 + mf_capped * 0.18 + if blood_moon { 0.35 } else { 0.0 };
+        let epic_boost = 1.0 + mf_capped * 0.30 + if blood_moon { 0.35 } else { 0.0 };
 
-        let (w_com, w_unc, w_rar, w_epi, w_leg) = if is_boss {
-            (0.0, 10.0, 45.0 * rare_boost, 35.0 * epic_boost, 10.0 * leg_boost)
+        let (w_com, w_unc, w_rar, w_epi) = if is_boss {
+            (0.0, 10.0, 48.0 * rare_boost, 42.0 * epic_boost)
         } else if is_elite {
-            (
-                20.0,
-                40.0,
-                28.0 * rare_boost,
-                10.5 * epic_boost,
-                1.5 * leg_boost,
-            )
+            (20.0, 40.0, 28.0 * rare_boost, 12.0 * epic_boost)
         } else {
-            (
-                65.0,
-                25.0,
-                8.5 * rare_boost,
-                1.4 * epic_boost,
-                0.1 * leg_boost,
-            )
+            (65.0, 25.0, 8.5 * rare_boost, 1.5 * epic_boost)
         };
 
-        let total = w_com + w_unc + w_rar + w_epi + w_leg;
+        let total = w_com + w_unc + w_rar + w_epi;
         let mut roll = rand::thread_rng().gen_range(0.0..total);
-        if roll < w_leg {
-            return ItemRarity::Legendary;
-        }
-        roll -= w_leg;
         if roll < w_epi {
             return ItemRarity::Epic;
         }
@@ -1574,6 +1708,26 @@ impl GameEngine {
         let kill_rage = if monster.is_boss { 40.0 } else { 12.0 } * RAGE_GAIN_MULT;
         self.player.rage = (self.player.rage + kill_rage).min(100.0);
 
+        // V6.0 Necromancer passive: 40% chance on kill to raise an undead minion
+        if self.player.advanced_class.as_deref() == Some("necromancer")
+            && self.summons.len() < self.max_active_summons()
+            && rand::thread_rng().gen::<f32>() < 0.40
+        {
+            self.spawn_summon("wolf", true);
+        }
+
+        // V6.0 Mythic SoulHarvest passive: +8% HP and +15 Rage on kill!
+        let stats = self.derived_stats();
+        if stats
+            .active_mythic_passives
+            .contains(&MythicPassive::SoulHarvest)
+            && self.player.respawn_remaining_ms == 0
+        {
+            let heal = ((stats.max_hp as f32) * 0.08).round().max(8.0) as i32;
+            self.player.current_hp = (self.player.current_hp + heal).min(stats.max_hp);
+            self.player.rage = (self.player.rage + 15.0).min(100.0);
+        }
+
         // Splitter behavior: spawns 2 mini monsters on death!
         if monster.behavior == MonsterBehavior::Splitter && !monster.is_mini_split {
             if let Some(def) = self.monsters_map.get(&monster.def_id).cloned() {
@@ -1585,7 +1739,6 @@ impl GameEngine {
             }
         }
 
-        let stats = self.derived_stats();
         let phase = Self::current_time_phase();
         let zone = self.zones_map.get(&self.active_zone_id).cloned();
         let (gold_mult, exp_mult) = zone
@@ -1692,7 +1845,7 @@ impl GameEngine {
                     loot: LootKind::Gold { amount: each },
                     sprite_key: "coin".to_string(),
                     tint: "#facc15".to_string(),
-                    rarity: ItemRarity::Legendary,
+                    rarity: ItemRarity::Epic,
                     label: format!("+{each} Vàng"),
                     age_ms: 0,
                     auto_pickup_ms: AUTO_PICKUP_MS,
@@ -1745,7 +1898,7 @@ impl GameEngine {
         let is_chest = is_boss_drop
             || matches!(
                 item_def.rarity,
-                ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary
+                ItemRarity::Rare | ItemRarity::Epic | ItemRarity::Legendary | ItemRarity::Mythic
             );
 
         if is_chest {
@@ -1780,11 +1933,17 @@ impl GameEngine {
     }
 
     pub(crate) fn grant_exp(&mut self, amount: u64) {
+        let cap = self.max_level_cap();
+        if self.player.level >= cap {
+            self.player.exp = self.player.exp_to_next.saturating_sub(1);
+            return;
+        }
         self.player.exp += amount;
         let mut leveled = false;
-        while self.player.exp >= self.player.exp_to_next {
+        while self.player.level < cap && self.player.exp >= self.player.exp_to_next {
             self.player.exp -= self.player.exp_to_next;
             self.player.level += 1;
+            self.player.class_locked = true;
             self.player.skill_points += 1;
             self.player.exp_to_next = self.exp_curve_for(self.player.level);
             self.player.base_max_hp += 24;
@@ -1800,6 +1959,9 @@ impl GameEngine {
                 new_level: self.player.level,
                 x: self.player.x,
             });
+        }
+        if self.player.level >= cap {
+            self.player.exp = self.player.exp.min(self.player.exp_to_next.saturating_sub(1));
         }
         if leveled {
             self.bump_revision();
@@ -2026,7 +2188,8 @@ impl GameEngine {
                         attacker_uid: m.uid,
                         attacker_x: m.x,
                         is_ranged,
-                        vampiric: m.elite_trait == Some(EliteTrait::Vampiric),
+                        vampiric: m.elite_trait == Some(EliteTrait::Vampiric)
+                            || m.secondary_trait == Some(EliteTrait::Vampiric),
                         color: m.tint.clone(),
                     });
                 }
@@ -2280,6 +2443,19 @@ impl GameEngine {
         if self.player.respawn_remaining_ms > 0 || dmg <= 0 {
             return false;
         }
+        let stats = self.derived_stats();
+
+        // V6.0 Shadow Hunter / Dodge check
+        if stats.dodge_rate > 0.0 && rand::thread_rng().gen::<f32>() < stats.dodge_rate {
+            return false;
+        }
+
+        // V6.0 Mythic UndyingWill active window: immune to lethal damage for 2.5s!
+        if self.player.undying_active_ms > 0 {
+            self.player.current_hp = self.player.current_hp.max(1);
+            return false;
+        }
+
         self.in_combat_ms = 5500;
         self.player.current_hp -= dmg;
         self.player.rage = (self.player.rage + 6.0 * RAGE_GAIN_MULT).min(100.0);
@@ -2294,7 +2470,62 @@ impl GameEngine {
             from_click: false,
         });
 
+        // Paladin (20%) & Mythic PvpThorns (15% PvE) reflect damage back onto closest monster
+        let mut reflect_pct = 0.0_f32;
+        if self.player.advanced_class.as_deref() == Some("paladin") {
+            reflect_pct += 0.20;
+        }
+        if stats
+            .active_mythic_passives
+            .contains(&MythicPassive::PvpThorns)
+        {
+            reflect_pct += 0.15;
+        }
+        if reflect_pct > 0.0 && !self.monsters.is_empty() {
+            let hx = self.player.x;
+            if let Some((pos, _)) = self
+                .monsters
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| (a.x - hx).abs().total_cmp(&(b.x - hx).abs()))
+            {
+                let ref_dmg = ((dmg as f32) * reflect_pct).round().max(2.0) as i32;
+                let uid = self.monsters[pos].uid;
+                let mx = self.monsters[pos].x;
+                self.monsters[pos].hp -= ref_dmg;
+                self.pending_events.push(CombatEvent::Damage {
+                    target_uid: Some(uid),
+                    x: mx,
+                    amount: ref_dmg,
+                    is_crit: false,
+                    is_player_hit: false,
+                    from_click: false,
+                });
+                if self.monsters[pos].hp <= 0 {
+                    let dead = self.monsters.remove(pos);
+                    self.handle_monster_killed(dead);
+                }
+            }
+        }
+
         if self.player.current_hp <= 0 {
+            // V6.0 Mythic UndyingWill trigger: survive at 1 HP for 2.5s (60s CD)!
+            if self.player.undying_cooldown_ms == 0
+                && stats
+                    .active_mythic_passives
+                    .contains(&MythicPassive::UndyingWill)
+            {
+                self.player.current_hp = 1;
+                self.player.undying_active_ms = 2_500;
+                self.player.undying_cooldown_ms = 60_000;
+                self.pending_events.push(CombatEvent::QuestBanner {
+                    x: self.player.x,
+                    label: "🔥 Ý CHÍ BẤT TỬ: SỐNG SÓT 1 HP (2.5s)!".to_string(),
+                    color: "#dc2626".to_string(),
+                });
+                return false;
+            }
+
             if self.active_dungeon.is_some() {
                 self.exit_dungeon(Some(
                     "💀 Thất bại trong Hầm Ngục — Đã trở về bản đồ an toàn!".to_string(),

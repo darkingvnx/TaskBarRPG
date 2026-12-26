@@ -11,7 +11,12 @@
     "crit_rate_bonus": 0.02,
     "speed_mult": 1.0,
     "attack_range": 42.0,
-    "default_active_skills": ["knight_slash", "knight_shield_bash", "knight_whirlwind"],
+    "default_active_skills": [
+      "knight_slash",
+      "knight_shield_bash",
+      "knight_whirlwind",
+      "sword_radiant_thrust"
+    ],
     "default_ultimate_skill": "knight_ult_judgment"
   },
   {
@@ -26,7 +31,12 @@
     "crit_rate_bonus": 0.12,
     "speed_mult": 1.22,
     "attack_range": 152.0,
-    "default_active_skills": ["archer_pierce", "archer_multishot", "archer_frost_arrow"],
+    "default_active_skills": [
+      "archer_pierce",
+      "archer_multishot",
+      "archer_frost_arrow",
+      "longbow_eagle_snipe"
+    ],
     "default_ultimate_skill": "archer_ult_rain"
   },
   {
@@ -41,7 +51,12 @@
     "crit_rate_bonus": 0.06,
     "speed_mult": 0.96,
     "attack_range": 144.0,
-    "default_active_skills": ["mage_fireball", "mage_lightning", "mage_frost_nova"],
+    "default_active_skills": [
+      "mage_fireball",
+      "mage_lightning",
+      "mage_frost_nova",
+      "staff_arcane_pulse"
+    ],
     "default_ultimate_skill": "mage_ult_meteor"
   },
   {
@@ -56,7 +71,12 @@
     "crit_rate_bonus": 0.18,
     "speed_mult": 1.38,
     "attack_range": 46.0,
-    "default_active_skills": ["assassin_shadow_strike", "assassin_fan_knives", "assassin_mirage"],
+    "default_active_skills": [
+      "assassin_shadow_strike",
+      "assassin_fan_knives",
+      "assassin_mirage",
+      "dagger_throat_cut"
+    ],
     "default_ultimate_skill": "assassin_ult_phantom"
   },
   {
@@ -71,7 +91,12 @@
     "crit_rate_bonus": 0.05,
     "speed_mult": 1.05,
     "attack_range": 124.0,
-    "default_active_skills": ["summoner_wolf", "summoner_spirit", "summoner_golem"],
+    "default_active_skills": [
+      "summoner_wolf",
+      "summoner_spirit",
+      "summoner_golem",
+      "scepter_soul_link"
+    ],
     "default_ultimate_skill": "summoner_ult_legion"
   }
 ]
