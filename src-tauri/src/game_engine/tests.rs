@@ -54,9 +54,10 @@ fn boss_2_phase_combat_and_10_tiered_skills() {
     let boss_uid = boss.uid;
     let max_hp = boss.max_hp;
 
+    // Account for Physical vs Poison (0.85x) elemental counter + variance so Boss reliably enters Phase 1 (<50% HP)
     engine.deal_damage_to_monster(
         boss_uid,
-        (max_hp as f32) * 0.60,
+        (max_hp as f32) * 0.72,
         0.0,
         1.5,
         0.0,
