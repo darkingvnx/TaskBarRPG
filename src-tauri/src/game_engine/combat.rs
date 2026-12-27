@@ -62,6 +62,8 @@ impl GameEngine {
 
         // V5.0 Dungeon Key auto-regeneration (+1 key every 15 minutes)
         self.tick_dungeon_key_regen(dt_ms);
+        // V7.0 Pomodoro Focus Raid countdown & auto Treasure Chest reward
+        self.tick_pomodoro(dt_ms);
 
         // World Boss 15-minute auto-spawn timer (paused inside instanced Dungeons)
         if self.active_dungeon.is_none() {
@@ -111,6 +113,10 @@ impl GameEngine {
 
         // 2. Hero combat & skill rotation
         self.tick_hero(dt_sec);
+
+        // 2b. V7.0 Companion Pet movement, auto-loot magnet & 8s support skill
+        let pet_stats = self.derived_stats();
+        self.tick_pet(dt_ms, &pet_stats);
 
         // 3. Autonomous Summoner minions
         self.tick_summons(dt_ms, dt_sec);
@@ -1323,7 +1329,17 @@ impl GameEngine {
         } else {
             1.0
         };
-        let mut damage = (base_dmg * variance * crit_mult * elem_mult * exec_mult * venom_mult)
+        // V7.0 Bestiary damage bonus (+5% / +10% / +15%) + Ruby Gem Fire bonus
+        let bestiary_mult = 1.0 + self.bestiary_damage_bonus(&self.monsters[pos].def_id);
+        let ruby_mult = 1.0 + stats.gem_fire_bonus;
+        let mut damage = (base_dmg
+            * variance
+            * crit_mult
+            * elem_mult
+            * exec_mult
+            * venom_mult
+            * bestiary_mult
+            * ruby_mult)
             .round()
             .max(1.0) as i32;
 
@@ -1377,8 +1393,33 @@ impl GameEngine {
                 ((stats.atk as f32) * 0.30).round().max(4.0) as i32;
         }
 
-        // Trigger Weapon Passive (Rare+ weapons when compatible with Class!)
+        // Trigger Weapon Passive (Rare+ weapons when compatible with Class!) + V7.0 Gem Procs
         let mut chain_lightning_arc: Option<(u64, f32, i32)> = None;
+        if stats.gem_ice_slow > 0.0 && rng.gen::<f32>() < stats.gem_ice_slow.min(0.45) {
+            self.monsters[pos].slow_ms = self.monsters[pos].slow_ms.max(2600);
+        }
+        if stats.gem_poison_dot > 0.0 && rng.gen::<f32>() < stats.gem_poison_dot.min(0.45) {
+            self.monsters[pos].poison_ms = self.monsters[pos].poison_ms.max(3000);
+            let gem_dps = ((stats.atk as f32) * (0.18 + stats.gem_poison_dot)).round().max(3.0) as i32;
+            self.monsters[pos].poison_dps = self.monsters[pos].poison_dps.max(gem_dps);
+        }
+        if stats.gem_lightning_chain > 0.0 && rng.gen::<f32>() < stats.gem_lightning_chain.min(0.40) {
+            let cur_uid = self.monsters[pos].uid;
+            if let Some(other) = self
+                .monsters
+                .iter()
+                .filter(|m| m.uid != cur_uid && (m.x - mx).abs() <= 200.0)
+                .min_by(|a, b| {
+                    (a.x - mx)
+                        .abs()
+                        .partial_cmp(&(b.x - mx).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            {
+                let arc_dmg = ((damage as f32) * 0.45).round().max(2.0) as i32;
+                chain_lightning_arc = Some((other.uid, other.x, arc_dmg));
+            }
+        }
         if stats.weapon_compatible {
             if let Some(passive) = stats.equipped_weapon_passive {
                 match passive {
@@ -1683,11 +1724,62 @@ impl GameEngine {
         ItemRarity::Common
     }
 
+    pub fn apply_coop_external_damage(&mut self, amount: i32, attacker_x: f32) {
+        if amount <= 0 || self.monsters.is_empty() {
+            return;
+        }
+        // Prefer damaging Boss first, else nearest monster to remote teammate
+        let target_idx = self
+            .monsters
+            .iter()
+            .position(|m| m.is_boss)
+            .or_else(|| {
+                self.monsters
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        (a.x - attacker_x)
+                            .abs()
+                            .partial_cmp(&(b.x - attacker_x).abs())
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(i, _)| i)
+            });
+        if let Some(pos) = target_idx {
+            let uid = self.monsters[pos].uid;
+            let mx = self.monsters[pos].x;
+            self.monsters[pos].hp -= amount;
+            self.monsters[pos].hit_flash_ms = 65;
+            self.pending_events.push(CombatEvent::Damage {
+                target_uid: Some(uid),
+                x: mx,
+                amount,
+                is_crit: false,
+                is_player_hit: false,
+                from_click: false,
+            });
+            if self.monsters[pos].hp <= 0 {
+                let dead = self.monsters.remove(pos);
+                self.handle_monster_killed(dead);
+            }
+        }
+    }
+
     fn handle_monster_killed(&mut self, monster: MonsterInstance) {
         self.player.total_kills += 1;
+        self.record_bestiary_kill(&monster.def_id, monster.is_boss);
         self.record_bounty_progress(BountyKind::KillMonsters, 1);
         if monster.is_elite {
             self.record_bounty_progress(BountyKind::KillElites, 1);
+            // V7.0 Elites have 22% chance to drop an Elemental Gem (Grade 1-2)
+            if rand::thread_rng().gen::<f32>() < 0.22 {
+                let (gk, gg) = self.drop_random_gem(2);
+                self.pending_events.push(CombatEvent::QuestBanner {
+                    x: monster.x,
+                    label: format!("💎 Rơi {} Cấp {gg}!", gk.label()),
+                    color: "#a855f7".to_string(),
+                });
+            }
         }
         if monster.is_boss {
             self.record_bounty_progress(BountyKind::KillBoss, 1);
@@ -1747,6 +1839,8 @@ impl GameEngine {
 
         let threat_exp = 1.0 + 0.15 * (self.threat_level as f32);
         let dawn_exp = if phase.id == "dawn" { 1.20 } else { 1.0 };
+        let pomodoro_mult = if self.player.pomodoro.active { 2.0 } else { 1.0 };
+        let title_exp_mult = 1.0 + stats.exp_bonus;
         let buff_exp = if self.player.consumables.atk_buff_remaining_ms > 0
             || self.player.buff_remaining_ms > 0
         {
@@ -1802,14 +1896,17 @@ impl GameEngine {
                         * dawn_exp
                         * buff_exp
                         * tier_mult
-                        * v34_exp_scale)
+                        * v34_exp_scale
+                        * pomodoro_mult
+                        * title_exp_mult)
                         .round()
                         .max(1.0) as u64,
                     ((raw_gold as f32)
                         * gold_mult
                         * (1.0 + stats.gold_find)
                         * tier_mult
-                        * v34_gold_scale)
+                        * v34_gold_scale
+                        * pomodoro_mult)
                         .round()
                         .max(1.0) as u64,
                 )

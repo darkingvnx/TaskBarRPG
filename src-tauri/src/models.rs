@@ -126,6 +126,122 @@ pub struct ItemAffix {
     pub value: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GemKind {
+    Ruby,
+    Sapphire,
+    Topaz,
+    Emerald,
+    Amethyst,
+}
+
+impl GemKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            GemKind::Ruby => "Hồng Ngọc (Ruby)",
+            GemKind::Sapphire => "Lam Ngọc (Sapphire)",
+            GemKind::Topaz => "Hoàng Ngọc (Topaz)",
+            GemKind::Emerald => "Lục Ngọc (Emerald)",
+            GemKind::Amethyst => "Tử Ngọc (Amethyst)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocketedGem {
+    pub kind: GemKind,
+    pub grade: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GemStack {
+    pub kind: GemKind,
+    pub grade: u8,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TitleDef {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub description: String,
+    pub condition_kind: String,
+    pub condition_target: u64,
+    pub bonus_kind: String,
+    pub bonus_value: f32,
+    pub bonus_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PetDef {
+    pub id: String,
+    pub name: String,
+    pub element: Element,
+    pub color: String,
+    pub accent_color: String,
+    pub unlock_gold: u64,
+    pub bonus_kind: String,
+    pub base_bonus: f32,
+    pub per_level_bonus: f32,
+    pub skill_name: String,
+    pub skill_mult: f32,
+    pub skill_vfx: String,
+    pub stage_names: Vec<String>,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PetProgress {
+    pub id: String,
+    #[serde(default)]
+    pub unlocked: bool,
+    #[serde(default = "default_req_level")]
+    pub level: u32,
+    #[serde(default)]
+    pub exp: u64,
+    #[serde(default = "default_pet_exp_next")]
+    pub exp_to_next: u64,
+}
+
+fn default_pet_exp_next() -> u64 {
+    80
+}
+
+impl PetProgress {
+    pub fn stage(&self) -> u8 {
+        if self.level >= 35 {
+            3
+        } else if self.level >= 15 {
+            2
+        } else {
+            1
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PomodoroState {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub duration_ms: u32,
+    #[serde(default)]
+    pub remaining_ms: u32,
+    #[serde(default)]
+    pub completed_sessions: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfflineRewardSummary {
+    pub elapsed_seconds: u64,
+    pub gold: u64,
+    pub exp: u64,
+    pub kills_estimated: u32,
+    pub zone_name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Facing {
@@ -730,6 +846,10 @@ pub struct GameCatalog {
     #[serde(default)]
     pub quests: Vec<StoryQuestDef>,
     #[serde(default)]
+    pub titles: Vec<TitleDef>,
+    #[serde(default)]
+    pub pets: Vec<PetDef>,
+    #[serde(default)]
     pub balance: BalanceConfig,
 }
 
@@ -747,6 +867,10 @@ pub struct InventoryItem {
     pub weapon_passive: Option<WeaponPassive>,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub max_sockets: u8,
+    #[serde(default)]
+    pub socketed_gems: Vec<SocketedGem>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -984,6 +1108,27 @@ pub struct PvpRecord {
     pub losses: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanRoomMode {
+    Pvp,
+    Coop,
+}
+
+impl Default for LanRoomMode {
+    fn default() -> Self {
+        LanRoomMode::Pvp
+    }
+}
+
+fn default_max_players() -> u8 {
+    2
+}
+
+fn default_player_count() -> u8 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LanRoomInfo {
     pub room_name: String,
@@ -992,6 +1137,16 @@ pub struct LanRoomInfo {
     pub level: u32,
     pub ip: String,
     pub port: u16,
+    #[serde(default)]
+    pub mode: LanRoomMode,
+    #[serde(default)]
+    pub coop_kind: Option<DungeonKind>,
+    #[serde(default = "default_tier")]
+    pub coop_tier: u8,
+    #[serde(default = "default_player_count")]
+    pub player_count: u8,
+    #[serde(default = "default_max_players")]
+    pub max_players: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1032,13 +1187,51 @@ pub struct PvpFighterSnapshot {
     pub has_legendary: bool,
     #[serde(default)]
     pub has_mythic: bool,
+    #[serde(default)]
+    pub has_relic: bool,
+    #[serde(default)]
+    pub has_set4: bool,
+    #[serde(default)]
+    pub equipped_title: Option<String>,
+    #[serde(default)]
+    pub equipped_title_color: Option<String>,
     pub element: Element,
     pub ready: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LanTradeState {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub peer_id: Option<u64>,
+    #[serde(default)]
+    pub peer_name: String,
+    #[serde(default)]
+    pub local_items: Vec<InventoryItem>,
+    #[serde(default)]
+    pub local_gold: u64,
+    #[serde(default)]
+    pub local_locked: bool,
+    #[serde(default)]
+    pub local_confirmed: bool,
+    #[serde(default)]
+    pub peer_items: Vec<InventoryItem>,
+    #[serde(default)]
+    pub peer_gold: u64,
+    #[serde(default)]
+    pub peer_locked: bool,
+    #[serde(default)]
+    pub peer_confirmed: bool,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LanPvpState {
     pub phase: LanPvpPhase,
+    #[serde(default)]
+    pub mode: LanRoomMode,
     pub is_host: bool,
     pub local_ip: String,
     pub port: u16,
@@ -1046,6 +1239,18 @@ pub struct LanPvpState {
     pub peer_ready: bool,
     pub local_fighter: Option<PvpFighterSnapshot>,
     pub opponent: Option<PvpFighterSnapshot>,
+    #[serde(default)]
+    pub coop_peers: Vec<PvpFighterSnapshot>,
+    #[serde(default)]
+    pub coop_kind: Option<DungeonKind>,
+    #[serde(default = "default_tier")]
+    pub coop_tier: u8,
+    #[serde(default)]
+    pub coop_boss_hp_scale: f32,
+    #[serde(default)]
+    pub trade: LanTradeState,
+    #[serde(default)]
+    pub is_ghost_match: bool,
     pub discovered_rooms: Vec<LanRoomInfo>,
     pub winner_is_local: Option<bool>,
     pub status_message: String,
@@ -1099,7 +1304,27 @@ pub struct DerivedStats {
     #[serde(default)]
     pub has_mythic_gear: bool,
     #[serde(default)]
+    pub has_relic: bool,
+    #[serde(default)]
+    pub has_set4_bonus: bool,
+    #[serde(default)]
+    pub set4_id: Option<String>,
+    #[serde(default)]
     pub advanced_class_aura: Option<String>,
+    #[serde(default)]
+    pub equipped_title_name: Option<String>,
+    #[serde(default)]
+    pub equipped_title_color: Option<String>,
+    #[serde(default)]
+    pub exp_bonus: f32,
+    #[serde(default)]
+    pub gem_fire_bonus: f32,
+    #[serde(default)]
+    pub gem_ice_slow: f32,
+    #[serde(default)]
+    pub gem_lightning_chain: f32,
+    #[serde(default)]
+    pub gem_poison_dot: f32,
     #[serde(default)]
     pub rebirth_required_level: u32,
     #[serde(default)]
@@ -1137,6 +1362,32 @@ pub struct PlayerState {
     pub relic_shards: u32,
     #[serde(default)]
     pub pvp_honor: u32,
+    #[serde(default)]
+    pub forge_essence: u64,
+    #[serde(default)]
+    pub gems: Vec<GemStack>,
+    #[serde(default)]
+    pub bestiary: HashMap<String, u32>,
+    #[serde(default)]
+    pub bestiary_claimed_tiers: HashMap<String, u8>,
+    #[serde(default)]
+    pub unlocked_titles: Vec<String>,
+    #[serde(default)]
+    pub equipped_title: Option<String>,
+    #[serde(default)]
+    pub pets: Vec<PetProgress>,
+    #[serde(default)]
+    pub active_pet_id: Option<String>,
+    #[serde(default)]
+    pub pomodoro: PomodoroState,
+    #[serde(default)]
+    pub boss_kills: u32,
+    #[serde(default)]
+    pub tier5_clears: u32,
+    #[serde(default)]
+    pub ghost_wins: u32,
+    #[serde(default)]
+    pub highest_gem_grade: u8,
     #[serde(default)]
     pub undying_cooldown_ms: u32,
     #[serde(default)]
@@ -1201,6 +1452,19 @@ impl Default for PlayerState {
             advanced_class: None,
             relic_shards: 0,
             pvp_honor: 0,
+            forge_essence: 0,
+            gems: Vec::new(),
+            bestiary: HashMap::new(),
+            bestiary_claimed_tiers: HashMap::new(),
+            unlocked_titles: Vec::new(),
+            equipped_title: None,
+            pets: Vec::new(),
+            active_pet_id: None,
+            pomodoro: PomodoroState::default(),
+            boss_kills: 0,
+            tier5_clears: 0,
+            ghost_wins: 0,
+            highest_gem_grade: 0,
             undying_cooldown_ms: 0,
             undying_active_ms: 0,
             level: 1,
@@ -1505,12 +1769,20 @@ impl Default for EnvironmentSettings {
     }
 }
 
+fn default_boss_key() -> String {
+    "Ctrl+Alt+H".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VfxSettings {
     pub fullscreen_enabled: bool,
     pub vfx_opacity: f32,
     #[serde(default)]
     pub focus_mode: bool,
+    #[serde(default = "default_true")]
+    pub show_wings_aura: bool,
+    #[serde(default = "default_boss_key")]
+    pub boss_key_hotkey: String,
 }
 
 impl Default for VfxSettings {
@@ -1519,6 +1791,8 @@ impl Default for VfxSettings {
             fullscreen_enabled: true,
             vfx_opacity: 0.30,
             focus_mode: false,
+            show_wings_aura: true,
+            boss_key_hotkey: default_boss_key(),
         }
     }
 }
@@ -1555,6 +1829,16 @@ pub struct GameSnapshot {
     pub portal_target_zone_name: Option<String>,
     #[serde(default)]
     pub lan_pvp: LanPvpState,
+    #[serde(default)]
+    pub pet_x: f32,
+    #[serde(default = "default_facing_right")]
+    pub pet_facing: Facing,
+    #[serde(default)]
+    pub pending_offline_reward: Option<OfflineRewardSummary>,
+}
+
+fn default_facing_right() -> Facing {
+    Facing::Right
 }
 
 /// Lightweight 30Hz dynamic delta packet (excludes heavy inventory/shop/loadouts/bounties
@@ -1597,6 +1881,14 @@ pub struct GameTickDelta {
     pub portal_target_zone_name: Option<String>,
     #[serde(default)]
     pub lan_pvp: LanPvpState,
+    #[serde(default)]
+    pub pet_x: f32,
+    #[serde(default = "default_facing_right")]
+    pub pet_facing: Facing,
+    #[serde(default)]
+    pub pomodoro_active: bool,
+    #[serde(default)]
+    pub pomodoro_remaining_ms: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1626,6 +1918,8 @@ pub struct SaveData {
     pub shop_level: u32,
     #[serde(default)]
     pub last_saved_unix_ms: u64,
+    #[serde(default)]
+    pub last_active_timestamp: u64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

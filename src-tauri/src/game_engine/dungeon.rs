@@ -637,7 +637,7 @@ impl GameEngine {
                     let mut boss = boss_pool[idx].clone();
                     boss.name = format!("{} [Tầng {} • T{}]", boss.name, floor, d.tier);
                     boss.level = 20 + floor * 3 + (d.tier as u32) * 12;
-                    boss.max_hp = ((240.0 * scale_mult * hp_m) as i32).max(380);
+                    boss.max_hp = ((240.0 * scale_mult * hp_m * self.coop_party_scale.max(1.0)) as i32).max(380);
                     boss.atk = ((16.0 * scale_mult * atk_m) as i32).max(18);
                     boss.def = ((7.0 * scale_mult * def_m) as i32).max(8);
                     self.spawn_monster_from_def(boss, false, false, None);
@@ -657,8 +657,12 @@ impl GameEngine {
                     let wave_mult = 0.72 + (d.wave as f32) * 0.22;
                     boss.name = format!("{} [T{}]", boss.name, d.tier);
                     boss.level = lv + d.wave * 2;
-                    boss.max_hp =
-                        ((190.0 * (1.0 + lv as f32 * 0.16) * wave_mult * hp_m) as i32).max(450);
+                    boss.max_hp = ((190.0
+                        * (1.0 + lv as f32 * 0.16)
+                        * wave_mult
+                        * hp_m
+                        * self.coop_party_scale.max(1.0)) as i32)
+                        .max(450);
                     boss.atk =
                         ((14.0 * (1.0 + lv as f32 * 0.14) * wave_mult * atk_m) as i32).max(20);
                     boss.def =
@@ -668,6 +672,27 @@ impl GameEngine {
                 }
             }
         }
+    }
+
+    pub fn enter_coop_dungeon(
+        &mut self,
+        kind: DungeonKind,
+        tier: u8,
+        party_size: usize,
+    ) -> Result<String, String> {
+        let clamped_party = party_size.clamp(1, 4);
+        self.coop_party_scale = 1.0 + 0.70 * ((clamped_party.saturating_sub(1)) as f32);
+        // Co-op host/members share entry without double-blocking keys if already in party
+        let had_zero_keys = self.player.dungeon.dungeon_keys == 0;
+        if had_zero_keys {
+            self.player.dungeon.dungeon_keys = 1;
+        }
+        let res = self.enter_dungeon(kind, tier);
+        if res.is_err() && had_zero_keys {
+            self.player.dungeon.dungeon_keys = 0;
+            self.coop_party_scale = 1.0;
+        }
+        res
     }
 
     fn advance_dungeon_wave(&mut self) {
@@ -690,6 +715,9 @@ impl GameEngine {
 
         // Cleared all waves of current floor/dungeon!
         let tier = d.tier;
+        if tier >= 5 {
+            self.player.tier5_clears = self.player.tier5_clears.saturating_add(1);
+        }
         let tier_gold_mult = 1.0 + (tier.saturating_sub(1) as f32) * 0.75;
         match d.kind {
             DungeonKind::EndlessTower => {
@@ -723,6 +751,7 @@ impl GameEngine {
                     ),
                     color: "#facc15".to_string(),
                 });
+                self.check_and_unlock_titles();
                 self.spawn_dungeon_wave();
                 self.bump_revision();
             }
@@ -735,11 +764,15 @@ impl GameEngine {
                 self.player.gold = self.player.gold.saturating_add(bonus_gold);
                 self.grant_exp(bonus_exp);
                 let chest_note = self.grant_dungeon_completion_chest(tier, true);
+                self.coop_party_scale = 1.0;
+                self.check_and_unlock_titles();
                 self.exit_dungeon(Some(format!(
                     "👑 CHINH PHỤC ĐẤU TRƯỜNG BOSS T{tier}! (+{bonus_gold}🪙{chest_note})"
                 )));
             }
             DungeonKind::GoldVault => {
+                self.coop_party_scale = 1.0;
+                self.check_and_unlock_titles();
                 self.exit_dungeon(Some("💰 Hoàn tất Kho Báu Cổ Đại!".to_string()));
             }
         }
@@ -778,6 +811,11 @@ impl GameEngine {
             parts.push(format!("+{shards}🔮"));
         }
 
+        // V7.0: Dungeon clears always drop an Elemental Gem (higher Tiers drop higher grades)
+        let max_gem_grade = ((tier + 1) / 2).clamp(1, 3);
+        let (gk, gg) = self.drop_random_gem(max_gem_grade);
+        parts.push(format!("+💎{} Lv.{gg}", gk.label()));
+
         if roll_gear {
             let mf = self.derived_stats().magic_find;
             let rarity = Self::roll_dungeon_tier_rarity(tier, mf);
@@ -799,6 +837,8 @@ impl GameEngine {
                 parts.push(format!("{tag}{label}"));
             }
         }
+
+        self.check_and_unlock_titles();
 
         if parts.is_empty() {
             String::new()

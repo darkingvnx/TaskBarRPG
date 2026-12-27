@@ -16,6 +16,8 @@ export interface HeroRigState {
   isHurt: boolean;
   isDead: boolean;
   level: number;
+  rebirthCount?: number;
+  advancedClassId?: string | null;
   hasBuff: boolean;
   rageReady: boolean;
   weaponType: WeaponType | null;
@@ -27,6 +29,10 @@ export interface HeroRigState {
   advancedClassAura?: string | null;
   hasLegendaryGear?: boolean;
   hasMythicGear?: boolean;
+  hasRelic?: boolean;
+  hasSet4Bonus?: boolean;
+  set4Id?: string | null;
+  showWingsAura?: boolean;
 }
 
 interface RigPalette {
@@ -146,15 +152,30 @@ function defaultWeaponForClass(classId: ClassId): WeaponType {
   }
 }
 
+interface WingMote {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: number;
+  size: number;
+}
+
+const WING_MOTE_POOL_SIZE = 14;
+
 /**
- * 7-Layer Articulated Multi-Part Hero Model (v6.0)
- * Layer 1: Ground Shadow & Rotating Floor Aura (Advanced Class / Legendary / Mythic crimson ring)
- * Layer 1b: Advanced Class Energy Wings / Ascension Halo (behind cape)
- * Layer 2: Flowing Cape / Scarf (reacts to speed & wind)
+ * 8-Layer Articulated Multi-Part Hero Model (v7.0)
+ * Layer 1: Ground Shadow & Rotating Floor Aura (Mythic crimson runes / Legendary gold / Advanced Class)
+ * Layer 1b: 3-Tier Animated Wings (Energy -> Angel/Demon/Phoenix/Void -> Multi-Layer Mythic + Pooled Feathers)
+ * Layer 2: Flowing Cape / Scarf
  * Layer 3: Articulated Legs & 4-Tone Shaded Torso Armor + Pauldrons + Belt
  * Layer 4: Class-Signature Head / Helmet / Hood / Mask / Runic Crown
- * Layer 5: Independent Weapon Rig (draws all 15 weapon_types + distinct animations)
- * Layer 6: Enhancement Glow (+7 blade glint, +12 energy motes, +15 weapon trail) & Passive VFX
+ * Layer 5: Independent Weapon Rig (all 15 weapon_types)
+ * Layer 6: Enhancement Glow (+7/+12/+15) & Passive VFX
+ * Layer 7: Special Gear Overlay VFX (Mythic orbiting orbs/blades, Legendary rim halo, Set 4-pc wave, Relic shoulder sigil)
  */
 export class ArticulatedHeroRig {
   public readonly container = new Container();
@@ -170,13 +191,17 @@ export class ArticulatedHeroRig {
   private weaponGfx = new Graphics();
   private weaponTrailGfx = new Graphics();
   private enhanceGfx = new Graphics();
+  private gearFxGfx = new Graphics();
+  private moteGfx = new Graphics();
 
   private time = 0;
   private attackSwingPhase = 0;
   private castPulse = 0;
   private hurtShake = 0;
+  private moteSpawnAccum = 0;
+  private motes: WingMote[] = [];
 
-  // V4.0 Geometry caches to avoid unnecessary Graphics.clear() + tessellation at 30fps
+  // Geometry caches to avoid unnecessary Graphics.clear() + tessellation at 30fps
   private lastBodyKey = "";
   private lastHeadKey = "";
   private lastWeaponKey = "";
@@ -184,12 +209,29 @@ export class ArticulatedHeroRig {
   private cachedTipY = -14;
   private floorAuraWasEmpty = true;
   private wingsWereEmpty = true;
+  private gearFxWasEmpty = true;
 
   constructor() {
     this.floorAuraGfx.blendMode = "normal";
     this.wingsGfx.blendMode = "normal";
     this.weaponTrailGfx.blendMode = "normal";
     this.enhanceGfx.blendMode = "normal";
+    this.gearFxGfx.blendMode = "normal";
+    this.moteGfx.blendMode = "normal";
+
+    for (let i = 0; i < WING_MOTE_POOL_SIZE; i++) {
+      this.motes.push({
+        active: false,
+        x: 0,
+        y: -16,
+        vx: 0,
+        vy: 0,
+        life: 0,
+        maxLife: 0.6,
+        color: 0xfacc15,
+        size: 1.8,
+      });
+    }
 
     // Static soft oval ground shadow (drawn ONCE instead of 30x/sec)
     this.shadowGfx.ellipse(0, -1, 13, 3.2).fill({ color: 0x05070d, alpha: 0.46 });
@@ -202,7 +244,13 @@ export class ArticulatedHeroRig {
       this.headGfx,
       this.weaponPivot
     );
-    this.container.addChild(this.shadowGfx, this.floorAuraGfx, this.rigPivot);
+    this.container.addChild(
+      this.shadowGfx,
+      this.floorAuraGfx,
+      this.moteGfx,
+      this.rigPivot,
+      this.gearFxGfx
+    );
   }
 
   triggerAttack(isCast = false): void {
@@ -248,11 +296,11 @@ export class ArticulatedHeroRig {
     this.rigPivot.y = breath;
     this.rigPivot.rotation = bodyTilt * facingDir;
 
-    // 1. Layer 1: Ground Shadow & Rotating Floor Aura (Mythic / Legendary / Advanced Class)
+    // 1. Layer 1: Ground Shadow & Rotating Floor Aura
     this.drawShadowAndFloorAura(state, pal);
 
-    // 1b. Advanced Class Energy Wings / Halo behind cape
-    this.drawAscensionWings(state);
+    // 1b. V7.0 3-Tier Animated Wings behind cape
+    this.drawAnimatedWings(state, pal, isRunning);
 
     // 2. Layer 2: Flowing Cape / Scarf
     this.drawFlowingCape(state, pal, isRunning);
@@ -275,11 +323,45 @@ export class ArticulatedHeroRig {
 
     // 5 & 6. Layers 5 & 6: Weapon Rig + Enhancement & Passive VFX
     this.drawWeaponAndEffects(state, pal, isRunning, isAttacking, isCasting, isHurt);
+
+    // 7. Layer 7: Special High-Tier Gear VFX (Mythic Orbs, Legendary Rim, Set 4pc Wave, Relic Sigil, Pooled Wing Feathers)
+    this.drawSpecialGearFx(dt, state, pal, facingDir, isRunning);
   }
 
-  private drawAscensionWings(state: HeroRigState): void {
-    const hasWings = !state.isDead && Boolean(state.advancedClassAura || state.hasMythicGear);
-    if (!hasWings) {
+  private resolveWingTier(state: HeroRigState): number {
+    if (state.isDead || state.showWingsAura === false) return 0;
+    if (state.hasMythicGear || state.hasRelic) return 3;
+    if ((state.rebirthCount ?? 0) >= 1 || Boolean(state.advancedClassId) || Boolean(state.advancedClassAura)) {
+      return 2;
+    }
+    if (state.hasSet4Bonus || state.weaponEnhance >= 12) return 1;
+    return 0;
+  }
+
+  private resolveWingStyle(state: HeroRigState): "angel" | "demon" | "phoenix" | "void" | "energy" {
+    switch (state.advancedClassId) {
+      case "paladin":
+      case "spirit_master":
+      case "archmage":
+        return "angel";
+      case "berserker":
+      case "necromancer":
+      case "venom_lord":
+        return "demon";
+      case "sniper":
+      case "ancient_overlord":
+        return "phoenix";
+      case "shadow_hunter":
+      case "phantom_blade":
+        return "void";
+      default:
+        return (state.rebirthCount ?? 0) >= 1 ? "angel" : "energy";
+    }
+  }
+
+  private drawAnimatedWings(state: HeroRigState, pal: RigPalette, isRunning: boolean): void {
+    const tier = this.resolveWingTier(state);
+    if (tier === 0) {
       if (!this.wingsWereEmpty) {
         this.wingsGfx.clear();
         this.wingsWereEmpty = true;
@@ -290,53 +372,277 @@ export class ArticulatedHeroRig {
     const g = this.wingsGfx;
     g.clear();
 
-    const col = state.advancedClassAura
-      ? parseAuraHex(state.advancedClassAura, 0xfacc15)
-      : 0xdc2626;
-    const flap = Math.sin(this.time * 6.2) * 2.6;
-    const pulse = 0.32 + 0.14 * Math.sin(this.time * 4.5);
+    const style = this.resolveWingStyle(state);
+    const flapSpeed = isRunning ? 11.5 : 5.2;
+    const flap = Math.sin(this.time * flapSpeed) * (isRunning ? 3.4 : 2.3);
+    const pulse = 0.38 + 0.14 * Math.sin(this.time * 4.5);
 
-    // Swept translucent pixel-vector energy wing pair behind shoulders
-    g.beginPath()
-      .poly([
-        -4, -22,
-        -16, -31 + flap,
-        -21, -24 + flap * 0.7,
-        -14, -18 + flap * 0.4,
-        -18, -13 + flap * 0.3,
-        -6, -15,
-      ])
-      .fill({ color: col, alpha: pulse })
-      .stroke({ color: 0xffffff, width: 0.9, alpha: pulse * 1.1 });
+    const primaryCol =
+      tier === 3 && state.hasMythicGear
+        ? 0xdc2626
+        : state.advancedClassAura
+          ? parseAuraHex(state.advancedClassAura, pal.hi)
+          : style === "demon"
+            ? 0xef4444
+            : style === "phoenix"
+              ? 0xf97316
+              : style === "void"
+                ? 0xc084fc
+                : pal.hi;
+    const accentCol =
+      tier === 3 && state.hasMythicGear
+        ? 0xfef08a
+        : style === "phoenix"
+          ? 0xfde047
+          : style === "void"
+            ? 0x38bdf8
+            : 0xffffff;
 
-    // Subtle secondary inner feather wing
-    g.beginPath()
-      .poly([
-        -2, -21,
-        -11, -27 + flap * 0.8,
-        -13, -19 + flap * 0.5,
-        -4, -17,
-      ])
-      .fill({ color: 0xffffff, alpha: pulse * 0.65 });
+    if (tier === 1) {
+      // Tier 1: Compact Class Energy Wings (Set 4pc or +12 weapon)
+      g.beginPath()
+        .poly([
+          -4, -21,
+          -14, -27 + flap,
+          -16, -21 + flap * 0.6,
+          -12, -16 + flap * 0.3,
+          -5, -16,
+        ])
+        .fill({ color: primaryCol, alpha: pulse * 0.9 })
+        .stroke({ color: 0xffffff, width: 0.8, alpha: pulse });
+      return;
+    }
 
-    // Small ascension halo floating behind helmet for Advanced Classes
-    if (state.advancedClassAura) {
+    // Tier 2 & Tier 3: Distinctive Wing Silhouette by Advanced Class Branch
+    if (style === "demon") {
+      // Jagged Demon / Crimson Bat Wings
+      g.beginPath()
+        .poly([
+          -4, -22,
+          -15, -33 + flap,
+          -23, -27 + flap * 0.85,
+          -17, -22 + flap * 0.5,
+          -22, -16 + flap * 0.4,
+          -13, -15 + flap * 0.25,
+          -5, -15,
+        ])
+        .fill({ color: primaryCol, alpha: pulse * 1.15 })
+        .stroke({ color: OUTLINE, width: 1.0, alpha: 0.75 });
+      g.beginPath()
+        .poly([-4, -21, -13, -29 + flap * 0.8, -15, -20 + flap * 0.5, -6, -17])
+        .fill({ color: 0x450a0a, alpha: pulse * 0.9 });
+    } else if (style === "phoenix") {
+      // Layered Phoenix Flame Pinions
+      g.beginPath()
+        .poly([
+          -4, -22,
+          -17, -34 + flap,
+          -24, -25 + flap * 0.8,
+          -16, -20 + flap * 0.5,
+          -22, -13 + flap * 0.35,
+          -11, -14,
+          -5, -15,
+        ])
+        .fill({ color: primaryCol, alpha: pulse * 1.1 })
+        .stroke({ color: accentCol, width: 1.0, alpha: pulse * 1.2 });
+      g.beginPath()
+        .poly([-3, -21, -14, -29 + flap * 0.85, -17, -19 + flap * 0.45, -5, -16])
+        .fill({ color: accentCol, alpha: pulse * 0.75 });
+    } else if (style === "void") {
+      // Floating Crystalline Void / Astral Wing Shards
+      g.beginPath()
+        .poly([-5, -23, -17, -33 + flap, -22, -26 + flap * 0.8, -11, -19])
+        .fill({ color: primaryCol, alpha: pulse * 1.1 })
+        .stroke({ color: accentCol, width: 0.9, alpha: pulse * 1.3 });
+      g.beginPath()
+        .poly([-7, -17, -18, -21 + flap * 0.6, -20, -14 + flap * 0.4, -8, -13])
+        .fill({ color: accentCol, alpha: pulse * 0.85 });
+    } else {
+      // Angel / Seraph Feathered Wings
+      g.beginPath()
+        .poly([
+          -4, -22,
+          -16, -34 + flap,
+          -23, -27 + flap * 0.8,
+          -16, -21 + flap * 0.55,
+          -21, -15 + flap * 0.4,
+          -13, -13 + flap * 0.25,
+          -6, -15,
+        ])
+        .fill({ color: primaryCol, alpha: pulse * 1.1 })
+        .stroke({ color: 0xffffff, width: 1.0, alpha: pulse * 1.25 });
+      g.beginPath()
+        .poly([-2, -21, -12, -28 + flap * 0.8, -14, -19 + flap * 0.5, -4, -17])
+        .fill({ color: 0xffffff, alpha: pulse * 0.7 });
+    }
+
+    // Tier 3 Mythic / Relic Extra Outer Radiant Wing Layer
+    if (tier >= 3) {
+      g.beginPath()
+        .poly([
+          -5, -23,
+          -20, -37 + flap * 1.15,
+          -27, -28 + flap * 0.95,
+          -20, -21 + flap * 0.65,
+          -24, -13 + flap * 0.45,
+          -12, -14,
+        ])
+        .stroke({ color: accentCol, width: 1.2, alpha: pulse * 1.15 });
+    }
+
+    // Ascension Halo behind helmet for Advanced Classes / Mythic
+    if (state.advancedClassAura || state.hasMythicGear) {
       g.beginPath()
         .ellipse(-1, -37 + Math.sin(this.time * 4.0) * 0.8, 7.5, 2.0)
-        .stroke({ color: col, width: 1.4, alpha: 0.55 });
+        .stroke({ color: primaryCol, width: 1.3, alpha: 0.52 });
+    }
+  }
+
+  private drawSpecialGearFx(
+    dt: number,
+    state: HeroRigState,
+    pal: RigPalette,
+    facingDir: number,
+    isRunning: boolean
+  ): void {
+    const enabled = !state.isDead && state.showWingsAura !== false;
+    const hasMythic = enabled && Boolean(state.hasMythicGear);
+    const hasLegendary = enabled && Boolean(state.hasLegendaryGear);
+    const hasRelic = enabled && Boolean(state.hasRelic);
+    const hasSet4 = enabled && Boolean(state.hasSet4Bonus);
+    const tier = this.resolveWingTier(state);
+
+    if (!hasMythic && !hasLegendary && !hasRelic && !hasSet4 && tier < 3) {
+      if (!this.gearFxWasEmpty) {
+        this.gearFxGfx.clear();
+        this.moteGfx.clear();
+        for (const m of this.motes) m.active = false;
+        this.gearFxWasEmpty = true;
+      }
+      return;
+    }
+
+    this.gearFxWasEmpty = false;
+    const g = this.gearFxGfx;
+    g.clear();
+
+    // 1. Legendary Golden-Amber Subtle Rim Halo around hero
+    if (hasLegendary && !hasMythic) {
+      const pulse = 0.22 + 0.1 * Math.sin(this.time * 5.0);
+      g.beginPath()
+        .ellipse(0, -18, 12.5, 17)
+        .stroke({ color: 0xf59e0b, width: 1.2, alpha: pulse });
+    }
+
+    // 2. Mythic Crimson Orbiting Energy Orbs / Mini Floating Blades (3 satellites)
+    if (hasMythic) {
+      const orbCount = 3;
+      for (let i = 0; i < orbCount; i++) {
+        const ang = this.time * 2.8 + (i * Math.PI * 2) / orbCount;
+        const ox = Math.cos(ang) * 16.5;
+        const oy = -17 + Math.sin(ang) * 5.2;
+        const depthAlpha = 0.45 + 0.35 * ((Math.sin(ang) + 1) * 0.5);
+        g.beginPath()
+          .poly([ox, oy - 3.2, ox + 2.0, oy, ox, oy + 3.2, ox - 2.0, oy])
+          .fill({ color: 0xdc2626, alpha: depthAlpha })
+          .stroke({ color: 0xfef08a, width: 0.7, alpha: depthAlpha });
+      }
+    }
+
+    // 3. Set 4-Piece Periodic Resonance Energy Wave (every 3.5s)
+    if (hasSet4) {
+      const cycle = (this.time % 3.5) / 3.5;
+      if (cycle < 0.28) {
+        const t = cycle / 0.28;
+        const setCol =
+          state.set4Id === "warlord"
+            ? 0xf97316
+            : state.set4Id === "shadow"
+              ? 0xc084fc
+              : 0xfacc15;
+        const rx = 10 + t * 18;
+        const ry = 12 + t * 14;
+        g.beginPath()
+          .ellipse(0, -17, rx, ry)
+          .stroke({ color: setCol, width: 1.5 * (1 - t), alpha: 0.45 * (1 - t) });
+      }
+    }
+
+    // 4. Relic Floating Luminous Crest Sigil hovering above hero's back shoulder
+    if (hasRelic) {
+      const sx = -facingDir * 12;
+      const sy = -31 + Math.sin(this.time * 4.8) * 1.8;
+      const spin = Math.sin(this.time * 3.5) * 1.4;
+      g.beginPath()
+        .poly([sx, sy - 4.2, sx + 3.2 + spin * 0.3, sy, sx, sy + 4.2, sx - 3.2 - spin * 0.3, sy])
+        .fill({ color: 0xf43f5e, alpha: 0.72 })
+        .stroke({ color: 0xfef08a, width: 1.0, alpha: 0.9 });
+      g.circle(sx, sy, 1.3).fill({ color: 0xffffff, alpha: 0.95 });
+    }
+
+    // 5. Pooled Trailing Feathers (Tier 3 Wings when moving) & Rising Mythic Crimson Embers
+    this.moteSpawnAccum += dt;
+    const spawnInterval = isRunning && tier >= 3 ? 0.11 : hasMythic ? 0.18 : 99;
+    if (this.moteSpawnAccum >= spawnInterval) {
+      this.moteSpawnAccum = 0;
+      const slot = this.motes.find((m) => !m.active);
+      if (slot) {
+        slot.active = true;
+        slot.life = 0;
+        slot.maxLife = 0.55 + Math.random() * 0.35;
+        if (hasMythic && (!isRunning || Math.random() < 0.5)) {
+          slot.x = (Math.random() - 0.5) * 18;
+          slot.y = -4 - Math.random() * 14;
+          slot.vx = (Math.random() - 0.5) * 8;
+          slot.vy = -16 - Math.random() * 14;
+          slot.color = Math.random() < 0.35 ? 0xfef08a : 0xdc2626;
+          slot.size = 1.6;
+        } else {
+          slot.x = -facingDir * (10 + Math.random() * 8);
+          slot.y = -18 - Math.random() * 10;
+          slot.vx = -facingDir * (12 + Math.random() * 14);
+          slot.vy = 6 + Math.random() * 8;
+          slot.color = state.hasMythicGear
+            ? 0xfca5a5
+            : state.advancedClassAura
+              ? parseAuraHex(state.advancedClassAura, pal.hi)
+              : 0xfef08a;
+          slot.size = 2.0;
+        }
+      }
+    }
+
+    const mg = this.moteGfx;
+    mg.clear();
+    for (const m of this.motes) {
+      if (!m.active) continue;
+      m.life += dt;
+      if (m.life >= m.maxLife) {
+        m.active = false;
+        continue;
+      }
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      const alpha = (1 - m.life / m.maxLife) * 0.65;
+      mg.circle(m.x, m.y, m.size * (1 - (m.life / m.maxLife) * 0.4)).fill({
+        color: m.color,
+        alpha,
+      });
     }
   }
 
   private drawShadowAndFloorAura(state: HeroRigState, pal: RigPalette): void {
+    const showAura = state.showWingsAura !== false;
     const needsAura =
       !state.isDead &&
       (!state.weaponCompatible ||
-        state.level >= 10 ||
-        state.hasBuff ||
-        state.rageReady ||
-        Boolean(state.advancedClassAura) ||
-        Boolean(state.hasLegendaryGear) ||
-        Boolean(state.hasMythicGear));
+        (showAura &&
+          (state.level >= 10 ||
+            state.hasBuff ||
+            state.rageReady ||
+            Boolean(state.advancedClassAura) ||
+            Boolean(state.hasLegendaryGear) ||
+            Boolean(state.hasMythicGear))));
 
     if (!needsAura) {
       if (!this.floorAuraWasEmpty) {

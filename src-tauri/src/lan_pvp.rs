@@ -11,18 +11,96 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::models::{
-    CombatEvent, DerivedStats, Element, Facing, HeroAnimState, ItemRarity, LanPvpPhase,
-    LanPvpState, LanRoomInfo, MythicPassive, PvpFighterSnapshot, SkillDef, WeaponType,
+    CombatEvent, DerivedStats, DungeonKind, Element, Facing, HeroAnimState, InventoryItem,
+    ItemRarity, LanPvpPhase, LanPvpState, LanRoomInfo, LanRoomMode, LanTradeState, MythicPassive,
+    PvpFighterSnapshot, SkillDef, WeaponType,
 };
 
 pub const DEFAULT_LAN_TCP_PORT: u16 = 24680;
 pub const LAN_DISCOVERY_UDP_PORT: u16 = 24681;
+pub const MAX_COOP_REMOTE_PEERS: usize = 3; // Host + up to 3 teammates = 4 players total
 
 /// PvP Balance Scaling: prevents 1-shots and makes 1v1 Taskbar duels tactical & exciting.
 pub const PVP_HP_MULTIPLIER: f32 = 2.5;
 pub const PVP_DAMAGE_MULTIPLIER: f32 = 0.35;
 pub const PVP_SYNC_INTERVAL_MS: u32 = 50; // 20 ticks/sec over TCP
 pub const PVP_RETURN_DELAY_MS: u32 = 4500;
+
+const GHOST_CODE_PREFIX: &str = "TRPG7:";
+
+// ============================================================================
+// Pure-Rust Base64URL Codec for Compact Ghost PvP Codes (Zero Extra Crates)
+// ============================================================================
+
+const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn base64url_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity((input.len() * 4 + 2) / 3);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(B64_TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(B64_TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        }
+        if i + 2 < input.len() {
+            out.push(B64_TABLE[(triple & 0x3f) as usize] as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn b64_val(c: u8) -> Option<u32> {
+    match c {
+        b'A'..=b'Z' => Some((c - b'A') as u32),
+        b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+        b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+        b'-' | b'+' => Some(62),
+        b'_' | b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn base64url_decode(encoded: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = encoded
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .collect();
+    if clean.len() % 4 == 1 {
+        return Err("Mã Bóng Ma không hợp lệ (độ dài sai).".to_string());
+    }
+    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut i = 0;
+    while i < clean.len() {
+        let c0 = b64_val(clean[i]).ok_or_else(|| "Ký tự Base64 không hợp lệ".to_string())?;
+        let c1 = b64_val(clean[i + 1]).ok_or_else(|| "Ký tự Base64 không hợp lệ".to_string())?;
+        let c2 = if i + 2 < clean.len() {
+            Some(b64_val(clean[i + 2]).ok_or_else(|| "Ký tự Base64 không hợp lệ".to_string())?)
+        } else {
+            None
+        };
+        let c3 = if i + 3 < clean.len() {
+            Some(b64_val(clean[i + 3]).ok_or_else(|| "Ký tự Base64 không hợp lệ".to_string())?)
+        } else {
+            None
+        };
+        let triple = (c0 << 18) | (c1 << 12) | (c2.unwrap_or(0) << 6) | c3.unwrap_or(0);
+        out.push(((triple >> 16) & 0xff) as u8);
+        if c2.is_some() {
+            out.push(((triple >> 8) & 0xff) as u8);
+        }
+        if c3.is_some() {
+            out.push((triple & 0xff) as u8);
+        }
+        i += 4;
+    }
+    Ok(out)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FighterProfile {
@@ -48,6 +126,14 @@ pub struct FighterProfile {
     pub has_legendary: bool,
     #[serde(default)]
     pub has_mythic: bool,
+    #[serde(default)]
+    pub has_relic: bool,
+    #[serde(default)]
+    pub has_set4: bool,
+    #[serde(default)]
+    pub equipped_title: Option<String>,
+    #[serde(default)]
+    pub equipped_title_color: Option<String>,
     #[serde(default)]
     pub pvp_crit_resist: f32,
     #[serde(default)]
@@ -92,6 +178,10 @@ impl FighterProfile {
             element: stats.attack_element,
             has_legendary: stats.has_legendary_gear,
             has_mythic: stats.has_mythic_gear,
+            has_relic: stats.has_relic,
+            has_set4: stats.has_set4_bonus,
+            equipped_title: stats.equipped_title_name.clone(),
+            equipped_title_color: stats.equipped_title_color.clone(),
             pvp_crit_resist: stats.pvp_crit_resist,
             pvp_armor_pen: stats.pvp_armor_pen,
             pvp_heal_cut: stats.pvp_heal_cut,
@@ -125,18 +215,63 @@ impl FighterProfile {
             weapon_enhance: self.weapon_enhance,
             has_legendary: self.has_legendary,
             has_mythic: self.has_mythic,
+            has_relic: self.has_relic,
+            has_set4: self.has_set4,
+            equipped_title: self.equipped_title.clone(),
+            equipped_title_color: self.equipped_title_color.clone(),
             element: self.element,
             ready,
         }
     }
 }
 
-/// Newline-delimited JSON wire protocol for TCP 1v1 LAN PvP.
+pub fn encode_ghost_code(profile: &FighterProfile) -> Result<String, String> {
+    let json = serde_json::to_vec(profile).map_err(|e| format!("Lỗi nén Bóng Ma: {e}"))?;
+    Ok(format!("{GHOST_CODE_PREFIX}{}", base64url_encode(&json)))
+}
+
+pub fn decode_ghost_code(code: &str) -> Result<FighterProfile, String> {
+    let trimmed = code.trim();
+    let payload = trimmed
+        .strip_prefix(GHOST_CODE_PREFIX)
+        .ok_or_else(|| "Mã Bóng Ma phải bắt đầu bằng TRPG7:".to_string())?;
+    let bytes = base64url_decode(payload)?;
+    let mut prof: FighterProfile = serde_json::from_slice(&bytes)
+        .map_err(|_| "Mã Bóng Ma bị lỗi hoặc không đúng định dạng!".to_string())?;
+    // Sanitize clamped bounds so tampered codes cannot break PvP fairness
+    prof.max_hp = prof.max_hp.clamp(150, 500_000);
+    prof.atk = prof.atk.clamp(5, 80_000);
+    prof.def = prof.def.clamp(0, 40_000);
+    prof.crit_rate = prof.crit_rate.clamp(0.05, 0.80);
+    prof.crit_damage = prof.crit_damage.clamp(1.3, 3.8);
+    prof.speed = prof.speed.clamp(0.6, 2.6);
+    prof.attack_range = prof.attack_range.clamp(38.0, 220.0);
+    if prof.name.trim().is_empty() {
+        prof.name = "Bóng Ma Vô Danh".to_string();
+    }
+    Ok(prof)
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingTradeCommit {
+    pub outgoing_ids: Vec<String>,
+    pub outgoing_gold: u64,
+    pub incoming_items: Vec<InventoryItem>,
+    pub incoming_gold: u64,
+}
+
+/// Newline-delimited JSON wire protocol for TCP 1v1 LAN PvP, 2-4 Player Co-op Dungeons & LAN Trade.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "msg", rename_all = "snake_case")]
 pub enum LanWireMessage {
     Hello {
         profile: FighterProfile,
+    },
+    RoomModeInfo {
+        mode: LanRoomMode,
+        coop_kind: Option<DungeonKind>,
+        coop_tier: u8,
+        party_members: Vec<PvpFighterSnapshot>,
     },
     Ready {
         ready: bool,
@@ -160,6 +295,37 @@ pub enum LanWireMessage {
     MatchEnd {
         winner_is_host: bool,
     },
+    // V7.0 Co-op Dungeon Messages
+    CoopStart {
+        kind: DungeonKind,
+        tier: u8,
+        party_size: u8,
+    },
+    CoopPeerTick {
+        sender_name: String,
+        x: f32,
+        facing: Facing,
+        anim_state: HeroAnimState,
+        hp: i32,
+        max_hp: i32,
+        boss_damage: i32,
+        skill_vfx: Option<String>,
+    },
+    // V7.0 Safe 2-Player LAN Trade Messages
+    TradeOpen {
+        sender_name: String,
+    },
+    TradeOffer {
+        items: Vec<InventoryItem>,
+        gold: u64,
+    },
+    TradeLock {
+        locked: bool,
+    },
+    TradeConfirm {
+        confirmed: bool,
+    },
+    TradeCancel,
     Leave,
 }
 
@@ -171,6 +337,26 @@ struct RoomBeacon {
     level: u32,
     ip: String,
     port: u16,
+    #[serde(default)]
+    mode: LanRoomMode,
+    #[serde(default)]
+    coop_kind: Option<DungeonKind>,
+    #[serde(default = "default_beacon_tier")]
+    coop_tier: u8,
+    #[serde(default = "default_beacon_cnt")]
+    player_count: u8,
+    #[serde(default = "default_beacon_max")]
+    max_players: u8,
+}
+
+fn default_beacon_tier() -> u8 {
+    1
+}
+fn default_beacon_cnt() -> u8 {
+    1
+}
+fn default_beacon_max() -> u8 {
+    2
 }
 
 /// Detects the machine's preferred LAN IPv4 address via the OS routing table (sends 0 packets).
@@ -238,23 +424,46 @@ pub fn compute_pvp_damage_v6(
         .max(2.0) as i32
 }
 
+struct PeerConn {
+    tx: mpsc::UnboundedSender<LanWireMessage>,
+    profile: Option<FighterProfile>,
+    snapshot: Option<PvpFighterSnapshot>,
+}
+
 struct LanInner {
     state: LanPvpState,
     local_profile: Option<FighterProfile>,
     remote_profile: Option<FighterProfile>,
+    /// Primary peer channel (for 1v1 PvP, Client->Host, and LAN Trade)
     tx_out: Option<mpsc::UnboundedSender<LanWireMessage>>,
+    /// Multi-peer connections for Host Co-op Dungeons (up to 3 remote teammates)
+    peers: HashMap<u64, PeerConn>,
+    next_peer_id: u64,
     discovered: HashMap<String, (LanRoomInfo, Instant)>,
     pending_events: Vec<CombatEvent>,
-    /// Set once when a match ends so `main.rs` can record win/loss + grant rewards once.
+    /// Set once when a LAN PvP match ends so `main.rs` can record win/loss + grant rewards once.
     pending_match_reward: Option<bool>,
+    /// Set once when a Ghost PvP match ends
+    pending_ghost_reward: Option<bool>,
+    /// Set when Co-op dungeon starts on host or client so `main.rs` opens scaled Dungeon
+    pending_coop_start: Option<(DungeonKind, u8, usize)>,
+    /// Queued remote teammate boss damage in Co-op Dungeon
+    pending_coop_damage: Vec<(i32, f32)>,
+    /// Set once when both players lock & confirm a LAN Trade
+    pending_trade_commit: Option<PendingTradeCommit>,
     // Local duel timers
     attack_cd_ms: u32,
     anim_ms: u32,
     skill_cd_ms: u32,
     sync_accum_ms: u32,
+    // Ghost AI duel timers
+    ghost_attack_cd_ms: u32,
+    ghost_anim_ms: u32,
+    ghost_skill_cd_ms: u32,
     pending_damage_to_send: i32,
     pending_crit_to_send: bool,
     pending_vfx_to_send: Option<(String, String, bool)>,
+    coop_sync_accum_ms: u32,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -263,6 +472,7 @@ impl Default for LanInner {
         Self {
             state: LanPvpState {
                 phase: LanPvpPhase::Idle,
+                mode: LanRoomMode::Pvp,
                 is_host: false,
                 local_ip: detect_local_lan_ip(),
                 port: DEFAULT_LAN_TCP_PORT,
@@ -270,6 +480,12 @@ impl Default for LanInner {
                 peer_ready: false,
                 local_fighter: None,
                 opponent: None,
+                coop_peers: Vec::new(),
+                coop_kind: None,
+                coop_tier: 1,
+                coop_boss_hp_scale: 1.0,
+                trade: LanTradeState::default(),
+                is_ghost_match: false,
                 discovered_rooms: Vec::new(),
                 winner_is_local: None,
                 status_message: "Chưa kết nối phòng LAN.".to_string(),
@@ -279,16 +495,26 @@ impl Default for LanInner {
             local_profile: None,
             remote_profile: None,
             tx_out: None,
+            peers: HashMap::new(),
+            next_peer_id: 1,
             discovered: HashMap::new(),
             pending_events: Vec::new(),
             pending_match_reward: None,
+            pending_ghost_reward: None,
+            pending_coop_start: None,
+            pending_coop_damage: Vec::new(),
+            pending_trade_commit: None,
             attack_cd_ms: 0,
             anim_ms: 0,
             skill_cd_ms: 1400,
             sync_accum_ms: 0,
+            ghost_attack_cd_ms: 600,
+            ghost_anim_ms: 0,
+            ghost_skill_cd_ms: 1900,
             pending_damage_to_send: 0,
             pending_crit_to_send: false,
             pending_vfx_to_send: None,
+            coop_sync_accum_ms: 0,
             tasks: Vec::new(),
         }
     }
@@ -326,7 +552,17 @@ impl LanPvpManager {
     pub fn is_in_match(&self) -> bool {
         self.inner
             .lock()
-            .map(|g| matches!(g.state.phase, LanPvpPhase::InMatch | LanPvpPhase::Finished))
+            .map(|g| {
+                g.state.mode == LanRoomMode::Pvp
+                    && matches!(g.state.phase, LanPvpPhase::InMatch | LanPvpPhase::Finished)
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn is_in_coop_active(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.state.mode == LanRoomMode::Coop && g.state.phase == LanPvpPhase::InMatch)
             .unwrap_or(false)
     }
 
@@ -346,11 +582,66 @@ impl LanPvpManager {
         }
     }
 
+    pub fn take_ghost_reward(&self) -> Option<bool> {
+        if let Ok(mut g) = self.inner.lock() {
+            g.pending_ghost_reward.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn take_coop_start(&self) -> Option<(DungeonKind, u8, usize)> {
+        if let Ok(mut g) = self.inner.lock() {
+            g.pending_coop_start.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn take_coop_damage(&self) -> Vec<(i32, f32)> {
+        if let Ok(mut g) = self.inner.lock() {
+            std::mem::take(&mut g.pending_coop_damage)
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn take_trade_commit(&self) -> Option<PendingTradeCommit> {
+        if let Ok(mut g) = self.inner.lock() {
+            g.pending_trade_commit.take()
+        } else {
+            None
+        }
+    }
+
     fn abort_tasks(inner: &mut LanInner) {
         for handle in inner.tasks.drain(..) {
             handle.abort();
         }
         inner.tx_out = None;
+        inner.peers.clear();
+    }
+
+    fn broadcast_all(inner: &LanInner, msg: &LanWireMessage, exclude_peer: Option<u64>) {
+        if !inner.peers.is_empty() {
+            for (pid, p) in &inner.peers {
+                if Some(*pid) != exclude_peer {
+                    let _ = p.tx.send(msg.clone());
+                }
+            }
+        } else if let Some(ref tx) = inner.tx_out {
+            let _ = tx.send(msg.clone());
+        }
+    }
+
+    fn rebuild_coop_peers_locked(g: &mut LanInner) {
+        g.state.coop_peers = g
+            .peers
+            .values()
+            .filter_map(|p| p.snapshot.clone())
+            .collect();
+        let total = 1 + g.state.coop_peers.len();
+        g.state.coop_boss_hp_scale = 1.0 + 0.70 * ((total.saturating_sub(1)) as f32);
     }
 
     /// Start UDP discovery listener (port 24681) so nearby LAN hosts appear automatically.
@@ -367,7 +658,6 @@ impl LanPvpManager {
                     Ok((len, src)) => {
                         if let Ok(beacon) = serde_json::from_slice::<RoomBeacon>(&buf[..len]) {
                             if let Ok(mut g) = inner_arc.lock() {
-                                // Ignore our own host beacon
                                 if g.state.is_host
                                     && g.state.phase != LanPvpPhase::Idle
                                     && beacon.ip == g.state.local_ip
@@ -391,6 +681,11 @@ impl LanPvpManager {
                                             level: beacon.level,
                                             ip,
                                             port: beacon.port,
+                                            mode: beacon.mode,
+                                            coop_kind: beacon.coop_kind,
+                                            coop_tier: beacon.coop_tier,
+                                            player_count: beacon.player_count,
+                                            max_players: beacon.max_players,
                                         },
                                         Instant::now(),
                                     ),
@@ -408,6 +703,30 @@ impl LanPvpManager {
 
     /// Host a 1v1 LAN PvP room on `0.0.0.0:port` + broadcast UDP beacon every 1.2s.
     pub async fn host_room(&self, profile: FighterProfile, port: u16) -> Result<LanPvpState, String> {
+        self.host_room_with_mode(profile, port, LanRoomMode::Pvp, None, 1)
+            .await
+    }
+
+    /// Host a 2–4 Player LAN Co-op Dungeon room (Boss HP scales 1.0x + 0.7x per teammate).
+    pub async fn host_coop_room(
+        &self,
+        profile: FighterProfile,
+        kind: DungeonKind,
+        tier: u8,
+        port: u16,
+    ) -> Result<LanPvpState, String> {
+        self.host_room_with_mode(profile, port, LanRoomMode::Coop, Some(kind), tier.clamp(1, 5))
+            .await
+    }
+
+    async fn host_room_with_mode(
+        &self,
+        profile: FighterProfile,
+        port: u16,
+        mode: LanRoomMode,
+        coop_kind: Option<DungeonKind>,
+        coop_tier: u8,
+    ) -> Result<LanPvpState, String> {
         let listen_port = if port == 0 { DEFAULT_LAN_TCP_PORT } else { port };
         let listener = TcpListener::bind(("0.0.0.0", listen_port))
             .await
@@ -421,18 +740,31 @@ impl LanPvpManager {
             g.local_profile = Some(profile.clone());
             g.remote_profile = None;
             g.state.phase = LanPvpPhase::Hosting;
+            g.state.mode = mode;
             g.state.is_host = true;
+            g.state.is_ghost_match = false;
             g.state.local_ip = local_ip.clone();
             g.state.port = listen_port;
             g.state.local_ready = false;
             g.state.peer_ready = false;
             g.state.local_fighter = Some(profile.to_snapshot(260.0, Facing::Right, false));
             g.state.opponent = None;
+            g.state.coop_peers.clear();
+            g.state.coop_kind = coop_kind;
+            g.state.coop_tier = coop_tier;
+            g.state.coop_boss_hp_scale = 1.0;
+            g.state.trade = LanTradeState::default();
             g.state.winner_is_local = None;
             g.state.match_elapsed_ms = 0;
             g.state.return_countdown_ms = 0;
-            g.state.status_message =
-                format!("Đang mở phòng tại {local_ip}:{listen_port} — Chờ đối thủ...");
+            g.state.status_message = match mode {
+                LanRoomMode::Pvp => {
+                    format!("Đang mở phòng PvP tại {local_ip}:{listen_port} — Chờ đối thủ...")
+                }
+                LanRoomMode::Coop => format!(
+                    "Đang mở phòng Co-op T{coop_tier} tại {local_ip}:{listen_port} (1/4) — Chờ tổ đội..."
+                ),
+            };
         }
 
         // Spawn UDP Broadcast Beacon task
@@ -444,34 +776,75 @@ impl LanPvpManager {
                 return;
             };
             let _ = sock.set_broadcast(true);
-            let payload = serde_json::to_vec(&RoomBeacon {
-                room_name: format!("Phòng của {}", beacon_profile.name),
-                host_name: beacon_profile.name.clone(),
-                class_id: beacon_profile.class_id.clone(),
-                level: beacon_profile.level,
-                ip: beacon_ip,
-                port: listen_port,
-            })
-            .unwrap_or_default();
             let target: SocketAddr = ([255, 255, 255, 255], LAN_DISCOVERY_UDP_PORT).into();
             loop {
-                let keep_broadcasting = beacon_inner
+                let (keep_broadcasting, count) = beacon_inner
                     .lock()
-                    .map(|g| g.state.phase == LanPvpPhase::Hosting)
-                    .unwrap_or(false);
+                    .map(|g| {
+                        let active = match g.state.mode {
+                            LanRoomMode::Pvp => g.state.phase == LanPvpPhase::Hosting,
+                            LanRoomMode::Coop => {
+                                matches!(g.state.phase, LanPvpPhase::Hosting | LanPvpPhase::Connected)
+                                    && g.peers.len() < MAX_COOP_REMOTE_PEERS
+                            }
+                        };
+                        (active, (1 + g.peers.len()) as u8)
+                    })
+                    .unwrap_or((false, 1));
                 if !keep_broadcasting {
                     break;
                 }
+                let max_players = if mode == LanRoomMode::Coop { 4 } else { 2 };
+                let prefix = if mode == LanRoomMode::Coop {
+                    format!("[Co-op T{coop_tier}] ")
+                } else {
+                    "[PvP] ".to_string()
+                };
+                let payload = serde_json::to_vec(&RoomBeacon {
+                    room_name: format!("{prefix}Phòng của {}", beacon_profile.name),
+                    host_name: beacon_profile.name.clone(),
+                    class_id: beacon_profile.class_id.clone(),
+                    level: beacon_profile.level,
+                    ip: beacon_ip.clone(),
+                    port: listen_port,
+                    mode,
+                    coop_kind,
+                    coop_tier,
+                    player_count: count,
+                    max_players,
+                })
+                .unwrap_or_default();
                 let _ = sock.send_to(&payload, target).await;
                 tokio::time::sleep(Duration::from_millis(1200)).await;
             }
         });
 
-        // Spawn TCP Accept task
+        // Spawn TCP Accept task (1 peer for PvP, up to 3 remote peers for Co-op)
         let accept_inner = Arc::clone(&self.inner);
         let accept_handle = tokio::spawn(async move {
-            if let Ok((stream, peer_addr)) = listener.accept().await {
-                Self::attach_stream(accept_inner, stream, peer_addr.to_string());
+            let max_accepts = if mode == LanRoomMode::Coop {
+                MAX_COOP_REMOTE_PEERS
+            } else {
+                1
+            };
+            loop {
+                let current_peers = accept_inner
+                    .lock()
+                    .map(|g| g.peers.len())
+                    .unwrap_or(max_accepts);
+                if current_peers >= max_accepts {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    continue;
+                }
+                match listener.accept().await {
+                    Ok((stream, peer_addr)) => {
+                        Self::attach_stream(Arc::clone(&accept_inner), stream, peer_addr.to_string());
+                        if mode == LanRoomMode::Pvp {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
             }
         });
 
@@ -483,7 +856,7 @@ impl LanPvpManager {
         Ok(self.snapshot_state())
     }
 
-    /// Join a remote LAN Host at `addr` (e.g. `"192.168.1.5:24680"` or `"192.168.1.5"`).
+    /// Join a remote LAN Host at `addr` (supports both PvP and Co-op rooms automatically).
     pub async fn join_room(&self, raw_addr: String, profile: FighterProfile) -> Result<LanPvpState, String> {
         let cleaned = raw_addr.trim();
         if cleaned.is_empty() {
@@ -506,15 +879,19 @@ impl LanPvpManager {
             g.local_profile = Some(profile.clone());
             g.remote_profile = None;
             g.state.phase = LanPvpPhase::Connected;
+            g.state.mode = LanRoomMode::Pvp;
             g.state.is_host = false;
+            g.state.is_ghost_match = false;
             g.state.local_ready = false;
             g.state.peer_ready = false;
             g.state.local_fighter = Some(profile.to_snapshot(760.0, Facing::Left, false));
             g.state.opponent = None;
+            g.state.coop_peers.clear();
+            g.state.trade = LanTradeState::default();
             g.state.winner_is_local = None;
             g.state.match_elapsed_ms = 0;
             g.state.return_countdown_ms = 0;
-            g.state.status_message = format!("Đã kết nối tới {target}! Bấm Sẵn sàng để đấu.");
+            g.state.status_message = format!("Đã kết nối tới {target}! Chờ bắt đầu hoặc Giao dịch.");
         }
 
         Self::attach_stream(Arc::clone(&self.inner), stream, target);
@@ -526,20 +903,61 @@ impl LanPvpManager {
         let (read_half, mut write_half) = stream.into_split();
         let (tx, mut rx) = mpsc::unbounded_channel::<LanWireMessage>();
 
-        let local_hello = if let Ok(mut g) = inner_arc.lock() {
-            g.tx_out = Some(tx.clone());
+        let (peer_id, local_hello, mode_info_opt) = if let Ok(mut g) = inner_arc.lock() {
+            let pid = g.next_peer_id;
+            g.next_peer_id += 1;
+            if g.tx_out.is_none() {
+                g.tx_out = Some(tx.clone());
+            }
+            g.peers.insert(
+                pid,
+                PeerConn {
+                    tx: tx.clone(),
+                    profile: None,
+                    snapshot: None,
+                },
+            );
             if g.state.phase == LanPvpPhase::Hosting {
                 g.state.phase = LanPvpPhase::Connected;
-                g.state.status_message =
-                    format!("Đối thủ ({peer_label}) đã vào phòng! Bấm Sẵn sàng.");
+                if g.state.mode == LanRoomMode::Coop {
+                    g.state.status_message = format!(
+                        "Đồng đội ({peer_label}) đã vào tổ đội ({}/4)! Host có thể Bắt đầu Hầm Ngục.",
+                        1 + g.peers.len()
+                    );
+                } else {
+                    g.state.status_message =
+                        format!("Đối thủ ({peer_label}) đã vào phòng! Bấm Sẵn sàng.");
+                }
             }
-            g.local_profile.clone()
+            let mode_msg = if g.state.is_host {
+                let mut members = Vec::new();
+                if let Some(ref lf) = g.state.local_fighter {
+                    members.push(lf.clone());
+                }
+                for p in g.peers.values() {
+                    if let Some(ref s) = p.snapshot {
+                        members.push(s.clone());
+                    }
+                }
+                Some(LanWireMessage::RoomModeInfo {
+                    mode: g.state.mode,
+                    coop_kind: g.state.coop_kind,
+                    coop_tier: g.state.coop_tier,
+                    party_members: members,
+                })
+            } else {
+                None
+            };
+            (pid, g.local_profile.clone(), mode_msg)
         } else {
-            None
+            return;
         };
 
         if let Some(prof) = local_hello {
             let _ = tx.send(LanWireMessage::Hello { profile: prof });
+        }
+        if let Some(mode_msg) = mode_info_opt {
+            let _ = tx.send(mode_msg);
         }
 
         // Writer task
@@ -564,9 +982,21 @@ impl LanPvpManager {
                 match reader.read_line(&mut line).await {
                     Ok(0) | Err(_) => {
                         if let Ok(mut g) = read_inner.lock() {
-                            if g.state.phase != LanPvpPhase::Idle {
+                            g.peers.remove(&peer_id);
+                            if g.state.mode == LanRoomMode::Coop && g.state.is_host {
+                                Self::rebuild_coop_peers_locked(&mut g);
+                                if g.peers.is_empty() && g.state.phase == LanPvpPhase::Connected {
+                                    g.state.phase = LanPvpPhase::Hosting;
+                                }
+                                g.state.status_message = format!(
+                                    "1 thành viên đã rời tổ đội (còn {}/4).",
+                                    1 + g.peers.len()
+                                );
+                            } else if g.state.phase != LanPvpPhase::Idle && !g.state.is_ghost_match {
                                 g.state.phase = LanPvpPhase::Idle;
                                 g.state.opponent = None;
+                                g.state.coop_peers.clear();
+                                g.state.trade = LanTradeState::default();
                                 g.state.local_ready = false;
                                 g.state.peer_ready = false;
                                 g.state.status_message = "Đối thủ đã ngắt kết nối LAN.".to_string();
@@ -581,7 +1011,7 @@ impl LanPvpManager {
                             continue;
                         }
                         if let Ok(msg) = serde_json::from_str::<LanWireMessage>(trimmed) {
-                            Self::handle_incoming(&read_inner, msg);
+                            Self::handle_incoming(&read_inner, peer_id, msg);
                         }
                     }
                 }
@@ -594,22 +1024,82 @@ impl LanPvpManager {
         }
     }
 
-    fn handle_incoming(inner_arc: &Arc<Mutex<LanInner>>, msg: LanWireMessage) {
+    fn handle_incoming(inner_arc: &Arc<Mutex<LanInner>>, peer_id: u64, msg: LanWireMessage) {
         let Ok(mut g) = inner_arc.lock() else {
             return;
         };
         match msg {
             LanWireMessage::Hello { profile } => {
-                let opp_x = if g.state.is_host { 760.0 } else { 260.0 };
+                let opp_x = if g.state.is_host {
+                    680.0 + ((peer_id % 3) as f32) * 55.0
+                } else {
+                    260.0
+                };
                 let opp_face = if g.state.is_host {
                     Facing::Left
                 } else {
                     Facing::Right
                 };
-                g.state.opponent = Some(profile.to_snapshot(opp_x, opp_face, g.state.peer_ready));
-                g.state.status_message =
-                    format!("Đã kết nối với {} (Lv.{})! Bấm Sẵn sàng.", profile.name, profile.level);
-                g.remote_profile = Some(profile);
+                let snap = profile.to_snapshot(opp_x, opp_face, g.state.peer_ready);
+                if let Some(p) = g.peers.get_mut(&peer_id) {
+                    p.profile = Some(profile.clone());
+                    p.snapshot = Some(snap.clone());
+                }
+                if g.state.mode == LanRoomMode::Coop {
+                    Self::rebuild_coop_peers_locked(&mut g);
+                    g.state.status_message = format!(
+                        "Tổ đội Co-op T{} ({}/4 • Boss HP ×{:.1}) — {} đã tham gia!",
+                        g.state.coop_tier,
+                        1 + g.state.coop_peers.len(),
+                        g.state.coop_boss_hp_scale,
+                        profile.name
+                    );
+                    // Broadcast updated member roster to all teammates if host
+                    if g.state.is_host {
+                        let mut members = Vec::new();
+                        if let Some(ref lf) = g.state.local_fighter {
+                            members.push(lf.clone());
+                        }
+                        members.extend(g.state.coop_peers.clone());
+                        let info = LanWireMessage::RoomModeInfo {
+                            mode: LanRoomMode::Coop,
+                            coop_kind: g.state.coop_kind,
+                            coop_tier: g.state.coop_tier,
+                            party_members: members,
+                        };
+                        Self::broadcast_all(&g, &info, None);
+                    }
+                } else {
+                    g.state.opponent = Some(snap);
+                    g.state.status_message = format!(
+                        "Đã kết nối với {} (Lv.{})! Bấm Sẵn sàng hoặc mở Giao Dịch.",
+                        profile.name, profile.level
+                    );
+                    g.remote_profile = Some(profile);
+                }
+            }
+            LanWireMessage::RoomModeInfo {
+                mode,
+                coop_kind,
+                coop_tier,
+                party_members,
+            } => {
+                g.state.mode = mode;
+                g.state.coop_kind = coop_kind;
+                g.state.coop_tier = coop_tier;
+                if mode == LanRoomMode::Coop {
+                    let my_name = g.local_profile.as_ref().map(|p| p.name.as_str()).unwrap_or("");
+                    g.state.coop_peers = party_members
+                        .into_iter()
+                        .filter(|m| m.name != my_name)
+                        .collect();
+                    let total = 1 + g.state.coop_peers.len();
+                    g.state.coop_boss_hp_scale = 1.0 + 0.70 * ((total.saturating_sub(1)) as f32);
+                    g.state.status_message = format!(
+                        "Đã vào tổ đội Co-op T{coop_tier} ({total}/4 • Boss HP ×{:.1})! Chờ Host bắt đầu.",
+                        g.state.coop_boss_hp_scale
+                    );
+                }
             }
             LanWireMessage::Ready { ready } => {
                 g.state.peer_ready = ready;
@@ -617,6 +1107,7 @@ impl LanPvpManager {
                     opp.ready = ready;
                 }
                 if g.state.is_host
+                    && g.state.mode == LanRoomMode::Pvp
                     && g.state.phase == LanPvpPhase::Connected
                     && g.state.local_ready
                     && g.state.peer_ready
@@ -633,6 +1124,133 @@ impl LanPvpManager {
                 {
                     Self::begin_match_locked(&mut g, 1280.0);
                 }
+            }
+            LanWireMessage::CoopStart {
+                kind,
+                tier,
+                party_size,
+            } => {
+                g.state.mode = LanRoomMode::Coop;
+                g.state.coop_kind = Some(kind);
+                g.state.coop_tier = tier;
+                g.state.phase = LanPvpPhase::InMatch;
+                g.state.coop_boss_hp_scale =
+                    1.0 + 0.70 * ((party_size.saturating_sub(1)) as f32);
+                g.pending_coop_start = Some((kind, tier, party_size as usize));
+                g.state.status_message = format!(
+                    "⚔ TỔ ĐỘI CO-OP ({party_size} người) ĐANG ĐÁNH HẦM NGỤC T{tier}!"
+                );
+            }
+            LanWireMessage::CoopPeerTick {
+                sender_name,
+                x,
+                facing,
+                anim_state,
+                hp,
+                max_hp,
+                boss_damage,
+                skill_vfx,
+            } => {
+                // Relay to other clients if we are the Co-op Host
+                if g.state.is_host {
+                    let relay = LanWireMessage::CoopPeerTick {
+                        sender_name: sender_name.clone(),
+                        x,
+                        facing,
+                        anim_state,
+                        hp,
+                        max_hp,
+                        boss_damage,
+                        skill_vfx: skill_vfx.clone(),
+                    };
+                    Self::broadcast_all(&g, &relay, Some(peer_id));
+                }
+                if let Some(peer) = g.peers.get_mut(&peer_id) {
+                    if let Some(ref mut s) = peer.snapshot {
+                        s.x = x;
+                        s.facing = facing;
+                        s.anim_state = anim_state;
+                        s.hp = hp;
+                        s.max_hp = max_hp.max(1);
+                    }
+                }
+                if let Some(cp) = g
+                    .state
+                    .coop_peers
+                    .iter_mut()
+                    .find(|p| p.name == sender_name)
+                {
+                    cp.x = x;
+                    cp.facing = facing;
+                    cp.anim_state = anim_state;
+                    cp.hp = hp;
+                    cp.max_hp = max_hp.max(1);
+                }
+                if boss_damage > 0 {
+                    g.pending_coop_damage.push((boss_damage, x));
+                }
+                if let Some(vfx) = skill_vfx {
+                    g.pending_events.push(CombatEvent::SkillCast {
+                        skill_id: "coop_peer".to_string(),
+                        vfx_type: vfx,
+                        caster_x: x,
+                        target_x: x + if facing == Facing::Right { 80.0 } else { -80.0 },
+                        is_ultimate: false,
+                        label: sender_name,
+                    });
+                }
+            }
+            LanWireMessage::TradeOpen { sender_name } => {
+                g.state.trade = LanTradeState {
+                    active: true,
+                    peer_id: Some(peer_id),
+                    peer_name: sender_name.clone(),
+                    status: format!("🤝 {sender_name} đã mở khung Giao Dịch!"),
+                    ..LanTradeState::default()
+                };
+            }
+            LanWireMessage::TradeOffer { items, gold } => {
+                g.state.trade.active = true;
+                g.state.trade.peer_items = items;
+                g.state.trade.peer_gold = gold;
+                // Any offer edit resets both lock & confirm for anti-scam safety
+                g.state.trade.local_locked = false;
+                g.state.trade.local_confirmed = false;
+                g.state.trade.peer_locked = false;
+                g.state.trade.peer_confirmed = false;
+                g.state.trade.status =
+                    "Đối tác vừa cập nhật vật phẩm/Vàng. Hãy kiểm tra và bấm [Khóa].".to_string();
+            }
+            LanWireMessage::TradeLock { locked } => {
+                g.state.trade.peer_locked = locked;
+                if !locked {
+                    g.state.trade.peer_confirmed = false;
+                    g.state.trade.local_confirmed = false;
+                }
+                g.state.trade.status = if locked {
+                    "🔒 Đối tác đã Khóa giao dịch.".to_string()
+                } else {
+                    "🔓 Đối tác đã mở khóa để chỉnh sửa.".to_string()
+                };
+            }
+            LanWireMessage::TradeConfirm { confirmed } => {
+                g.state.trade.peer_confirmed = confirmed;
+                if g.state.trade.local_locked
+                    && g.state.trade.peer_locked
+                    && g.state.trade.local_confirmed
+                    && g.state.trade.peer_confirmed
+                {
+                    Self::queue_trade_commit_locked(&mut g);
+                } else if confirmed {
+                    g.state.trade.status =
+                        "✅ Đối tác đã Xác nhận! Bấm [Xác nhận] để hoàn tất.".to_string();
+                }
+            }
+            LanWireMessage::TradeCancel => {
+                g.state.trade = LanTradeState {
+                    status: "❌ Giao dịch đã bị hủy.".to_string(),
+                    ..LanTradeState::default()
+                };
             }
             LanWireMessage::StateSync {
                 x,
@@ -679,7 +1297,6 @@ impl LanPvpManager {
                         is_player_hit: true,
                         from_click: false,
                     });
-                    // Mythic PvpThorns: reflect 30% incoming PvP damage right back at the opponent!
                     if has_thorns && !local_dead {
                         let thorns_dmg = ((damage_dealt as f32) * 0.30).round().max(2.0) as i32;
                         g.pending_damage_to_send += thorns_dmg;
@@ -721,14 +1338,240 @@ impl LanPvpManager {
                 }
             }
             LanWireMessage::Leave => {
-                g.state.phase = LanPvpPhase::Idle;
-                g.state.opponent = None;
-                g.state.local_ready = false;
-                g.state.peer_ready = false;
-                g.state.status_message = "Đối thủ đã rời phòng LAN.".to_string();
-                Self::abort_tasks(&mut g);
+                g.peers.remove(&peer_id);
+                if g.state.mode == LanRoomMode::Coop && g.state.is_host {
+                    Self::rebuild_coop_peers_locked(&mut g);
+                    g.state.status_message = "1 thành viên đã rời tổ đội.".to_string();
+                } else {
+                    g.state.phase = LanPvpPhase::Idle;
+                    g.state.opponent = None;
+                    g.state.coop_peers.clear();
+                    g.state.trade = LanTradeState::default();
+                    g.state.local_ready = false;
+                    g.state.peer_ready = false;
+                    g.state.status_message = "Đối thủ đã rời phòng LAN.".to_string();
+                    Self::abort_tasks(&mut g);
+                }
             }
         }
+    }
+
+    fn queue_trade_commit_locked(g: &mut LanInner) {
+        let outgoing_ids: Vec<String> = g
+            .state
+            .trade
+            .local_items
+            .iter()
+            .map(|i| i.instance_id.clone())
+            .collect();
+        let outgoing_gold = g.state.trade.local_gold;
+        let incoming_items = std::mem::take(&mut g.state.trade.peer_items);
+        let incoming_gold = g.state.trade.peer_gold;
+        g.pending_trade_commit = Some(PendingTradeCommit {
+            outgoing_ids,
+            outgoing_gold,
+            incoming_items,
+            incoming_gold,
+        });
+        g.state.trade = LanTradeState {
+            active: false,
+            status: "🤝 Đang hoàn tất & lưu giao dịch...".to_string(),
+            ..LanTradeState::default()
+        };
+    }
+
+    // ========================================================================
+    // V7.0 Co-op Dungeon Control & Tick Sync
+    // ========================================================================
+
+    pub fn start_coop_dungeon(&self) -> Result<(LanPvpState, DungeonKind, u8, usize), String> {
+        let mut g = self.inner.lock().map_err(|_| "LAN lock poisoned")?;
+        if g.state.mode != LanRoomMode::Coop || !g.state.is_host {
+            return Err("Chỉ Chủ phòng Co-op mới có thể bắt đầu Hầm Ngục Tổ Đội!".to_string());
+        }
+        let kind = g.state.coop_kind.unwrap_or(DungeonKind::BossRush);
+        let tier = g.state.coop_tier.clamp(1, 5);
+        let party_size = (1 + g.peers.len()).clamp(1, 4);
+        g.state.phase = LanPvpPhase::InMatch;
+        g.state.coop_boss_hp_scale = 1.0 + 0.70 * ((party_size.saturating_sub(1)) as f32);
+        g.state.status_message = format!(
+            "⚔ TỔ ĐỘI CO-OP ({party_size} người) ĐANG ĐÁNH HẦM NGỤC T{tier}!"
+        );
+        let msg = LanWireMessage::CoopStart {
+            kind,
+            tier,
+            party_size: party_size as u8,
+        };
+        Self::broadcast_all(&g, &msg, None);
+        Ok((g.state.clone(), kind, tier, party_size))
+    }
+
+    pub fn tick_coop_sync(
+        &self,
+        dt_ms: u32,
+        sender_name: &str,
+        x: f32,
+        facing: Facing,
+        anim_state: HeroAnimState,
+        hp: i32,
+        max_hp: i32,
+        boss_damage: i32,
+        skill_vfx: Option<String>,
+    ) {
+        let Ok(mut g) = self.inner.lock() else {
+            return;
+        };
+        if g.state.mode != LanRoomMode::Coop || g.state.phase != LanPvpPhase::InMatch {
+            return;
+        }
+        g.coop_sync_accum_ms = g.coop_sync_accum_ms.saturating_add(dt_ms);
+        if g.coop_sync_accum_ms < PVP_SYNC_INTERVAL_MS && boss_damage == 0 {
+            return;
+        }
+        g.coop_sync_accum_ms = 0;
+        let msg = LanWireMessage::CoopPeerTick {
+            sender_name: sender_name.to_string(),
+            x,
+            facing,
+            anim_state,
+            hp,
+            max_hp,
+            boss_damage,
+            skill_vfx,
+        };
+        Self::broadcast_all(&g, &msg, None);
+    }
+
+    // ========================================================================
+    // V7.0 Safe 2-Player LAN Trade Controls
+    // ========================================================================
+
+    pub fn trade_open(&self) -> Result<LanPvpState, String> {
+        let mut g = self.inner.lock().map_err(|_| "LAN lock poisoned")?;
+        if g.tx_out.is_none() && g.peers.is_empty() {
+            return Err("Cần kết nối phòng LAN với người chơi khác để mở Giao Dịch!".to_string());
+        }
+        let sender_name = g
+            .local_profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Người chơi".to_string());
+        let peer_name = g
+            .state
+            .opponent
+            .as_ref()
+            .map(|o| o.name.clone())
+            .or_else(|| g.state.coop_peers.first().map(|p| p.name.clone()))
+            .unwrap_or_else(|| "Đối tác LAN".to_string());
+        g.state.trade = LanTradeState {
+            active: true,
+            peer_name,
+            status: "🤝 Đã mở khung Giao Dịch! Thêm đồ/Vàng rồi bấm [Khóa].".to_string(),
+            ..LanTradeState::default()
+        };
+        Self::broadcast_all(&g, &LanWireMessage::TradeOpen { sender_name }, None);
+        Ok(g.state.clone())
+    }
+
+    pub fn trade_set_offer(
+        &self,
+        items: Vec<InventoryItem>,
+        gold: u64,
+    ) -> Result<LanPvpState, String> {
+        let mut g = self.inner.lock().map_err(|_| "LAN lock poisoned")?;
+        if !g.state.trade.active {
+            return Err("Khung Giao Dịch chưa được mở!".to_string());
+        }
+        g.state.trade.local_items = items.clone();
+        g.state.trade.local_gold = gold;
+        g.state.trade.local_locked = false;
+        g.state.trade.local_confirmed = false;
+        g.state.trade.peer_locked = false;
+        g.state.trade.peer_confirmed = false;
+        g.state.trade.status = "Đã cập nhật đề nghị giao dịch. Bấm [Khóa] khi sẵn sàng.".to_string();
+        Self::broadcast_all(&g, &LanWireMessage::TradeOffer { items, gold }, None);
+        Ok(g.state.clone())
+    }
+
+    pub fn trade_set_lock(&self, locked: bool) -> Result<LanPvpState, String> {
+        let mut g = self.inner.lock().map_err(|_| "LAN lock poisoned")?;
+        if !g.state.trade.active {
+            return Err("Khung Giao Dịch chưa được mở!".to_string());
+        }
+        g.state.trade.local_locked = locked;
+        if !locked {
+            g.state.trade.local_confirmed = false;
+            g.state.trade.peer_confirmed = false;
+        }
+        g.state.trade.status = if locked {
+            "🔒 Bạn đã Khóa giao dịch. Chờ cả 2 khóa để bấm [Xác nhận].".to_string()
+        } else {
+            "🔓 Bạn đã mở khóa để chỉnh sửa.".to_string()
+        };
+        Self::broadcast_all(&g, &LanWireMessage::TradeLock { locked }, None);
+        Ok(g.state.clone())
+    }
+
+    pub fn trade_confirm(&self) -> Result<LanPvpState, String> {
+        let mut g = self.inner.lock().map_err(|_| "LAN lock poisoned")?;
+        if !g.state.trade.active {
+            return Err("Khung Giao Dịch chưa được mở!".to_string());
+        }
+        if !g.state.trade.local_locked || !g.state.trade.peer_locked {
+            return Err("Cả 2 người chơi phải bấm [Khóa] trước khi [Xác nhận]!".to_string());
+        }
+        g.state.trade.local_confirmed = true;
+        Self::broadcast_all(&g, &LanWireMessage::TradeConfirm { confirmed: true }, None);
+        if g.state.trade.peer_confirmed {
+            Self::queue_trade_commit_locked(&mut g);
+        } else {
+            g.state.trade.status = "✅ Bạn đã Xác nhận! Đang chờ đối tác xác nhận...".to_string();
+        }
+        Ok(g.state.clone())
+    }
+
+    pub fn trade_cancel(&self) -> LanPvpState {
+        if let Ok(mut g) = self.inner.lock() {
+            Self::broadcast_all(&g, &LanWireMessage::TradeCancel, None);
+            g.state.trade = LanTradeState {
+                status: "❌ Đã hủy giao dịch.".to_string(),
+                ..LanTradeState::default()
+            };
+            g.state.clone()
+        } else {
+            LanPvpState::default()
+        }
+    }
+
+    // ========================================================================
+    // V7.0 Offline Ghost PvP (1v1 AI Duel via Base64 Code)
+    // ========================================================================
+
+    pub fn start_ghost_duel(
+        &self,
+        local_profile: FighterProfile,
+        ghost_code: &str,
+        playfield_width: f32,
+    ) -> Result<LanPvpState, String> {
+        let ghost_profile = decode_ghost_code(ghost_code)?;
+        let mut g = self.inner.lock().map_err(|_| "LAN lock poisoned")?;
+        Self::abort_tasks(&mut g);
+        g.local_profile = Some(local_profile);
+        g.remote_profile = Some(ghost_profile.clone());
+        g.state.mode = LanRoomMode::Pvp;
+        g.state.is_host = true;
+        g.state.is_ghost_match = true;
+        g.state.local_ready = true;
+        g.state.peer_ready = true;
+        g.ghost_attack_cd_ms = 550;
+        g.ghost_anim_ms = 0;
+        g.ghost_skill_cd_ms = 1900;
+        Self::begin_match_locked(&mut g, playfield_width);
+        g.state.status_message = format!(
+            "👻 ĐẤU BÓNG MA 1v1: {} (Lv.{} • R{})!",
+            ghost_profile.name, ghost_profile.level, ghost_profile.rebirth_count
+        );
+        Ok(g.state.clone())
     }
 
     fn begin_match_locked(g: &mut LanInner, playfield_width: f32) {
@@ -752,16 +1595,25 @@ impl LanPvpManager {
         g.state.winner_is_local = None;
         g.state.match_elapsed_ms = 0;
         g.state.return_countdown_ms = 0;
-        g.state.status_message = "⚔ TRẬN ĐẤU 1v1 LAN ĐANG DIỄN RA!".to_string();
+        g.state.status_message = "⚔ TRẬN ĐẤU 1v1 ĐANG DIỄN RA!".to_string();
         g.attack_cd_ms = 400;
         g.skill_cd_ms = 1400;
         g.sync_accum_ms = 0;
         g.pending_damage_to_send = 0;
         g.pending_vfx_to_send = None;
+        let label = if g.state.is_ghost_match {
+            "👻 ĐẤU BÓNG MA 1v1 BẮT ĐẦU! (2.5x HP • 35% DMG)".to_string()
+        } else {
+            "⚔ PVP LAN 1v1 BẮT ĐẦU! (2.5x HP • 35% DMG)".to_string()
+        };
         g.pending_events.push(CombatEvent::QuestBanner {
             x: w * 0.5,
-            label: "⚔ PVP LAN 1v1 BẮT ĐẦU! (2.5x HP • 35% DMG)".to_string(),
-            color: "#f43f5e".to_string(),
+            label,
+            color: if g.state.is_ghost_match {
+                "#e879f9".to_string()
+            } else {
+                "#f43f5e".to_string()
+            },
         });
     }
 
@@ -771,20 +1623,32 @@ impl LanPvpManager {
         g.state.local_ready = false;
         g.state.peer_ready = false;
         g.state.return_countdown_ms = PVP_RETURN_DELAY_MS;
-        g.pending_match_reward = Some(local_won);
+        if g.state.is_ghost_match {
+            g.pending_ghost_reward = Some(local_won);
+        } else {
+            g.pending_match_reward = Some(local_won);
+        }
         let lx = g.state.local_fighter.as_ref().map(|f| f.x).unwrap_or(320.0);
         if local_won {
-            g.state.status_message = "🏆 CHIẾN THẮNG! (+Vàng & +1 Chìa Khóa Hầm Ngục)".to_string();
+            g.state.status_message = if g.state.is_ghost_match {
+                "👻 CHIẾN THẮNG BÓNG MA! (+Vàng & +12 Điểm Vinh Quang)".to_string()
+            } else {
+                "🏆 CHIẾN THẮNG! (+Vàng & +1 Chìa Khóa Hầm Ngục)".to_string()
+            };
             g.pending_events.push(CombatEvent::QuestBanner {
                 x: lx,
-                label: "🏆 CHIẾN THẮNG PVP LAN!".to_string(),
+                label: if g.state.is_ghost_match {
+                    "👻 CHIẾN THẮNG BÓNG MA!".to_string()
+                } else {
+                    "🏆 CHIẾN THẮNG PVP LAN!".to_string()
+                },
                 color: "#facc15".to_string(),
             });
         } else {
             g.state.status_message = "💀 THẤT BẠI! Tự động quay về PvE...".to_string();
             g.pending_events.push(CombatEvent::QuestBanner {
                 x: lx,
-                label: "💀 THẤT BẠI PVP LAN!".to_string(),
+                label: "💀 THẤT BẠI!".to_string(),
                 color: "#f43f5e".to_string(),
             });
         }
@@ -815,16 +1679,18 @@ impl LanPvpManager {
 
     pub fn leave_room(&self) -> LanPvpState {
         if let Ok(mut g) = self.inner.lock() {
-            if let Some(ref tx) = g.tx_out {
-                let _ = tx.send(LanWireMessage::Leave);
-            }
+            Self::broadcast_all(&g, &LanWireMessage::Leave, None);
             Self::abort_tasks(&mut g);
             g.state.phase = LanPvpPhase::Idle;
+            g.state.mode = LanRoomMode::Pvp;
             g.state.is_host = false;
+            g.state.is_ghost_match = false;
             g.state.local_ready = false;
             g.state.peer_ready = false;
             g.state.local_fighter = None;
             g.state.opponent = None;
+            g.state.coop_peers.clear();
+            g.state.trade = LanTradeState::default();
             g.state.winner_is_local = None;
             g.state.match_elapsed_ms = 0;
             g.state.return_countdown_ms = 0;
@@ -835,7 +1701,7 @@ impl LanPvpManager {
         }
     }
 
-    /// Simulates the local fighter during a 1v1 LAN PvP match on the Taskbar and syncs at 20Hz.
+    /// Simulates the local fighter (and Ghost AI opponent if in Ghost PvP) during 1v1 on the Taskbar.
     pub fn tick_duel(
         &self,
         dt_ms: u32,
@@ -852,8 +1718,12 @@ impl LanPvpManager {
                 g.state.return_countdown_ms -= dt_ms;
             } else {
                 g.state.return_countdown_ms = 0;
-                // Automatically transition back to Connected lobby (or Idle if peer left) so PvE resumes!
-                if g.tx_out.is_some() {
+                if g.state.is_ghost_match {
+                    g.state.phase = LanPvpPhase::Idle;
+                    g.state.is_ghost_match = false;
+                    g.state.opponent = None;
+                    g.state.status_message = "Đã kết thúc Đấu Bóng Ma, quay về PvE.".to_string();
+                } else if g.tx_out.is_some() {
                     g.state.phase = LanPvpPhase::Connected;
                     g.state.status_message =
                         "Đã quay lại PvE! Bấm Sẵn sàng để tái đấu LAN.".to_string();
@@ -864,7 +1734,7 @@ impl LanPvpManager {
             return;
         }
 
-        if g.state.phase != LanPvpPhase::InMatch {
+        if g.state.phase != LanPvpPhase::InMatch || g.state.mode != LanRoomMode::Pvp {
             return;
         }
 
@@ -899,7 +1769,6 @@ impl LanPvpManager {
             } else if inner.skill_cd_ms == 0
                 && (!active_skills.is_empty() || (lf.rage >= 100.0 && ultimate_skill.is_some()))
             {
-                // Cast Ultimate at 100 Rage, otherwise rotate through equipped active skills
                 let mut rng = rand::thread_rng();
                 let (chosen_skill, is_ult) = if lf.rage >= 100.0 && ultimate_skill.is_some() {
                     lf.rage = 0.0;
@@ -965,10 +1834,15 @@ impl LanPvpManager {
 
         if dealt_now > 0 {
             let local_x = g.state.local_fighter.as_ref().map(|f| f.x).unwrap_or(280.0);
+            let is_ghost = g.state.is_ghost_match;
             g.pending_damage_to_send += dealt_now;
             g.pending_crit_to_send |= crit_now;
+            let mut ghost_dead = false;
             if let Some(ref mut opp) = g.state.opponent {
                 opp.hp = (opp.hp - dealt_now).max(0);
+                if is_ghost && opp.hp == 0 {
+                    ghost_dead = true;
+                }
             }
             g.pending_events.push(CombatEvent::Damage {
                 target_uid: None,
@@ -989,6 +1863,137 @@ impl LanPvpManager {
                     label: label.clone(),
                 });
             }
+            if ghost_dead {
+                Self::finish_match_locked(&mut g, true);
+                return;
+            }
+        }
+
+        // V7.0 Offline Ghost AI Simulation (mirrors opponent movement, skills & ultimates)
+        if g.state.is_ghost_match {
+            let inner = &mut *g;
+            inner.ghost_attack_cd_ms = inner.ghost_attack_cd_ms.saturating_sub(dt_ms);
+            inner.ghost_anim_ms = inner.ghost_anim_ms.saturating_sub(dt_ms);
+            inner.ghost_skill_cd_ms = inner.ghost_skill_cd_ms.saturating_sub(dt_ms);
+
+            let local_x = inner.state.local_fighter.as_ref().map(|f| f.x).unwrap_or(280.0);
+            let local_hp_ratio = inner
+                .state
+                .local_fighter
+                .as_ref()
+                .map(|f| (f.hp.max(0) as f32) / (f.max_hp.max(1) as f32))
+                .unwrap_or(1.0);
+            let max_x = (playfield_width - 56.0).max(200.0);
+            let dt_sec = dt_ms as f32 / 1000.0;
+
+            let mut ghost_dmg = 0;
+            let mut ghost_crit = false;
+            let mut ghost_vfx: Option<(String, String, bool)> = None;
+            let mut ghost_x_now = opp_x;
+
+            if let Some(ref mut opp) = inner.state.opponent {
+                let dx = local_x - opp.x;
+                opp.facing = if dx >= 0.0 { Facing::Right } else { Facing::Left };
+                let dist = dx.abs();
+                if dist > remote_prof.attack_range {
+                    opp.x = (opp.x + dx.signum() * 82.0 * remote_prof.speed * dt_sec)
+                        .clamp(56.0, max_x);
+                    opp.anim_state = HeroAnimState::Run;
+                } else if inner.ghost_skill_cd_ms == 0 {
+                    let mut rng = rand::thread_rng();
+                    let is_ult = opp.rage >= 100.0;
+                    if is_ult {
+                        opp.rage = 0.0;
+                    } else {
+                        opp.rage = (opp.rage + 18.0).min(100.0);
+                    }
+                    let mult = if is_ult { 2.1 } else { 1.35 };
+                    ghost_crit = rng.gen::<f32>() < remote_prof.crit_rate;
+                    ghost_dmg = compute_pvp_damage_v6(
+                        &remote_prof,
+                        local_prof.def,
+                        local_prof.element,
+                        local_prof.pvp_crit_resist,
+                        local_hp_ratio,
+                        mult,
+                        remote_prof.element,
+                        ghost_crit,
+                    );
+                    opp.anim_state = HeroAnimState::Attack;
+                    inner.ghost_anim_ms = 320;
+                    inner.ghost_skill_cd_ms = 2500;
+                    inner.ghost_attack_cd_ms = 750;
+                    let vfx = match remote_prof.class_id.as_str() {
+                        "archer" => if is_ult { "arrow_rain" } else { "arrow" },
+                        "mage" => if is_ult { "meteor" } else { "fireball" },
+                        "assassin" => if is_ult { "shadow_dance" } else { "shadow_step" },
+                        "summoner" => if is_ult { "golem_ritual" } else { "lightning" },
+                        _ => if is_ult { "holy_blade" } else { "slash" },
+                    };
+                    ghost_vfx = Some((
+                        vfx.to_string(),
+                        if is_ult {
+                            "👻 Tuyệt Kỹ Bóng Ma".to_string()
+                        } else {
+                            "👻 Chiêu Bóng Ma".to_string()
+                        },
+                        is_ult,
+                    ));
+                } else if inner.ghost_attack_cd_ms == 0 {
+                    let mut rng = rand::thread_rng();
+                    ghost_crit = rng.gen::<f32>() < remote_prof.crit_rate;
+                    ghost_dmg = compute_pvp_damage_v6(
+                        &remote_prof,
+                        local_prof.def,
+                        local_prof.element,
+                        local_prof.pvp_crit_resist,
+                        local_hp_ratio,
+                        1.0,
+                        remote_prof.element,
+                        ghost_crit,
+                    );
+                    opp.rage = (opp.rage + 10.0).min(100.0);
+                    opp.anim_state = HeroAnimState::Attack;
+                    inner.ghost_anim_ms = 280;
+                    inner.ghost_attack_cd_ms =
+                        (820.0 / remote_prof.speed).round().clamp(380.0, 1200.0) as u32;
+                } else if inner.ghost_anim_ms == 0 {
+                    opp.anim_state = HeroAnimState::Idle;
+                }
+                ghost_x_now = opp.x;
+            }
+
+            if ghost_dmg > 0 {
+                let mut local_dead = false;
+                if let Some(ref mut lf) = g.state.local_fighter {
+                    lf.hp = (lf.hp - ghost_dmg).max(0);
+                    if lf.hp == 0 {
+                        local_dead = true;
+                    }
+                }
+                g.pending_events.push(CombatEvent::Damage {
+                    target_uid: None,
+                    x: local_x,
+                    amount: ghost_dmg,
+                    is_crit: ghost_crit,
+                    is_player_hit: true,
+                    from_click: false,
+                });
+                if let Some((vfx, label, is_ult)) = ghost_vfx {
+                    g.pending_events.push(CombatEvent::SkillCast {
+                        skill_id: "ghost_skill".to_string(),
+                        vfx_type: vfx,
+                        caster_x: ghost_x_now,
+                        target_x: local_x,
+                        is_ultimate: is_ult,
+                        label,
+                    });
+                }
+                if local_dead {
+                    Self::finish_match_locked(&mut g, false);
+                }
+            }
+            return;
         }
 
         // Send 20Hz StateSync over TCP (every 50ms)

@@ -1,0 +1,156 @@
+[
+  {
+    "id": "slime_slayer",
+    "name": "Khắc Tinh Quái Vật",
+    "color": "#4ade80",
+    "description": "Tiêu diệt tổng cộng 50 quái vật trên thanh Taskbar.",
+    "condition_kind": "total_kills",
+    "condition_target": 50,
+    "bonus_kind": "atk_pct",
+    "bonus_value": 0.05,
+    "bonus_label": "+5% ATK"
+  },
+  {
+    "id": "dragon_slayer",
+    "name": "Kẻ Diệt Rồng",
+    "color": "#fb923c",
+    "description": "Đánh bại ít nhất 5 Boss Thế Giới hoặc Boss Hầm Ngục.",
+    "condition_kind": "boss_kills",
+    "condition_target": 5,
+    "bonus_kind": "atk_pct",
+    "bonus_value": 0.08,
+    "bonus_label": "+8% ATK"
+  },
+  {
+    "id": "hell_conqueror",
+    "name": "Chinh Phục Địa Ngục",
+    "color": "#ef4444",
+    "description": "Vượt thành công Hầm Ngục Tier V (Địa Ngục).",
+    "condition_kind": "tier5_clears",
+    "condition_target": 1,
+    "bonus_kind": "all_stats_pct",
+    "bonus_value": 0.12,
+    "bonus_label": "+12% Toàn Chỉ Số"
+  },
+  {
+    "id": "lan_unbeaten",
+    "name": "Bất Bại LAN",
+    "color": "#f43f5e",
+    "description": "Giành 5 chiến thắng trong Đấu Trường PvP LAN.",
+    "condition_kind": "pvp_wins",
+    "condition_target": 5,
+    "bonus_kind": "pvp_armor_pen",
+    "bonus_value": 0.10,
+    "bonus_label": "+10% Xuyên Giáp PvP"
+  },
+  {
+    "id": "mythic_hunter",
+    "name": "Thợ Săn Thần Thoại",
+    "color": "#dc2626",
+    "description": "Sở hữu ít nhất 1 trang bị phẩm chất Thần Thoại (Mythic).",
+    "condition_kind": "has_mythic",
+    "condition_target": 1,
+    "bonus_kind": "magic_find",
+    "bonus_value": 0.15,
+    "bonus_label": "+15% Magic Find"
+  },
+  {
+    "id": "taskbar_tycoon",
+    "name": "Tỷ Phú Taskbar",
+    "color": "#facc15",
+    "description": "Sở hữu từ 50.000 Vàng trở lên.",
+    "condition_kind": "gold_held",
+    "condition_target": 50000,
+    "bonus_kind": "gold_find",
+    "bonus_value": 0.15,
+    "bonus_label": "+15% Vàng rơi"
+  },
+  {
+    "id": "reborn_legend",
+    "name": "Huyền Thoại Trọng Sinh",
+    "color": "#c084fc",
+    "description": "Thực hiện Trọng Sinh lần đầu tiên.",
+    "condition_kind": "rebirth_count",
+    "condition_target": 1,
+    "bonus_kind": "hp_pct",
+    "bonus_value": 0.10,
+    "bonus_label": "+10% HP"
+  },
+  {
+    "id": "ascended_master",
+    "name": "Bậc Thầy Thăng Hoa",
+    "color": "#38bdf8",
+    "description": "Thăng cấp thành công lên 1 trong 10 Class Cao Cấp.",
+    "condition_kind": "has_advanced_class",
+    "condition_target": 1,
+    "bonus_kind": "crit_rate",
+    "bonus_value": 0.08,
+    "bonus_label": "+8% Chí Mạng"
+  },
+  {
+    "id": "pet_whisperer",
+    "name": "Bậc Thầy Thú Cưng",
+    "color": "#2dd4bf",
+    "description": "Nuôi Thú Cưng tiến hóa lên hình dạng Thượng Cổ (Lv.35).",
+    "condition_kind": "pet_max_level",
+    "condition_target": 35,
+    "bonus_kind": "attack_speed",
+    "bonus_value": 0.10,
+    "bonus_label": "+10% Tốc Đánh"
+  },
+  {
+    "id": "gem_artificer",
+    "name": "Nghệ Nhân Khảm Ngọc",
+    "color": "#a855f7",
+    "description": "Ghép thành công Ngọc Nguyên Tố từ Cấp 3 trở lên.",
+    "condition_kind": "gem_max_grade",
+    "condition_target": 3,
+    "bonus_kind": "cdr",
+    "bonus_value": 0.10,
+    "bonus_label": "+10% Giảm Hồi Chiêu"
+  },
+  {
+    "id": "focus_monk",
+    "name": "Thiền Sư Tập Trung",
+    "color": "#34d399",
+    "description": "Hoàn thành ít nhất 1 phiên Hầm Ngục Tập Trung (Pomodoro Raid).",
+    "condition_kind": "pomodoro_sessions",
+    "condition_target": 1,
+    "bonus_kind": "exp_bonus",
+    "bonus_value": 0.15,
+    "bonus_label": "+15% EXP"
+  },
+  {
+    "id": "tower_climber",
+    "name": "Chinh Phục Tháp Vô Tận",
+    "color": "#60a5fa",
+    "description": "Chinh phục đến Tầng 10 Tháp Vô Tận.",
+    "condition_kind": "tower_floor",
+    "condition_target": 10,
+    "bonus_kind": "def_pct",
+    "bonus_value": 0.10,
+    "bonus_label": "+10% DEF"
+  },
+  {
+    "id": "bestiary_scholar",
+    "name": "Học Giả Quái Vật",
+    "color": "#fbbf24",
+    "description": "Mở khóa ít nhất 5 mốc thưởng trong Sổ Tay Quái Vật.",
+    "condition_kind": "bestiary_milestones",
+    "condition_target": 5,
+    "bonus_kind": "crit_damage",
+    "bonus_value": 0.12,
+    "bonus_label": "+12% Sát Thương Crit"
+  },
+  {
+    "id": "ghost_challenger",
+    "name": "Kẻ Thách Đấu Bóng Ma",
+    "color": "#e879f9",
+    "description": "Đánh bại 3 Bóng Ma trong chế độ Ghost PvP.",
+    "condition_kind": "ghost_wins",
+    "condition_target": 3,
+    "bonus_kind": "lifesteal",
+    "bonus_value": 0.06,
+    "bonus_label": "+6% Hút Máu"
+  }
+]

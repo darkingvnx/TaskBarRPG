@@ -244,7 +244,7 @@ fn vfx_settings_focus_mode_and_legacy_deserialization() {
 
     let mut engine = GameEngine::new_fresh();
     assert!(!engine.vfx_settings.focus_mode);
-    engine.set_vfx_settings(false, 0.25, true);
+    engine.set_vfx_settings(false, 0.25, true, Some(true), None);
     assert!(!engine.vfx_settings.fullscreen_enabled);
     assert!((engine.vfx_settings.vfx_opacity - 0.25).abs() < 1e-5);
     assert!(engine.vfx_settings.focus_mode);
@@ -636,4 +636,259 @@ fn five_dungeon_tiers_mythic_drops_and_relic_forging() {
     assert!(stats.pvp_armor_pen > 0.0);
     assert!(stats.pvp_heal_cut > 0.0);
 }
+
+#[test]
+fn ghost_code_encode_decode_roundtrip_and_ai_duel() {
+    use crate::lan_pvp::{decode_ghost_code, encode_ghost_code, LanPvpManager};
+    use crate::models::LanPvpPhase;
+
+    let mut engine = GameEngine::new_fresh();
+    engine.player.level = 32;
+    engine.player.rebirth_count = 1;
+    engine.player.total_kills = 500;
+    engine.check_and_unlock_titles();
+    if let Some(first_title) = engine.player.unlocked_titles.first().cloned() {
+        engine.equip_title(Some(&first_title)).expect("equip title");
+    }
+
+    let profile = engine.build_pvp_profile();
+    let code = encode_ghost_code(&profile).expect("encode ghost code");
+    assert!(code.starts_with("TRPG7:"));
+
+    let decoded = decode_ghost_code(&code).expect("decode ghost code");
+    assert_eq!(decoded.name, profile.name);
+    assert_eq!(decoded.level, 32);
+    assert_eq!(decoded.rebirth_count, 1);
+    assert_eq!(decoded.equipped_title, profile.equipped_title);
+    assert!(decode_ghost_code("INVALID_PREFIX:abc").is_err());
+
+    let lan = LanPvpManager::new();
+    let st = lan
+        .start_ghost_duel(profile, &code, 1280.0)
+        .expect("start offline ghost duel");
+    assert_eq!(st.phase, LanPvpPhase::InMatch);
+    assert!(st.is_ghost_match);
+    assert!(st.local_fighter.is_some());
+    assert!(st.opponent.is_some());
+
+    // Tick AI duel forward and verify fighters close in and deal damage
+    for _ in 0..45 {
+        lan.tick_duel(120, 1280.0, &[], None);
+    }
+    let after = lan.snapshot_state();
+    let lf = after.local_fighter.expect("local fighter");
+    let opp = after.opponent.expect("ghost opponent");
+    assert!(
+        lf.hp < lf.max_hp || opp.hp < opp.max_hp,
+        "Ghost AI duel should exchange combat hits"
+    );
+}
+
+#[test]
+fn salvage_target_craft_and_gem_socketing_fusion() {
+    use crate::models::GemKind;
+
+    let mut engine = GameEngine::new_fresh();
+    engine.player.level = 50;
+    engine.player.gold = 50_000;
+    engine.player.inventory.clear();
+
+    // Create a Tier V Legendary weapon (guaranteed 2-3 sockets) and socket a Ruby gem
+    let leg = engine.create_inventory_item("dragon_slayer_blade");
+    assert!(leg.max_sockets >= 2);
+    let leg_id = leg.instance_id.clone();
+    engine.player.inventory.push(leg);
+    engine.equip_item(&leg_id).expect("equip tier 5 weapon");
+
+    let atk_before_gem = engine.derived_stats().atk;
+    engine.add_gem(GemKind::Ruby, 1, 4);
+    engine
+        .fuse_gems(GemKind::Ruby, 1)
+        .expect("fuse 3x Lv.1 Ruby -> 1x Lv.2 Ruby");
+    assert!(engine
+        .player
+        .gems
+        .iter()
+        .any(|g| g.kind == GemKind::Ruby && g.grade == 2 && g.count == 1));
+
+    engine
+        .socket_gem(None, Some(EquipSlot::Weapon), GemKind::Ruby, 2)
+        .expect("socket Lv.2 Ruby into equipped weapon");
+    let stats_with_gem = engine.derived_stats();
+    assert!(stats_with_gem.atk > atk_before_gem);
+    assert!(stats_with_gem.gem_fire_bonus > 0.0);
+
+    engine
+        .unsocket_gem(None, Some(EquipSlot::Weapon), 0)
+        .expect("unsocket Ruby returns gem to bag");
+    assert_eq!(engine.derived_stats().atk, atk_before_gem);
+
+    // Salvage recovers socketed gem + grants Forge Essence; locked items are protected
+    let mut locked_item = engine.create_inventory_item("steel_longsword");
+    locked_item.locked = true;
+    let mut loose_item = engine.create_inventory_item("steel_longsword");
+    loose_item.max_sockets = 1;
+    let loose_id = loose_item.instance_id.clone();
+    engine.player.inventory.push(locked_item);
+    engine.player.inventory.push(loose_item);
+    engine
+        .socket_gem(Some(&loose_id), None, GemKind::Ruby, 2)
+        .expect("socket gem into loose inv item");
+    let essence_before = engine.player.forge_essence;
+    engine.salvage_item(&loose_id).expect("salvage item");
+    assert!(engine.player.forge_essence > essence_before);
+    // Socketed Lv.2 Ruby was safely returned on salvage
+    assert!(engine
+        .player
+        .gems
+        .iter()
+        .any(|g| g.kind == GemKind::Ruby && g.grade == 2 && g.count >= 1));
+
+    // Target Craft exact Spear weapon (never Mythic)
+    engine.player.forge_essence = 1000;
+    let inv_before = engine.player.inventory.len();
+    engine
+        .craft_target_weapon(WeaponType::Spear)
+        .expect("target craft Spear");
+    assert_eq!(engine.player.inventory.len(), inv_before + 1);
+    let crafted = engine.player.inventory.last().unwrap();
+    let crafted_def = engine.items_map.get(&crafted.item_id).unwrap();
+    assert_eq!(crafted_def.weapon_type, Some(WeaponType::Spear));
+    assert_ne!(crafted_def.rarity, ItemRarity::Mythic);
+}
+
+#[test]
+fn evolving_pet_feeding_and_stage_evolution() {
+    let mut engine = GameEngine::new_fresh();
+    assert_eq!(engine.catalog.pets.len(), 4);
+    engine.player.gold = 20_000;
+    engine.player.inventory.clear();
+
+    // Unlock and equip a paid pet (snow_owl, unlock_gold = 600, bonus = magic_find)
+    engine.unlock_pet("snow_owl").expect("unlock snow_owl");
+    assert_eq!(engine.player.active_pet_id.as_deref(), Some("snow_owl"));
+    let mf_before = engine.derived_stats().magic_find;
+
+    // Feed surplus Tier 2 Uncommon gear (120 EXP each) to reach Stage 2 (Lv.15+)
+    for _ in 0..50 {
+        let item = engine.create_inventory_item("iron_shortsword");
+        engine.player.inventory.push(item);
+    }
+    engine
+        .feed_pet_surplus("snow_owl")
+        .expect("feed surplus to snow_owl");
+    let pet = engine
+        .player
+        .pets
+        .iter()
+        .find(|p| p.id == "snow_owl")
+        .unwrap();
+    assert!(pet.level >= 15, "Pet should reach Stage 2 (Lv.15+), got Lv.{}", pet.level);
+    assert!(pet.stage() >= 2);
+    assert!(engine.derived_stats().magic_find > mf_before);
+}
+
+#[test]
+fn bestiary_milestones_titles_offline_progress_and_pomodoro() {
+    let mut engine = GameEngine::new_fresh();
+    assert!(engine.catalog.titles.len() >= 12);
+
+    let monster_id = engine.catalog.monsters[0].id.clone();
+    assert!((engine.bestiary_damage_bonus(&monster_id) - 0.0).abs() < 1e-5);
+    let bp_before = engine.player.breakthrough_points;
+    for _ in 0..50 {
+        engine.record_bestiary_kill(&monster_id, false);
+    }
+    assert!((engine.bestiary_damage_bonus(&monster_id) - 0.05).abs() < 1e-5);
+    assert_eq!(engine.player.breakthrough_points, bp_before + 1);
+
+    // Titles unlock & apply stat bonus + floating title name
+    engine.player.gold = 200_000;
+    engine.check_and_unlock_titles();
+    assert!(engine
+        .player
+        .unlocked_titles
+        .iter()
+        .any(|t| t == "taskbar_tycoon"));
+    engine
+        .equip_title(Some("taskbar_tycoon"))
+        .expect("equip taskbar_tycoon");
+    let st = engine.derived_stats();
+    assert!(st.equipped_title_name.is_some());
+    assert!(st.gold_find > 0.0);
+
+    // Offline progress: < 10 minutes yields None; 2 hours yields capped Gold & EXP
+    assert!(engine.compute_offline_reward(5 * 60 * 1000).is_none());
+    let reward = engine
+        .compute_offline_reward(2 * 60 * 60 * 1000)
+        .expect("2h offline reward");
+    assert!(reward.gold > 0 && reward.exp > 0);
+    let gold_before = engine.player.gold;
+    engine.pending_offline_reward = Some(reward.clone());
+    engine.claim_offline_reward().expect("claim offline reward");
+    assert_eq!(engine.player.gold, gold_before + reward.gold);
+    assert!(engine.pending_offline_reward.is_none());
+
+    // Pomodoro Raid 25 min -> complete grants Gold, Forge Essence, Gem, and increments sessions
+    engine.start_pomodoro(25).expect("start 25m pomodoro");
+    assert!(engine.player.pomodoro.active);
+    let ess_before = engine.player.forge_essence;
+    let gems_before: u32 = engine.player.gems.iter().map(|g| g.count).sum();
+    engine.complete_pomodoro_session();
+    assert!(!engine.player.pomodoro.active);
+    assert_eq!(engine.player.pomodoro.completed_sessions, 1);
+    assert!(engine.player.forge_essence > ess_before);
+    let gems_after: u32 = engine.player.gems.iter().map(|g| g.count).sum();
+    assert_eq!(gems_after, gems_before + 1);
+}
+
+#[test]
+fn lan_trade_anti_dupe_commit_and_coop_boss_hp_scaling() {
+    use crate::models::DungeonKind;
+
+    let mut engine = GameEngine::new_fresh();
+    engine.player.gold = 2000;
+    engine.player.inventory.clear();
+
+    let item_out = engine.create_inventory_item("wooden_sword");
+    let out_id = item_out.instance_id.clone();
+    engine.player.inventory.push(item_out);
+    let item_in = engine.create_inventory_item("steel_longsword");
+
+    // Duplicate outgoing ID MUST be rejected (anti-dupe)
+    assert!(engine
+        .commit_lan_trade(&[out_id.clone(), out_id.clone()], 100, vec![item_in.clone()], 250)
+        .is_err());
+    assert_eq!(engine.player.gold, 2000);
+
+    // Valid atomic trade succeeds & mints new local instance_id
+    engine
+        .commit_lan_trade(&[out_id.clone()], 100, vec![item_in.clone()], 250)
+        .expect("atomic LAN trade commit");
+    assert_eq!(engine.player.gold, 2150);
+    assert!(!engine.player.inventory.iter().any(|i| i.instance_id == out_id));
+    assert_eq!(engine.player.inventory.len(), 1);
+    assert_eq!(engine.player.inventory[0].item_id, "steel_longsword");
+    assert_ne!(engine.player.inventory[0].instance_id, item_in.instance_id);
+
+    // Co-op Boss HP scales by 1.0 + 0.70 * (party_size - 1)
+    let mut solo = GameEngine::new_fresh();
+    solo.player.level = 20;
+    solo.enter_dungeon(DungeonKind::BossRush, 1).expect("solo boss rush");
+    let solo_boss_hp = solo.monsters.iter().find(|m| m.is_boss).unwrap().max_hp;
+
+    let mut coop3 = GameEngine::new_fresh();
+    coop3.player.level = 20;
+    coop3
+        .enter_coop_dungeon(DungeonKind::BossRush, 1, 3)
+        .expect("3-player coop boss rush");
+    let coop3_boss_hp = coop3.monsters.iter().find(|m| m.is_boss).unwrap().max_hp;
+
+    // 3 players => 2.4x Boss HP (allow rounding margin)
+    assert!(
+        coop3_boss_hp >= ((solo_boss_hp as f32) * 2.2) as i32,
+        "Expected 3-player Co-op Boss HP ({coop3_boss_hp}) >= 2.2x solo ({solo_boss_hp})"
+    );
+}
+
 

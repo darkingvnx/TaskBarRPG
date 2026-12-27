@@ -4,6 +4,7 @@ import type {
   ClassId,
   ElementType,
   EquipSlot,
+  GemKind,
   ItemAffix,
   ItemRarity,
   MythicPassive,
@@ -13,6 +14,74 @@ import type {
 
 export const POPUP_WIDTH = 880;
 export const POPUP_HEIGHT = 254;
+
+export const GEM_META: Record<
+  GemKind,
+  { icon: string; name: string; short: string; color: string; effect: string }
+> = {
+  ruby: {
+    icon: "🔴",
+    name: "Hồng Ngọc",
+    short: "Ruby",
+    color: "text-red-300 border-red-500/60 bg-red-950/70",
+    effect: "+ATK & +Sát thương Lửa",
+  },
+  sapphire: {
+    icon: "🔵",
+    name: "Lam Ngọc",
+    short: "Sapphire",
+    color: "text-sky-300 border-sky-500/60 bg-sky-950/70",
+    effect: "+Giảm hồi chiêu & Làm chậm Băng",
+  },
+  topaz: {
+    icon: "🟡",
+    name: "Hoàng Ngọc",
+    short: "Topaz",
+    color: "text-yellow-300 border-yellow-500/60 bg-yellow-950/70",
+    effect: "+Sét lan & +Magic Find",
+  },
+  emerald: {
+    icon: "🟢",
+    name: "Lục Ngọc",
+    short: "Emerald",
+    color: "text-emerald-300 border-emerald-500/60 bg-emerald-950/70",
+    effect: "+Tốc đánh & Độc theo thời gian",
+  },
+  amethyst: {
+    icon: "🟣",
+    name: "Tử Ngọc",
+    short: "Amethyst",
+    color: "text-purple-300 border-purple-500/60 bg-purple-950/70",
+    effect: "+Hút máu & Kháng Chí Mạng PvP",
+  },
+};
+
+export const BOSS_KEY_PRESETS = [
+  "Ctrl+Alt+H",
+  "Ctrl+Shift+H",
+  "Alt+Shift+H",
+  "Ctrl+Alt+B",
+  "F9",
+  "F10",
+];
+
+export const ALL_WEAPON_TYPES: WeaponType[] = [
+  "sword",
+  "greatsword",
+  "spear",
+  "longbow",
+  "crossbow",
+  "twin_bow",
+  "staff",
+  "wand",
+  "grimoire",
+  "dagger",
+  "twin_blades",
+  "katana",
+  "scepter",
+  "spirit_bell",
+  "ancient_tome",
+];
 
 export const ELEMENT_META: Record<
   ElementType,

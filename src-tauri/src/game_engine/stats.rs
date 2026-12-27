@@ -102,12 +102,19 @@ impl GameEngine {
         let mut active_mythic_passives: Vec<crate::models::MythicPassive> = Vec::new();
         let mut has_legendary_gear = false;
         let mut has_mythic_gear = false;
+        let has_relic = self.player.equipment.relic.is_some();
+        let mut exp_bonus = 0.0_f32;
+        let mut gem_fire_bonus = 0.0_f32;
+        let mut gem_ice_slow = 0.0_f32;
+        let mut gem_lightning_chain = 0.0_f32;
+        let mut gem_poison_dot = 0.0_f32;
 
         let mut set_counts: HashMap<String, u8> = HashMap::new();
         let mut element_resists: HashMap<String, f32> = HashMap::new();
         let mut attack_element = Element::Physical;
 
         for inv in self.player.equipment.iter() {
+            let mut is_weapon_slot = false;
             if let Some(item_def) = self.items_map.get(&inv.item_id) {
                 let enh_mult = Self::enhance_stat_multiplier(inv.enhance_level);
                 raw_max_hp += ((item_def.hp_bonus as f32) * enh_mult).round() as i32;
@@ -128,6 +135,7 @@ impl GameEngine {
                 pvp_armor_pen += item_def.pvp_armor_pen;
                 pvp_heal_cut += item_def.pvp_heal_cut;
                 if item_def.slot == EquipSlot::Weapon {
+                    is_weapon_slot = true;
                     attack_element = item_def.element;
                 }
                 if let Some(res_el) = item_def.element_resist {
@@ -148,6 +156,35 @@ impl GameEngine {
                     AffixKind::CritRate => crit_rate += af.value,
                     AffixKind::CooldownReduction => cdr += af.value,
                     AffixKind::MagicFind => magic_find += af.value,
+                }
+            }
+            // V7.0 Socketed Elemental Gems
+            for gem in &inv.socketed_gems {
+                let g = gem.grade.clamp(1, 5) as f32;
+                match gem.kind {
+                    GemKind::Ruby => {
+                        raw_atk += (6.0 * g).round() as i32;
+                        gem_fire_bonus += 0.04 * g;
+                        if is_weapon_slot && attack_element == Element::Physical {
+                            attack_element = Element::Fire;
+                        }
+                    }
+                    GemKind::Sapphire => {
+                        cdr += 0.025 * g;
+                        gem_ice_slow += 0.06 * g;
+                    }
+                    GemKind::Topaz => {
+                        magic_find += 0.05 * g;
+                        gem_lightning_chain += 0.05 * g;
+                    }
+                    GemKind::Emerald => {
+                        atk_speed_bonus += 0.03 * g;
+                        gem_poison_dot += 0.05 * g;
+                    }
+                    GemKind::Amethyst => {
+                        lifesteal += 0.015 * g;
+                        pvp_crit_resist += 0.03 * g;
+                    }
                 }
             }
         }
@@ -415,6 +452,66 @@ impl GameEngine {
             magic_find += 0.30;
         }
 
+        // V7.0 Active Companion Pet Passive Bonus (scales with Pet Level & Evolution Stage)
+        let mut pet_atk_mult = 1.0_f32;
+        if let Some(ref pid) = self.player.active_pet_id {
+            if let (Some(p_prog), Some(p_def)) = (
+                self.player.pets.iter().find(|p| &p.id == pid && p.unlocked),
+                self.pets_map.get(pid),
+            ) {
+                let stage_scale = match p_prog.stage() {
+                    3 => 1.8,
+                    2 => 1.35,
+                    _ => 1.0,
+                };
+                let val = (p_def.base_bonus
+                    + p_def.per_level_bonus * (p_prog.level.saturating_sub(1) as f32))
+                    * stage_scale;
+                match p_def.bonus_kind.as_str() {
+                    "atk_pct" => pet_atk_mult += val,
+                    "gold_find" => gold_find += val,
+                    "magic_find" => magic_find += val,
+                    "crit_rate" => crit_rate += val,
+                    _ => {}
+                }
+            }
+        }
+
+        // V7.0 Equipped Achievement Title Bonus
+        let mut title_hp_mult = 1.0_f32;
+        let mut title_atk_mult = 1.0_f32;
+        let mut title_def_mult = 1.0_f32;
+        let mut equipped_title_name: Option<String> = None;
+        let mut equipped_title_color: Option<String> = None;
+        if let Some(ref tid) = self.player.equipped_title {
+            if self.player.unlocked_titles.iter().any(|u| u == tid) {
+                if let Some(tdef) = self.titles_map.get(tid) {
+                    equipped_title_name = Some(tdef.name.clone());
+                    equipped_title_color = Some(tdef.color.clone());
+                    match tdef.bonus_kind.as_str() {
+                        "atk_pct" => title_atk_mult += tdef.bonus_value,
+                        "hp_pct" => title_hp_mult += tdef.bonus_value,
+                        "def_pct" => title_def_mult += tdef.bonus_value,
+                        "all_stats_pct" => {
+                            title_hp_mult += tdef.bonus_value;
+                            title_atk_mult += tdef.bonus_value;
+                            title_def_mult += tdef.bonus_value;
+                        }
+                        "pvp_armor_pen" => pvp_armor_pen += tdef.bonus_value,
+                        "magic_find" => magic_find += tdef.bonus_value,
+                        "gold_find" => gold_find += tdef.bonus_value,
+                        "crit_rate" => crit_rate += tdef.bonus_value,
+                        "attack_speed" => atk_speed_bonus += tdef.bonus_value,
+                        "cdr" => cdr += tdef.bonus_value,
+                        "exp_bonus" => exp_bonus += tdef.bonus_value,
+                        "crit_damage" => crit_damage += tdef.bonus_value,
+                        "lifesteal" => lifesteal += tdef.bonus_value,
+                        _ => {}
+                    }
+                }
+            }
+        }
+
         let max_hp = ((raw_max_hp as f32)
             * class_def.hp_mult
             * weapon_hp_mult
@@ -422,7 +519,8 @@ impl GameEngine {
             * talent_hp_mult
             * rebirth_mult
             * breakthrough_mult
-            * adv_hp_mult)
+            * adv_hp_mult
+            * title_hp_mult)
             .round() as i32;
 
         // Berserker passive: Blood Fury — lower HP grants up to +60% bonus ATK!
@@ -442,7 +540,9 @@ impl GameEngine {
             * rebirth_mult
             * breakthrough_mult
             * adv_atk_mult
-            * berserk_low_hp_mult)
+            * berserk_low_hp_mult
+            * pet_atk_mult
+            * title_atk_mult)
             .round() as i32;
         let def = ((raw_def as f32)
             * class_def.def_mult
@@ -451,7 +551,8 @@ impl GameEngine {
             * talent_def_mult
             * rebirth_mult
             * breakthrough_mult
-            * adv_def_mult)
+            * adv_def_mult
+            * title_def_mult)
             .round() as i32;
 
         // V5.0 Biome Attributes: Magic Find bonus + Speed penalty (mitigated by matching Element Resist)
@@ -474,6 +575,11 @@ impl GameEngine {
         let undying_ready = active_mythic_passives
             .contains(&crate::models::MythicPassive::UndyingWill)
             && self.player.undying_cooldown_ms == 0;
+        let set4_id = active_sets
+            .iter()
+            .find(|s| s.bonus_4_active)
+            .map(|s| s.set_id.clone());
+        let has_set4_bonus = set4_id.is_some();
 
         DerivedStats {
             max_hp: max_hp.max(20),
@@ -488,8 +594,8 @@ impl GameEngine {
                 .clamp(0.65, 3.2),
             attack_range: (class_def.attack_range + range_bonus).clamp(36.0, 220.0),
             lifesteal: lifesteal.clamp(0.0, 0.35),
-            gold_find: gold_find.clamp(0.0, 4.0),
-            magic_find: magic_find.clamp(0.0, 4.0),
+            gold_find: gold_find.clamp(0.0, 5.0),
+            magic_find: magic_find.clamp(0.0, 5.0),
             cdr: cdr.clamp(0.0, 0.55),
             weapon_compatible,
             weapon_warning,
@@ -513,7 +619,17 @@ impl GameEngine {
             active_mythic_passives,
             has_legendary_gear,
             has_mythic_gear,
+            has_relic,
+            has_set4_bonus,
+            set4_id,
             advanced_class_aura,
+            equipped_title_name,
+            equipped_title_color,
+            exp_bonus,
+            gem_fire_bonus,
+            gem_ice_slow,
+            gem_lightning_chain,
+            gem_poison_dot,
             rebirth_required_level: self.rebirth_required_level(),
             max_level_cap: self.max_level_cap(),
             undying_ready,

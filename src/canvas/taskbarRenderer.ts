@@ -25,9 +25,20 @@ import type {
 import { ArticulatedHeroRig } from "./articulatedHero";
 import { EnvironmentLayer } from "./environmentLayer";
 import { ObjectPool } from "./objectPool";
+import { PetVisual } from "./petVisual";
 import { safeArc, safeLine, safePolyline } from "./safeGraphics";
 import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
 import { VfxSystem } from "./vfxSystem";
+
+interface CoopPeerVisual {
+  container: Container;
+  rig: ArticulatedHeroRig;
+  hpBg: Graphics;
+  hpFill: Graphics;
+  nameText: Text;
+  titleText: Text;
+  prevX: number;
+}
 
 interface FloatingTextNode {
   text: Text;
@@ -154,6 +165,8 @@ export class TaskbarRenderer {
   private heroHpBg = new Graphics();
   private heroHpFill = new Graphics();
   private heroStatusText!: Text;
+  private heroTitleText!: Text;
+  private petVisual = new PetVisual();
   private heroClassId: ClassId = "knight";
   private heroAnim: HeroAnimState = "idle";
   private heroSquash = 0;
@@ -162,13 +175,15 @@ export class TaskbarRenderer {
   private heroCastFlashSec = 0;
   private hitStopSec = 0;
 
-  // v5.0 LAN PvP Remote Opponent Rig (rendered on Taskbar during 1v1 Duel)
+  // v5.0/v7.0 LAN PvP & Ghost Remote Opponent Rig + Co-op Party Teammates
   private opponentContainer = new Container();
   private opponentRig = new ArticulatedHeroRig();
   private opponentHpBg = new Graphics();
   private opponentHpFill = new Graphics();
   private opponentNameText!: Text;
+  private opponentTitleText!: Text;
   private prevOppX = 700;
+  private coopPeerVisuals: CoopPeerVisual[] = [];
 
   // Dedicated World Boss HP Bar Banner & Compact Dungeon / LAN PvP Mode HUD
   private bossBarContainer = new Container();
@@ -333,6 +348,20 @@ export class TaskbarRenderer {
     this.heroStatusText.y = -44;
     this.heroStatusText.visible = false;
 
+    this.heroTitleText = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 8.5,
+        fontWeight: "bold",
+        fill: 0xfacc15,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.heroTitleText.anchor.set(0.5, 1);
+    this.heroTitleText.y = -55;
+    this.heroTitleText.visible = false;
+
     this.heroContainer.eventMode = "static";
     this.heroContainer.cursor = "pointer";
     this.heroContainer.on("pointerdown", () => {
@@ -348,12 +377,13 @@ export class TaskbarRenderer {
       this.heroSprite,
       this.heroHpBg,
       this.heroHpFill,
-      this.heroStatusText
+      this.heroStatusText,
+      this.heroTitleText
     );
     this.heroContainer.y = this.groundY;
-    this.heroLayer.addChild(this.heroContainer);
+    this.heroLayer.addChild(this.petVisual.container, this.heroContainer);
 
-    // Setup LAN PvP Remote Opponent Rig on heroLayer
+    // Setup LAN PvP / Ghost Remote Opponent Rig on heroLayer
     this.opponentHpBg.rect(-15, -42, 30, 4).fill({ color: 0x090b12, alpha: 0.9 });
     this.opponentNameText = new Text({
       text: "",
@@ -367,15 +397,76 @@ export class TaskbarRenderer {
     });
     this.opponentNameText.anchor.set(0.5, 1);
     this.opponentNameText.y = -45;
+    this.opponentTitleText = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 8.5,
+        fontWeight: "bold",
+        fill: 0xfacc15,
+        stroke: { color: 0x07090f, width: 3 },
+      }),
+    });
+    this.opponentTitleText.anchor.set(0.5, 1);
+    this.opponentTitleText.y = -56;
+    this.opponentTitleText.visible = false;
+
     this.opponentContainer.addChild(
       this.opponentRig.container,
       this.opponentHpBg,
       this.opponentHpFill,
-      this.opponentNameText
+      this.opponentNameText,
+      this.opponentTitleText
     );
     this.opponentContainer.y = this.groundY;
     this.opponentContainer.visible = false;
     this.heroLayer.addChild(this.opponentContainer);
+
+    // Pre-allocate up to 3 Co-op Party Teammate Rigs (zero per-frame GC!)
+    for (let i = 0; i < 3; i++) {
+      const container = new Container();
+      const rig = new ArticulatedHeroRig();
+      const hpBg = new Graphics();
+      hpBg.rect(-14, -42, 28, 3).fill({ color: 0x090b12, alpha: 0.85 });
+      const hpFill = new Graphics();
+      const nameText = new Text({
+        text: "",
+        style: new TextStyle({
+          fontFamily: "Consolas, monospace",
+          fontSize: 8.5,
+          fontWeight: "bold",
+          fill: 0x38bdf8,
+          stroke: { color: 0x07090f, width: 3 },
+        }),
+      });
+      nameText.anchor.set(0.5, 1);
+      nameText.y = -44;
+      const titleText = new Text({
+        text: "",
+        style: new TextStyle({
+          fontFamily: "Consolas, monospace",
+          fontSize: 8,
+          fontWeight: "bold",
+          fill: 0xfacc15,
+          stroke: { color: 0x07090f, width: 3 },
+        }),
+      });
+      titleText.anchor.set(0.5, 1);
+      titleText.y = -54;
+      titleText.visible = false;
+      container.addChild(rig.container, hpBg, hpFill, nameText, titleText);
+      container.visible = false;
+      this.heroLayer.addChild(container);
+      this.coopPeerVisuals.push({
+        container,
+        rig,
+        hpBg,
+        hpFill,
+        nameText,
+        titleText,
+        prevX: 240 + i * 40,
+      });
+    }
   }
 
   private setupPortalAndModeHud(): void {
@@ -577,8 +668,10 @@ export class TaskbarRenderer {
   applySnapshot(snapshot: GameSnapshot): void {
     this.lastSnapshot = snapshot;
 
+    const lanMode = snapshot.lan_pvp?.mode ?? "pvp";
     const lanPhase = snapshot.lan_pvp?.phase ?? "idle";
-    const inPvp = lanPhase === "in_match" || lanPhase === "finished";
+    const inPvp = lanMode === "pvp" && (lanPhase === "in_match" || lanPhase === "finished");
+    const inCoop = lanMode === "coop" && lanPhase === "in_match";
     const sceneKey = `${snapshot.active_zone_id}|${snapshot.active_dungeon?.kind ?? "none"}|${inPvp}`;
     if (this.lastSceneKey && this.lastSceneKey !== sceneKey) {
       // Clear pooled VFX & slash artifacts immediately on map/dungeon/PvP transitions
@@ -605,7 +698,7 @@ export class TaskbarRenderer {
       snapshot.vfx_settings.focus_mode ?? false
     );
 
-    // 1. Update Hero (Articulated 6-layer Hero Rig + 5s death/respawn feedback)
+    // 1. Update Hero (Articulated 8-layer Hero Rig + 5s death/respawn feedback)
     const hero = snapshot.player;
     this.heroVelocityX = (hero.x - this.prevHeroX) * 30;
     this.prevHeroX = hero.x;
@@ -635,7 +728,7 @@ export class TaskbarRenderer {
       this.heroStatusText.text = `☠ Hồi sinh ${(hero.respawn_remaining_ms / 1000).toFixed(1)}s`;
       this.heroStatusText.style.fill = 0xf87171;
       this.heroStatusText.visible = true;
-    } else if (inPvp) {
+    } else if (inPvp || inCoop) {
       const rTag = (hero.rebirth_count ?? 0) > 0 ? `[R${hero.rebirth_count}] ` : "";
       const advTag = hero.advanced_class ? `${ADV_CLASS_VISUALS[hero.advanced_class]?.name ?? hero.advanced_class} ` : "";
       const gearTag = snapshot.derived_stats.has_mythic_gear
@@ -648,6 +741,19 @@ export class TaskbarRenderer {
       this.heroStatusText.visible = true;
     } else {
       this.heroStatusText.visible = false;
+    }
+
+    // V7.0 Floating Colored Achievement Title above Hero
+    const titleName = snapshot.derived_stats.equipped_title_name;
+    if (!isDead && titleName) {
+      this.heroTitleText.text = `«${titleName}»`;
+      this.heroTitleText.style.fill = parseTint(
+        snapshot.derived_stats.equipped_title_color ?? "#facc15"
+      );
+      this.heroTitleText.y = this.heroStatusText.visible ? -55 : -45;
+      this.heroTitleText.visible = true;
+    } else {
+      this.heroTitleText.visible = false;
     }
 
     if (this.heroClassId !== hero.class_id || this.heroAnim !== hero.anim_state) {
@@ -683,8 +789,7 @@ export class TaskbarRenderer {
       this.heroRageAura.ellipse(0, -16, 13, 15).stroke({ color: 0xfacc15, width: 1.5, alpha: pulse });
     }
 
-    // ArticulatedHeroRig renders Layer 6 (rarity, +7/+12/+15 enhance & passive VFX) directly;
-    // keep heroWeaponAura cleared so there is no double-halo clutter.
+    // ArticulatedHeroRig renders Layer 6 & 7 directly; keep heroWeaponAura cleared.
     this.heroWeaponAura.clear();
 
     // 2. Toggle PvE vs LAN PvP Arena Visibility & Sync Entities
@@ -708,7 +813,7 @@ export class TaskbarRenderer {
       this.drawMonsterTelegraphs(snapshot.monsters);
       this.syncPortal(snapshot);
     }
-    this.syncModeHud(snapshot, inPvp);
+    this.syncModeHud(snapshot, inPvp, inCoop);
 
     // 3. Process Combat & VFX Events
     for (const ev of snapshot.events) {
@@ -730,13 +835,26 @@ export class TaskbarRenderer {
     this.opponentHpFill.clear();
     this.opponentHpFill
       .rect(-14, -41, Math.round(28 * oppRatio), 2)
-      .fill({ color: 0xf43f5e });
+      .fill({ color: snapshot.lan_pvp?.is_ghost_match ? 0xe879f9 : 0xf43f5e });
     const rTag = (opp.rebirth_count ?? 0) > 0 ? `[R${opp.rebirth_count}] ` : "";
     const advTag = opp.advanced_class
       ? `${ADV_CLASS_VISUALS[opp.advanced_class]?.name ?? opp.advanced_class} `
       : "";
-    const gearTag = opp.has_mythic ? "🔴" : opp.has_legendary ? "🟠" : "⚔";
+    const gearTag = snapshot.lan_pvp?.is_ghost_match
+      ? "👻"
+      : opp.has_mythic
+        ? "🔴"
+        : opp.has_legendary
+          ? "🟠"
+          : "⚔";
     this.opponentNameText.text = `${gearTag} ${rTag}${advTag}${opp.name} Lv.${opp.level}`;
+    if (opp.equipped_title) {
+      this.opponentTitleText.text = `«${opp.equipped_title}»`;
+      this.opponentTitleText.style.fill = parseTint(opp.equipped_title_color ?? "#facc15");
+      this.opponentTitleText.visible = true;
+    } else {
+      this.opponentTitleText.visible = false;
+    }
   }
 
   private syncPortal(snapshot: GameSnapshot): void {
@@ -753,27 +871,33 @@ export class TaskbarRenderer {
       : "🌀 Cổng Qua Màn";
   }
 
-  private syncModeHud(snapshot: GameSnapshot, inPvp: boolean): void {
+  private syncModeHud(snapshot: GameSnapshot, inPvp: boolean, inCoop: boolean): void {
     const cx = Math.round(this.stageWidth / 2);
     const hasBoss = !inPvp && snapshot.monsters.some((m) => m.is_boss);
     const hudY = Math.max(11, Math.round(this.groundY - Math.max(40, this.taskbarHeight) - (hasBoss ? 34 : 14)));
+    const pom = snapshot.player.pomodoro;
+    const pomStr =
+      pom && pom.active && pom.remaining_ms > 0
+        ? ` • ⏱${Math.floor(pom.remaining_ms / 60000)}:${String(Math.floor((pom.remaining_ms % 60000) / 1000)).padStart(2, "0")} ×2`
+        : "";
 
     if (inPvp && snapshot.lan_pvp) {
       const lp = snapshot.lan_pvp;
       const lf = lp.local_fighter;
       const opp = lp.opponent;
-      let label = `⚔ PVP LAN: ${lf?.name ?? "Bạn"} (${lf?.hp ?? 0}) VS ${opp?.name ?? "Đối thủ"} (${opp?.hp ?? 0})`;
-      let borderCol = 0xc084fc;
+      const modeTag = lp.is_ghost_match ? "👻 GHOST PVP" : "⚔ PVP LAN";
+      let label = `${modeTag}: ${lf?.name ?? "Bạn"} (${lf?.hp ?? 0}) VS ${opp?.name ?? "Đối thủ"} (${opp?.hp ?? 0})`;
+      let borderCol = lp.is_ghost_match ? 0xe879f9 : 0xc084fc;
       if (lp.phase === "finished") {
         const secs = (lp.return_countdown_ms / 1000).toFixed(1);
         label = lp.winner_is_local
-          ? `🏆 CHIẾN THẮNG PVP LAN! Quay về PvE (${secs}s)`
-          : `💀 THẤT BẠI PVP LAN! Quay về PvE (${secs}s)`;
+          ? `🏆 CHIẾN THẮNG ${modeTag}! Quay về PvE (${secs}s)`
+          : `💀 THẤT BẠI ${modeTag}! Quay về PvE (${secs}s)`;
         borderCol = lp.winner_is_local ? 0xfacc15 : 0xf43f5e;
       }
       this.modeHudContainer.visible = true;
       this.modeHudText.text = label;
-      const padW = Math.max(210, Math.min(440, label.length * 6.5 + 24));
+      const padW = Math.max(210, Math.min(460, label.length * 6.5 + 24));
       this.modeHudBg
         .clear()
         .roundRect(cx - padW / 2, hudY - 9, padW, 18, 4)
@@ -789,15 +913,35 @@ export class TaskbarRenderer {
       const timeStr =
         d.time_remaining_ms != null ? ` • ⏱ ${(d.time_remaining_ms / 1000).toFixed(1)}s` : "";
       const floorStr = d.kind === "endless_tower" ? ` Tầng ${d.floor}` : "";
-      const label = `🏰 ${d.name}${floorStr} • Đợt ${d.wave}/${d.total_waves}${timeStr} • 💀 ${d.enemies_killed}`;
+      const coopStr = inCoop
+        ? ` [🤝CO-OP ${(snapshot.lan_pvp?.coop_peers?.length ?? 0) + 1}P]`
+        : "";
+      const label = `🏰 ${d.name}${coopStr}${floorStr} • Đợt ${d.wave}/${d.total_waves}${timeStr} • 💀 ${d.enemies_killed}${pomStr}`;
       this.modeHudContainer.visible = true;
       this.modeHudText.text = label;
-      const padW = Math.max(210, Math.min(440, label.length * 6.3 + 24));
+      const padW = Math.max(210, Math.min(480, label.length * 6.3 + 24));
       this.modeHudBg
         .clear()
         .roundRect(cx - padW / 2, hudY - 9, padW, 18, 4)
         .fill({ color: 0x090d16, alpha: 0.86 })
-        .stroke({ color: 0x38bdf8, width: 1.4, alpha: 0.88 });
+        .stroke({ color: inCoop ? 0x34d399 : 0x38bdf8, width: 1.4, alpha: 0.88 });
+      this.modeHudText.x = cx;
+      this.modeHudText.y = hudY;
+      return;
+    }
+
+    if (pom && pom.active && pom.remaining_ms > 0) {
+      const mm = Math.floor(pom.remaining_ms / 60000);
+      const ss = String(Math.floor((pom.remaining_ms % 60000) / 1000)).padStart(2, "0");
+      const label = `⏱ POMODORO RAID ${mm}:${ss} • ×2 EXP & Vàng`;
+      this.modeHudContainer.visible = true;
+      this.modeHudText.text = label;
+      const padW = Math.max(200, label.length * 6.4 + 22);
+      this.modeHudBg
+        .clear()
+        .roundRect(cx - padW / 2, hudY - 9, padW, 18, 4)
+        .fill({ color: 0x06140f, alpha: 0.84 })
+        .stroke({ color: 0x34d399, width: 1.3, alpha: 0.88 });
       this.modeHudText.x = cx;
       this.modeHudText.y = hudY;
       return;
@@ -1716,11 +1860,17 @@ export class TaskbarRenderer {
           weaponPassive: stats.equipped_weapon_passive,
           weaponCompatible: stats.weapon_compatible,
           velocityX: this.heroVelocityX,
+          rebirthCount: hero.rebirth_count ?? 0,
+          advancedClassId: hero.advanced_class ?? null,
           advancedClassAura:
             stats.advanced_class_aura ??
             (hero.advanced_class ? ADV_CLASS_VISUALS[hero.advanced_class]?.aura ?? null : null),
           hasLegendaryGear: stats.has_legendary_gear ?? false,
           hasMythicGear: stats.has_mythic_gear ?? false,
+          hasRelic: stats.has_relic ?? false,
+          hasSet4Bonus: stats.has_set4_bonus ?? false,
+          set4Id: stats.set4_id ?? null,
+          showWingsAura: this.lastSnapshot.vfx_settings.show_wings_aura ?? true,
         });
       } else {
         this.heroSquash = Math.max(0, this.heroSquash - dt * 5.5);
@@ -1732,7 +1882,31 @@ export class TaskbarRenderer {
         this.heroSprite.scale.set(facing * sx, sy);
       }
 
-      // Animate remote LAN PvP Opponent rig when visible
+      // V7.0 Animate Companion Pet (4 species x 3 evolution stages)
+      const activePetId = hero.active_pet_id;
+      const inPvpArena =
+        (this.lastSnapshot.lan_pvp?.mode ?? "pvp") === "pvp" &&
+        (this.lastSnapshot.lan_pvp?.phase === "in_match" ||
+          this.lastSnapshot.lan_pvp?.phase === "finished");
+      if (activePetId && !inPvpArena && hero.respawn_remaining_ms === 0) {
+        const petProg = hero.pets?.find((p) => p.id === activePetId && p.unlocked);
+        if (petProg) {
+          const stage = petProg.level >= 35 ? 3 : petProg.level >= 15 ? 2 : 1;
+          this.petVisual.update(dt, {
+            petId: activePetId,
+            stage,
+            facing: this.lastSnapshot.pet_facing ?? hero.facing,
+            x: this.lastSnapshot.pet_x ?? hero.x - 34,
+            groundY: this.groundY,
+          });
+        } else {
+          this.petVisual.hide();
+        }
+      } else {
+        this.petVisual.hide();
+      }
+
+      // Animate remote LAN PvP / Ghost Opponent rig when visible
       const opp = this.lastSnapshot.lan_pvp?.opponent;
       if (this.opponentContainer.visible && opp) {
         const oppVel = (opp.x - this.prevOppX) * 30;
@@ -1748,6 +1922,8 @@ export class TaskbarRenderer {
           isHurt: false,
           isDead: opp.hp <= 0,
           level: opp.level,
+          rebirthCount: opp.rebirth_count ?? 0,
+          advancedClassId: opp.advanced_class ?? null,
           hasBuff: false,
           rageReady: opp.rage >= 99.5,
           weaponType: opp.weapon_type,
@@ -1761,6 +1937,70 @@ export class TaskbarRenderer {
             : null,
           hasLegendaryGear: opp.has_legendary ?? false,
           hasMythicGear: opp.has_mythic ?? false,
+          hasRelic: opp.has_relic ?? false,
+          hasSet4Bonus: opp.has_set4 ?? false,
+          showWingsAura: this.lastSnapshot.vfx_settings.show_wings_aura ?? true,
+        });
+      }
+
+      // V7.0 Animate up to 3 Co-op Party Teammates fighting alongside Hero in Co-op Dungeons
+      const coopPeers =
+        this.lastSnapshot.lan_pvp?.mode === "coop" &&
+        this.lastSnapshot.lan_pvp?.phase === "in_match"
+          ? (this.lastSnapshot.lan_pvp.coop_peers ?? [])
+          : [];
+      for (let i = 0; i < this.coopPeerVisuals.length; i++) {
+        const pv = this.coopPeerVisuals[i];
+        const peer = coopPeers[i];
+        if (!peer) {
+          pv.container.visible = false;
+          continue;
+        }
+        pv.container.visible = true;
+        pv.container.x = Math.round(peer.x);
+        pv.container.y = this.groundY;
+        const pVel = (peer.x - pv.prevX) * 30;
+        pv.prevX = peer.x;
+        const hpRatio = Math.max(0, Math.min(1, peer.hp / Math.max(1, peer.max_hp)));
+        pv.hpFill.clear().rect(-13, -41, Math.round(26 * hpRatio), 2).fill({ color: 0x38bdf8 });
+        const rTag = (peer.rebirth_count ?? 0) > 0 ? `[R${peer.rebirth_count}] ` : "";
+        pv.nameText.text = `🤝 ${rTag}${peer.name}`;
+        if (peer.equipped_title) {
+          pv.titleText.text = `«${peer.equipped_title}»`;
+          pv.titleText.style.fill = parseTint(peer.equipped_title_color ?? "#facc15");
+          pv.titleText.visible = true;
+        } else {
+          pv.titleText.visible = false;
+        }
+        const pClass = (["knight", "archer", "mage", "assassin", "summoner"].includes(peer.class_id)
+          ? peer.class_id
+          : "knight") as ClassId;
+        pv.rig.update(dt, {
+          classId: pClass,
+          facing: peer.facing,
+          anim: peer.anim_state,
+          isCasting: false,
+          isHurt: false,
+          isDead: peer.hp <= 0,
+          level: peer.level,
+          rebirthCount: peer.rebirth_count ?? 0,
+          advancedClassId: peer.advanced_class ?? null,
+          hasBuff: false,
+          rageReady: false,
+          weaponType: peer.weapon_type,
+          weaponRarity: peer.weapon_rarity,
+          weaponEnhance: peer.weapon_enhance,
+          weaponPassive: null,
+          weaponCompatible: true,
+          velocityX: pVel,
+          advancedClassAura: peer.advanced_class
+            ? ADV_CLASS_VISUALS[peer.advanced_class]?.aura ?? null
+            : null,
+          hasLegendaryGear: peer.has_legendary ?? false,
+          hasMythicGear: peer.has_mythic ?? false,
+          hasRelic: peer.has_relic ?? false,
+          hasSet4Bonus: peer.has_set4 ?? false,
+          showWingsAura: this.lastSnapshot.vfx_settings.show_wings_aura ?? true,
         });
       }
     }

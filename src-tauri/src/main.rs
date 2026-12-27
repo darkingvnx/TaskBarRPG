@@ -18,8 +18,8 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use game_engine::GameEngine;
 use lan_pvp::LanPvpManager;
 use models::{
-    DockMetrics, DungeonKind, EquipSlot, GameCatalog, GameSnapshot, HitRect, ItemRarity,
-    LanPvpState, TalentBranch,
+    DockMetrics, DungeonKind, EquipSlot, GameCatalog, GameSnapshot, GemKind, HitRect, ItemRarity,
+    LanPvpState, TalentBranch, WeaponType,
 };
 use serde::Serialize;
 use win32_dock::DockState;
@@ -212,9 +212,20 @@ fn set_vfx_settings(
     fullscreen_enabled: bool,
     vfx_opacity: f32,
     focus_mode: Option<bool>,
+    show_wings_aura: Option<bool>,
+    boss_key_hotkey: Option<String>,
 ) -> Result<GameSnapshot, String> {
+    if let Some(ref hk) = boss_key_hotkey {
+        state.dock.set_boss_key_hotkey(hk);
+    }
     mutate_and_save(&state.engine, |engine| {
-        engine.set_vfx_settings(fullscreen_enabled, vfx_opacity, focus_mode.unwrap_or(false));
+        engine.set_vfx_settings(
+            fullscreen_enabled,
+            vfx_opacity,
+            focus_mode.unwrap_or(false),
+            show_wings_aura,
+            boss_key_hotkey,
+        );
         Ok(engine.peek_snapshot())
     })
 }
@@ -616,6 +627,341 @@ fn lan_get_state(state: State<'_, AppState>) -> Result<LanPvpState, String> {
     Ok(lan_state)
 }
 
+// ============================================================================
+// V7.0 Commands: Salvage, Target Craft, Gems, Pets, Titles, Offline, Pomodoro,
+// Ghost PvP, LAN Co-op Dungeons & LAN Trade
+// ============================================================================
+
+#[tauri::command]
+fn salvage_item(state: State<'_, AppState>, instance_id: String) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.salvage_item(&instance_id)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn salvage_by_rarity(state: State<'_, AppState>, rarity: ItemRarity) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.salvage_by_rarity(rarity);
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn craft_target_weapon(
+    state: State<'_, AppState>,
+    weapon_type: WeaponType,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.craft_target_weapon(weapon_type)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn socket_gem(
+    state: State<'_, AppState>,
+    instance_id: Option<String>,
+    slot: Option<EquipSlot>,
+    kind: GemKind,
+    grade: u8,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.socket_gem(instance_id.as_deref(), slot, kind, grade)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn unsocket_gem(
+    state: State<'_, AppState>,
+    instance_id: Option<String>,
+    slot: Option<EquipSlot>,
+    socket_idx: usize,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.unsocket_gem(instance_id.as_deref(), slot, socket_idx)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn fuse_gems(
+    state: State<'_, AppState>,
+    kind: GemKind,
+    grade: u8,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.fuse_gems(kind, grade)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn unlock_pet(state: State<'_, AppState>, pet_id: String) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.unlock_pet(&pet_id)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn equip_pet(state: State<'_, AppState>, pet_id: Option<String>) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.equip_pet(pet_id.as_deref())?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn feed_pet(
+    state: State<'_, AppState>,
+    pet_id: String,
+    instance_id: String,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.feed_pet(&pet_id, &instance_id)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn feed_pet_surplus(state: State<'_, AppState>, pet_id: String) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.feed_pet_surplus(&pet_id)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn equip_title(
+    state: State<'_, AppState>,
+    title_id: Option<String>,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.equip_title(title_id.as_deref())?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn claim_offline_reward(state: State<'_, AppState>) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.claim_offline_reward()?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn start_pomodoro(state: State<'_, AppState>, minutes: u32) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.start_pomodoro(minutes)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn stop_pomodoro(state: State<'_, AppState>) -> Result<GameSnapshot, String> {
+    mutate_and_save(&state.engine, |engine| {
+        engine.stop_pomodoro();
+        Ok(engine.peek_snapshot())
+    })
+}
+
+#[tauri::command]
+fn export_ghost_code(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = {
+        let engine = state
+            .engine
+            .lock()
+            .map_err(|_| "Engine lock poisoned".to_string())?;
+        engine.build_pvp_profile()
+    };
+    lan_pvp::encode_ghost_code(&profile)
+}
+
+#[tauri::command]
+fn import_ghost_duel(state: State<'_, AppState>, code: String) -> Result<LanPvpState, String> {
+    let (profile, width) = {
+        let engine = state
+            .engine
+            .lock()
+            .map_err(|_| "Engine lock poisoned".to_string())?;
+        (engine.build_pvp_profile(), engine.playfield_width)
+    };
+    let lan_state = state.lan_pvp.start_ghost_duel(profile, &code, width)?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+async fn lan_host_coop(
+    state: State<'_, AppState>,
+    kind: DungeonKind,
+    tier: u8,
+    port: Option<u16>,
+) -> Result<LanPvpState, String> {
+    let profile = {
+        let engine = state
+            .engine
+            .lock()
+            .map_err(|_| "Engine lock poisoned".to_string())?;
+        engine.build_pvp_profile()
+    };
+    let lan_state = state
+        .lan_pvp
+        .host_coop_room(
+            profile,
+            kind,
+            tier,
+            port.unwrap_or(lan_pvp::DEFAULT_LAN_TCP_PORT),
+        )
+        .await?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_start_coop(state: State<'_, AppState>) -> Result<ActionOutcome, String> {
+    let (lan_state, kind, tier, party_size) = state.lan_pvp.start_coop_dungeon()?;
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.enter_coop_dungeon(kind, tier, party_size)?;
+        engine.lan_pvp_cache = lan_state;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn lan_trade_open(state: State<'_, AppState>) -> Result<LanPvpState, String> {
+    let lan_state = state.lan_pvp.trade_open()?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_trade_set_offer(
+    state: State<'_, AppState>,
+    instance_ids: Vec<String>,
+    gold: u64,
+) -> Result<LanPvpState, String> {
+    let items = {
+        let engine = state
+            .engine
+            .lock()
+            .map_err(|_| "Engine lock poisoned".to_string())?;
+        if engine.player.gold < gold {
+            return Err("Không đủ Vàng để đưa vào giao dịch!".to_string());
+        }
+        let mut out = Vec::with_capacity(instance_ids.len());
+        for id in &instance_ids {
+            out.push(engine.validate_trade_item(id)?);
+        }
+        out
+    };
+    let lan_state = state.lan_pvp.trade_set_offer(items, gold)?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_trade_lock(state: State<'_, AppState>, locked: bool) -> Result<LanPvpState, String> {
+    let lan_state = state.lan_pvp.trade_set_lock(locked)?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_trade_confirm(state: State<'_, AppState>) -> Result<LanPvpState, String> {
+    let lan_state = state.lan_pvp.trade_confirm()?;
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
+#[tauri::command]
+fn lan_trade_cancel(state: State<'_, AppState>) -> Result<LanPvpState, String> {
+    let lan_state = state.lan_pvp.trade_cancel();
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.lan_pvp_cache = lan_state.clone();
+        engine.bump_revision();
+    }
+    Ok(lan_state)
+}
+
 fn save_engine_nonblocking(engine: &Arc<Mutex<GameEngine>>) -> Result<std::path::PathBuf, String> {
     let data = {
         let guard = engine
@@ -692,7 +1038,7 @@ fn setup_system_tray(
         .or_else(|| app.default_window_icon().cloned());
 
     let mut builder = TrayIconBuilder::with_id("taskbar-rpg-tray")
-        .tooltip("Taskbar RPG v6.0 — Chuột phải để mở menu")
+        .tooltip("Taskbar RPG v7.0 — Ctrl+Alt+H ẩn nhanh")
         .menu(&menu)
         .show_menu_on_left_click(false);
 
@@ -792,12 +1138,26 @@ fn spawn_game_loops(
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(33));
         let mut last_emitted_rev: u64 = 0;
+        let mut hidden_bg_accum_ms: u32 = 0;
 
         loop {
             interval.tick().await;
             if !dock_tick.is_effectively_visible() {
+                // V7.0 Boss Key / Hidden Lightweight Headless Background Farming (4Hz, 0 WebView IPC)
+                hidden_bg_accum_ms = hidden_bg_accum_ms.saturating_add(33);
+                if hidden_bg_accum_ms >= 250 {
+                    let step = hidden_bg_accum_ms;
+                    hidden_bg_accum_ms = 0;
+                    if let Ok(mut guard) = engine_tick.lock() {
+                        if !guard.paused {
+                            guard.tick(step);
+                            guard.pending_events.clear();
+                        }
+                    }
+                }
                 continue;
             }
+            hidden_bg_accum_ms = 0;
 
             let metrics = dock_tick
                 .last_metrics
@@ -824,6 +1184,12 @@ fn spawn_game_loops(
             let lan_snapshot = lan_tick.snapshot_state();
             let lan_events = lan_tick.take_pending_events();
             let lan_reward = lan_tick.take_match_reward();
+            let ghost_reward = lan_tick.take_ghost_reward();
+            let coop_start = lan_tick.take_coop_start();
+            let coop_damages = lan_tick.take_coop_damage();
+            let trade_commit = lan_tick.take_trade_commit();
+            let mut need_immediate_save = false;
+            let mut coop_sync_out: Option<(String, f32, models::Facing, models::HeroAnimState, i32, i32, i32)> = None;
 
             let packet_opt = if let Ok(mut guard) = engine_tick.lock() {
                 if (guard.playfield_width - metrics.width as f32).abs() > 1.0 {
@@ -832,6 +1198,43 @@ fn spawn_game_loops(
                 guard.lan_pvp_cache = lan_snapshot.clone();
                 if let Some(won) = lan_reward {
                     guard.apply_pvp_match_result(won);
+                    need_immediate_save = true;
+                }
+                if let Some(won) = ghost_reward {
+                    guard.apply_ghost_match_result(won);
+                    need_immediate_save = true;
+                }
+                if let Some((kind, tier, party_size)) = coop_start {
+                    let _ = guard.enter_coop_dungeon(kind, tier, party_size);
+                }
+                for (dmg, ax) in coop_damages {
+                    guard.apply_coop_external_damage(dmg, ax);
+                }
+                if let Some(tc) = trade_commit {
+                    match guard.commit_lan_trade(
+                        &tc.outgoing_ids,
+                        tc.outgoing_gold,
+                        tc.incoming_items,
+                        tc.incoming_gold,
+                    ) {
+                        Ok(msg) => {
+                            let px = guard.player.x;
+                            guard.pending_events.push(models::CombatEvent::QuestBanner {
+                                x: px,
+                                label: msg,
+                                color: "#34d399".to_string(),
+                            });
+                            need_immediate_save = true;
+                        }
+                        Err(err) => {
+                            let px = guard.player.x;
+                            guard.pending_events.push(models::CombatEvent::QuestBanner {
+                                x: px,
+                                label: format!("⚠ {err}"),
+                                color: "#f43f5e".to_string(),
+                            });
+                        }
+                    }
                 }
                 if !lan_events.is_empty() {
                     guard.pending_events.extend(lan_events);
@@ -844,7 +1247,31 @@ fn spawn_game_loops(
                         guard.player.anim_state = lf.anim_state;
                     }
                 } else {
+                    let prev_events_len = guard.pending_events.len();
                     guard.tick(33);
+                    if lan_tick.is_in_coop_active() {
+                        let dealt_this_tick: i32 = guard.pending_events[prev_events_len..]
+                            .iter()
+                            .filter_map(|ev| match ev {
+                                models::CombatEvent::Damage {
+                                    amount,
+                                    is_player_hit: false,
+                                    ..
+                                } => Some(*amount),
+                                _ => None,
+                            })
+                            .sum();
+                        let max_hp = guard.derived_stats().max_hp;
+                        coop_sync_out = Some((
+                            guard.player.name.clone(),
+                            guard.player.x,
+                            guard.player.facing,
+                            guard.player.anim_state,
+                            guard.player.current_hp,
+                            max_hp,
+                            dealt_this_tick,
+                        ));
+                    }
                 }
                 let hitboxes = guard.compute_entity_hitboxes(metrics.height, metrics.taskbar_height);
                 dock_tick.update_entity_hitboxes(hitboxes);
@@ -854,6 +1281,13 @@ fn spawn_game_loops(
             } else {
                 None
             };
+
+            if let Some((name, x, facing, anim, hp, max_hp, dmg)) = coop_sync_out {
+                lan_tick.tick_coop_sync(33, &name, x, facing, anim, hp, max_hp, dmg, None);
+            }
+            if need_immediate_save {
+                let _ = save_engine_nonblocking(&engine_tick);
+            }
 
             if let Some(pkt) = packet_opt {
                 let _ = app_tick.emit("game-tick-delta", &pkt);
@@ -876,6 +1310,9 @@ fn spawn_game_loops(
 fn main() {
     let engine = Arc::new(Mutex::new(GameEngine::new()));
     let dock = Arc::new(DockState::default());
+    if let Ok(guard) = engine.lock() {
+        dock.set_boss_key_hotkey(&guard.vfx_settings.boss_key_hotkey);
+    }
     let lan_pvp = Arc::new(LanPvpManager::new());
 
     let engine_setup = Arc::clone(&engine);
@@ -961,6 +1398,29 @@ fn main() {
             lan_set_ready,
             lan_leave_room,
             lan_get_state,
+            salvage_item,
+            salvage_by_rarity,
+            craft_target_weapon,
+            socket_gem,
+            unsocket_gem,
+            fuse_gems,
+            unlock_pet,
+            equip_pet,
+            feed_pet,
+            feed_pet_surplus,
+            equip_title,
+            claim_offline_reward,
+            start_pomodoro,
+            stop_pomodoro,
+            export_ghost_code,
+            import_ghost_duel,
+            lan_host_coop,
+            lan_start_coop,
+            lan_trade_open,
+            lan_trade_set_offer,
+            lan_trade_lock,
+            lan_trade_confirm,
+            lan_trade_cancel,
             set_paused,
             save_now
         ])

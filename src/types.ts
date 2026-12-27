@@ -85,6 +85,71 @@ export type StoryQuestKind =
 
 export type DungeonKind = "endless_tower" | "gold_vault" | "boss_rush";
 export type LanPvpPhase = "idle" | "hosting" | "connected" | "in_match" | "finished";
+export type LanRoomMode = "pvp" | "coop";
+export type GemKind = "ruby" | "sapphire" | "topaz" | "emerald" | "amethyst";
+
+export interface SocketedGem {
+  kind: GemKind;
+  grade: number;
+}
+
+export interface GemStack {
+  kind: GemKind;
+  grade: number;
+  count: number;
+}
+
+export interface TitleDef {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  condition_kind: string;
+  condition_target: number;
+  bonus_kind: string;
+  bonus_value: number;
+  bonus_label: string;
+}
+
+export interface PetDef {
+  id: string;
+  name: string;
+  element: ElementType;
+  color: string;
+  accent_color: string;
+  unlock_gold: number;
+  bonus_kind: string;
+  base_bonus: number;
+  per_level_bonus: number;
+  skill_name: string;
+  skill_mult: number;
+  skill_vfx: string;
+  stage_names: string[];
+  description: string;
+}
+
+export interface PetProgress {
+  id: string;
+  unlocked: boolean;
+  level: number;
+  exp: number;
+  exp_to_next: number;
+}
+
+export interface PomodoroState {
+  active: boolean;
+  duration_ms: number;
+  remaining_ms: number;
+  completed_sessions: number;
+}
+
+export interface OfflineRewardSummary {
+  elapsed_seconds: number;
+  gold: number;
+  exp: number;
+  kills_estimated: number;
+  zone_name: string;
+}
 
 export interface BiomeEffect {
   monster_def_bonus: number;
@@ -151,6 +216,11 @@ export interface LanRoomInfo {
   level: number;
   ip: string;
   port: number;
+  mode?: LanRoomMode;
+  coop_kind?: DungeonKind | null;
+  coop_tier?: number;
+  player_count?: number;
+  max_players?: number;
 }
 
 export interface PvpFighterSnapshot {
@@ -170,12 +240,32 @@ export interface PvpFighterSnapshot {
   weapon_enhance: number;
   has_legendary?: boolean;
   has_mythic?: boolean;
+  has_relic?: boolean;
+  has_set4?: boolean;
+  equipped_title?: string | null;
+  equipped_title_color?: string | null;
   element: ElementType;
   ready: boolean;
 }
 
+export interface LanTradeState {
+  active: boolean;
+  peer_id?: number | null;
+  peer_name: string;
+  local_items: InventoryItem[];
+  local_gold: number;
+  local_locked: boolean;
+  local_confirmed: boolean;
+  peer_items: InventoryItem[];
+  peer_gold: number;
+  peer_locked: boolean;
+  peer_confirmed: boolean;
+  status: string;
+}
+
 export interface LanPvpState {
   phase: LanPvpPhase;
+  mode?: LanRoomMode;
   is_host: boolean;
   local_ip: string;
   port: number;
@@ -183,6 +273,12 @@ export interface LanPvpState {
   peer_ready: boolean;
   local_fighter: PvpFighterSnapshot | null;
   opponent: PvpFighterSnapshot | null;
+  coop_peers?: PvpFighterSnapshot[];
+  coop_kind?: DungeonKind | null;
+  coop_tier?: number;
+  coop_boss_hp_scale?: number;
+  trade?: LanTradeState;
+  is_ghost_match?: boolean;
   discovered_rooms: LanRoomInfo[];
   winner_is_local: boolean | null;
   status_message: string;
@@ -426,6 +522,8 @@ export interface GameCatalog {
   skills: SkillDef[];
   monster_skills?: MonsterSkillDef[];
   quests?: StoryQuestDef[];
+  titles?: TitleDef[];
+  pets?: PetDef[];
   balance?: BalanceConfig;
 }
 
@@ -437,6 +535,8 @@ export interface InventoryItem {
   affixes: ItemAffix[];
   weapon_passive: WeaponPassive | null;
   locked: boolean;
+  max_sockets?: number;
+  socketed_gems?: SocketedGem[];
 }
 
 export interface EquipmentSlots {
@@ -519,7 +619,17 @@ export interface DerivedStats {
   skill_damage_mult?: number;
   has_legendary_gear?: boolean;
   has_mythic_gear?: boolean;
+  has_relic?: boolean;
+  has_set4_bonus?: boolean;
+  set4_id?: string | null;
   advanced_class_aura?: string | null;
+  equipped_title_name?: string | null;
+  equipped_title_color?: string | null;
+  exp_bonus?: number;
+  gem_fire_bonus?: number;
+  gem_ice_slow?: number;
+  gem_lightning_chain?: number;
+  gem_poison_dot?: number;
   rebirth_required_level?: number;
   max_level_cap?: number;
   undying_ready?: boolean;
@@ -534,6 +644,19 @@ export interface PlayerState {
   advanced_class?: string | null;
   relic_shards?: number;
   pvp_honor?: number;
+  forge_essence?: number;
+  gems?: GemStack[];
+  bestiary?: Record<string, number>;
+  bestiary_claimed_tiers?: Record<string, number>;
+  unlocked_titles?: string[];
+  equipped_title?: string | null;
+  pets?: PetProgress[];
+  active_pet_id?: string | null;
+  pomodoro?: PomodoroState;
+  boss_kills?: number;
+  tier5_clears?: number;
+  ghost_wins?: number;
+  highest_gem_grade?: number;
   undying_cooldown_ms?: number;
   undying_active_ms?: number;
   level: number;
@@ -818,6 +941,8 @@ export interface VfxSettings {
   fullscreen_enabled: boolean;
   vfx_opacity: number;
   focus_mode?: boolean;
+  show_wings_aura?: boolean;
+  boss_key_hotkey?: string;
 }
 
 export interface GameSnapshot {
@@ -841,6 +966,9 @@ export interface GameSnapshot {
   portal_active?: boolean;
   portal_target_zone_name?: string | null;
   lan_pvp?: LanPvpState;
+  pet_x?: number;
+  pet_facing?: Facing;
+  pending_offline_reward?: OfflineRewardSummary | null;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;
@@ -877,6 +1005,10 @@ export interface GameTickDelta {
   portal_active?: boolean;
   portal_target_zone_name?: string | null;
   lan_pvp?: LanPvpState;
+  pet_x?: number;
+  pet_facing?: Facing;
+  pomodoro_active?: boolean;
+  pomodoro_remaining_ms?: number;
   events: CombatEvent[];
   paused: boolean;
   playfield_width: number;

@@ -4,11 +4,11 @@ impl GameEngine {
     pub(crate) fn create_inventory_item(&mut self, item_id: &str) -> InventoryItem {
         let seq = self.next_item_seq;
         self.next_item_seq += 1;
-        let (rarity, is_weapon, weapon_type) = self
+        let (rarity, tier, is_weapon, weapon_type) = self
             .items_map
             .get(item_id)
-            .map(|d| (d.rarity, d.slot == EquipSlot::Weapon, d.weapon_type))
-            .unwrap_or((ItemRarity::Common, false, None));
+            .map(|d| (d.rarity, d.tier, d.slot == EquipSlot::Weapon, d.weapon_type))
+            .unwrap_or((ItemRarity::Common, 1, false, None));
         let affixes = Self::roll_affixes(rarity);
         let weapon_passive = if is_weapon
             && matches!(
@@ -19,6 +19,7 @@ impl GameEngine {
         } else {
             None
         };
+        let max_sockets = Self::roll_sockets_for_item(tier, rarity);
         InventoryItem {
             instance_id: format!("itm_{seq}"),
             item_id: item_id.to_string(),
@@ -27,6 +28,8 @@ impl GameEngine {
             affixes,
             weapon_passive,
             locked: false,
+            max_sockets,
+            socketed_gems: Vec::new(),
         }
     }
 
@@ -702,10 +705,21 @@ impl GameEngine {
         fullscreen_enabled: bool,
         vfx_opacity: f32,
         focus_mode: bool,
+        show_wings_aura: Option<bool>,
+        boss_key_hotkey: Option<String>,
     ) {
         self.vfx_settings.fullscreen_enabled = fullscreen_enabled;
         self.vfx_settings.vfx_opacity = vfx_opacity.clamp(0.10, 0.80);
         self.vfx_settings.focus_mode = focus_mode;
+        if let Some(wings) = show_wings_aura {
+            self.vfx_settings.show_wings_aura = wings;
+        }
+        if let Some(hk) = boss_key_hotkey {
+            let trimmed = hk.trim();
+            if !trimmed.is_empty() {
+                self.vfx_settings.boss_key_hotkey = trimmed.to_string();
+            }
+        }
         self.bump_revision();
     }
 

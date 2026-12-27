@@ -8,11 +8,13 @@ import type {
   EquipSlot,
   GameCatalog,
   GameSnapshot,
+  GemKind,
   HitRect,
   ItemRarity,
   LanPvpState,
   TalentBranch,
   VisibilityPayload,
+  WeaponType,
 } from "./types";
 
 declare global {
@@ -28,24 +30,51 @@ export function isTauriRuntime(): boolean {
 export const tauriBridge = {
   async getGameData(): Promise<GameCatalog> {
     if (!isTauriRuntime()) {
-      const [zones, monsters, items, classes, advanced_classes, skills, monster_skills, quests] =
-        await Promise.all([
-          fetch("/data/zones.json").then((r) => r.json()),
-          fetch("/data/monsters.json").then((r) => r.json()),
-          fetch("/data/items.json").then((r) => r.json()),
-          fetch("/data/classes.json").then((r) => r.json()),
-          fetch("/data/advanced_classes.json")
-            .then((r) => r.json())
-            .catch(() => []),
-          fetch("/data/skills.json").then((r) => r.json()),
-          fetch("/data/monster_skills.json")
-            .then((r) => r.json())
-            .catch(() => []),
-          fetch("/data/quests.json")
-            .then((r) => r.json())
-            .catch(() => []),
-        ]);
-      return { zones, monsters, items, classes, advanced_classes, skills, monster_skills, quests };
+      const [
+        zones,
+        monsters,
+        items,
+        classes,
+        advanced_classes,
+        skills,
+        monster_skills,
+        quests,
+        titles,
+        pets,
+      ] = await Promise.all([
+        fetch("/data/zones.json").then((r) => r.json()),
+        fetch("/data/monsters.json").then((r) => r.json()),
+        fetch("/data/items.json").then((r) => r.json()),
+        fetch("/data/classes.json").then((r) => r.json()),
+        fetch("/data/advanced_classes.json")
+          .then((r) => r.json())
+          .catch(() => []),
+        fetch("/data/skills.json").then((r) => r.json()),
+        fetch("/data/monster_skills.json")
+          .then((r) => r.json())
+          .catch(() => []),
+        fetch("/data/quests.json")
+          .then((r) => r.json())
+          .catch(() => []),
+        fetch("/data/titles.json")
+          .then((r) => r.json())
+          .catch(() => []),
+        fetch("/data/pets.json")
+          .then((r) => r.json())
+          .catch(() => []),
+      ]);
+      return {
+        zones,
+        monsters,
+        items,
+        classes,
+        advanced_classes,
+        skills,
+        monster_skills,
+        quests,
+        titles,
+        pets,
+      };
     }
     return invoke<GameCatalog>("get_game_data");
   },
@@ -136,12 +165,16 @@ export const tauriBridge = {
   async setVfxSettings(
     fullscreenEnabled: boolean,
     vfxOpacity: number,
-    focusMode: boolean
+    focusMode: boolean,
+    showWingsAura?: boolean,
+    bossKeyHotkey?: string
   ): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("set_vfx_settings", {
       fullscreenEnabled,
       vfxOpacity,
       focusMode,
+      showWingsAura: showWingsAura ?? null,
+      bossKeyHotkey: bossKeyHotkey ?? null,
     });
   },
 
@@ -279,6 +312,14 @@ export const tauriBridge = {
     return invoke<LanPvpState>("lan_host_room", { port: port ?? null });
   },
 
+  async lanHostCoop(kind: DungeonKind, tier: number, port?: number): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_host_coop", { kind, tier, port: port ?? null });
+  },
+
+  async lanStartCoop(): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("lan_start_coop");
+  },
+
   async lanJoinRoom(addr: string): Promise<LanPvpState> {
     return invoke<LanPvpState>("lan_join_room", { addr });
   },
@@ -293,6 +334,99 @@ export const tauriBridge = {
 
   async lanGetState(): Promise<LanPvpState> {
     return invoke<LanPvpState>("lan_get_state");
+  },
+
+  async lanTradeOpen(): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_trade_open");
+  },
+
+  async lanTradeSetOffer(instanceIds: string[], gold: number): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_trade_set_offer", { instanceIds, gold });
+  },
+
+  async lanTradeLock(locked: boolean): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_trade_lock", { locked });
+  },
+
+  async lanTradeConfirm(): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_trade_confirm");
+  },
+
+  async lanTradeCancel(): Promise<LanPvpState> {
+    return invoke<LanPvpState>("lan_trade_cancel");
+  },
+
+  async exportGhostCode(): Promise<string> {
+    return invoke<string>("export_ghost_code");
+  },
+
+  async importGhostDuel(code: string): Promise<LanPvpState> {
+    return invoke<LanPvpState>("import_ghost_duel", { code });
+  },
+
+  async salvageItem(instanceId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("salvage_item", { instanceId });
+  },
+
+  async salvageByRarity(rarity: ItemRarity): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("salvage_by_rarity", { rarity });
+  },
+
+  async craftTargetWeapon(weaponType: WeaponType): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("craft_target_weapon", { weaponType });
+  },
+
+  async socketGem(
+    instanceId: string | null,
+    slot: EquipSlot | null,
+    kind: GemKind,
+    grade: number
+  ): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("socket_gem", { instanceId, slot, kind, grade });
+  },
+
+  async unsocketGem(
+    instanceId: string | null,
+    slot: EquipSlot | null,
+    socketIdx: number
+  ): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("unsocket_gem", { instanceId, slot, socketIdx });
+  },
+
+  async fuseGems(kind: GemKind, grade: number): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("fuse_gems", { kind, grade });
+  },
+
+  async unlockPet(petId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("unlock_pet", { petId });
+  },
+
+  async equipPet(petId: string | null): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("equip_pet", { petId });
+  },
+
+  async feedPet(petId: string, instanceId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("feed_pet", { petId, instanceId });
+  },
+
+  async feedPetSurplus(petId: string): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("feed_pet_surplus", { petId });
+  },
+
+  async equipTitle(titleId: string | null): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("equip_title", { titleId });
+  },
+
+  async claimOfflineReward(): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("claim_offline_reward");
+  },
+
+  async startPomodoro(minutes: number): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("start_pomodoro", { minutes });
+  },
+
+  async stopPomodoro(): Promise<GameSnapshot> {
+    return invoke<GameSnapshot>("stop_pomodoro");
   },
 
   async setPaused(paused: boolean): Promise<GameSnapshot> {

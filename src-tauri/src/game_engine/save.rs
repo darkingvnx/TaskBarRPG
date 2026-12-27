@@ -35,6 +35,7 @@ impl GameEngine {
 
     /// Snapshots `SaveData` under lock so disk I/O can safely execute outside `Mutex<GameEngine>`.
     pub fn build_save_data(&self) -> SaveData {
+        let now_ms = now_unix_ms();
         SaveData {
             version: SAVE_VERSION,
             active_zone_id: self.active_zone_id.clone(),
@@ -44,7 +45,8 @@ impl GameEngine {
             environment: self.environment.clone(),
             vfx_settings: self.vfx_settings.clone(),
             shop_level: self.shop_level,
-            last_saved_unix_ms: now_unix_ms(),
+            last_saved_unix_ms: now_ms,
+            last_active_timestamp: now_ms / 1000,
         }
     }
 
@@ -116,6 +118,9 @@ impl GameEngine {
         self.environment.brightness = self.environment.brightness.clamp(0.50, 1.50);
         self.vfx_settings = save.vfx_settings;
         self.vfx_settings.vfx_opacity = self.vfx_settings.vfx_opacity.clamp(0.10, 0.80);
+        if self.vfx_settings.boss_key_hotkey.trim().is_empty() {
+            self.vfx_settings.boss_key_hotkey = "Ctrl+Alt+H".to_string();
+        }
         self.shop_level = save.shop_level.clamp(1, MAX_SHOP_LEVEL);
 
         // Migrate legacy buff_remaining_ms into consumables.atk_buff_remaining_ms
@@ -143,8 +148,53 @@ impl GameEngine {
         // Keep piecewise V4.0 EXP curve synchronized with current level
         self.player.exp_to_next = self.exp_curve_for(self.player.level);
 
+        // V7.0: Backfill gem sockets on legacy Tier III+ / Legendary / Mythic gear
+        let items_map_ref = &self.items_map;
+        let backfill = |item: &mut InventoryItem| {
+            if item.max_sockets == 0 {
+                if let Some(def) = items_map_ref.get(&item.item_id) {
+                    if def.tier >= 3
+                        || matches!(def.rarity, ItemRarity::Legendary | ItemRarity::Mythic)
+                    {
+                        item.max_sockets = GameEngine::roll_sockets_for_item(def.tier, def.rarity);
+                    }
+                }
+            }
+        };
+        for item in &mut self.player.inventory {
+            backfill(item);
+        }
+        for slot in [
+            EquipSlot::Weapon,
+            EquipSlot::Armor,
+            EquipSlot::Helmet,
+            EquipSlot::Boots,
+            EquipSlot::Ring,
+            EquipSlot::Amulet,
+            EquipSlot::Relic,
+        ] {
+            if let Some(ref mut eq) = self.player.equipment.get_mut(slot) {
+                backfill(eq);
+            }
+        }
+
         self.ensure_all_class_loadouts();
         self.ensure_campaign_initialized();
+        self.ensure_pets_initialized();
+        self.check_and_unlock_titles();
+
+        // V7.0 Offline Progress (10 min minimum, 12 hours cap)
+        let saved_ms = if save.last_saved_unix_ms > 0 {
+            save.last_saved_unix_ms
+        } else {
+            save.last_active_timestamp.saturating_mul(1000)
+        };
+        let now_ms = now_unix_ms();
+        if saved_ms > 0 && now_ms > saved_ms {
+            let elapsed_ms = now_ms - saved_ms;
+            self.pending_offline_reward = self.compute_offline_reward(elapsed_ms);
+        }
+
         let stats = self.derived_stats();
         self.player.current_hp = self.player.current_hp.clamp(1, stats.max_hp);
         self.player.rage = self.player.rage.clamp(0.0, 100.0);
@@ -157,6 +207,7 @@ impl GameEngine {
             .player
             .x
             .clamp(48.0, (self.playfield_width - 48.0).max(120.0));
+        self.pet_x = (self.player.x - 34.0).max(28.0);
         self.bump_revision();
         true
     }

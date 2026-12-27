@@ -3,6 +3,7 @@ mod dungeon;
 mod economy;
 mod save;
 mod stats;
+mod v7_systems;
 #[cfg(test)]
 mod tests;
 
@@ -16,11 +17,12 @@ use crate::models::{
     ActiveDungeonState, AdvancedClassDef, AffixKind, BalanceConfig, BountyKind, BountyQuest,
     BountyRewardKind, ClassDef, CombatEvent, DerivedStats, DroppedLoot, Element, EliteTrait,
     EnvironmentSettings, EquipSlot, Facing, GameCatalog, GameSnapshot, GameTickDelta,
-    GameTickPacket, GroundTrap, HeroAnimState, HitRect, InventoryItem, ItemAffix, ItemDef,
-    ItemRarity, LanPvpState, LootKind, MonsterBehavior, MonsterDef, MonsterInstance,
-    MonsterSkillDef, MonsterSkillKind, MonsterState, MythicPassive, PlayerState, SaveData,
-    SetBonusStatus, ShopOffer, ShopState, SkillDef, SkillLoadout, StoryQuestDef, SummonInstance,
-    TalentBranch, TimePhase, VfxSettings, WeaponPassive, WeaponType, ZoneDef,
+    GameTickPacket, GemKind, GemStack, GroundTrap, HeroAnimState, HitRect, InventoryItem,
+    ItemAffix, ItemDef, ItemRarity, LanPvpState, LootKind, MonsterBehavior, MonsterDef,
+    MonsterInstance, MonsterSkillDef, MonsterSkillKind, MonsterState, MythicPassive,
+    OfflineRewardSummary, PetDef, PetProgress, PlayerState, SaveData, SetBonusStatus, ShopOffer,
+    ShopState, SkillDef, SkillLoadout, SocketedGem, StoryQuestDef, SummonInstance, TalentBranch,
+    TimePhase, TitleDef, VfxSettings, WeaponPassive, WeaponType, ZoneDef,
 };
 
 const EMBEDDED_ZONES_JSON: &str = include_str!("../../../assets/data/zones.json");
@@ -32,9 +34,11 @@ const EMBEDDED_ADVANCED_CLASSES_JSON: &str =
 const EMBEDDED_SKILLS_JSON: &str = include_str!("../../../assets/data/skills.json");
 const EMBEDDED_MONSTER_SKILLS_JSON: &str = include_str!("../../../assets/data/monster_skills.json");
 const EMBEDDED_QUESTS_JSON: &str = include_str!("../../../assets/data/quests.json");
+const EMBEDDED_TITLES_JSON: &str = include_str!("../../../assets/data/titles.json");
+const EMBEDDED_PETS_JSON: &str = include_str!("../../../assets/data/pets.json");
 const EMBEDDED_BALANCE_JSON: &str = include_str!("../../../assets/data/balance.json");
 
-const SAVE_VERSION: u32 = 8;
+const SAVE_VERSION: u32 = 9;
 const BASE_HERO_MOVE_SPEED: f32 = 76.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
@@ -68,6 +72,8 @@ pub struct GameEngine {
     advanced_classes_map: HashMap<String, AdvancedClassDef>,
     skills_map: HashMap<String, SkillDef>,
     monster_skills_map: HashMap<String, MonsterSkillDef>,
+    titles_map: HashMap<String, TitleDef>,
+    pets_map: HashMap<String, PetDef>,
 
     pub active_zone_id: String,
     pub player: PlayerState,
@@ -87,6 +93,10 @@ pub struct GameEngine {
 
     pub active_dungeon: Option<ActiveDungeonState>,
     pub lan_pvp_cache: LanPvpState,
+    pub pending_offline_reward: Option<OfflineRewardSummary>,
+    pub pet_x: f32,
+    pub pet_facing: Facing,
+    pub coop_party_scale: f32,
 
     pub pending_events: Vec<CombatEvent>,
     pub paused: bool,
@@ -103,6 +113,8 @@ pub struct GameEngine {
     skill_rotation_idx: usize,
     patrol_target_x: f32,
     spawn_timer_ms: u32,
+    pet_skill_cd_ms: u32,
+    pet_magnet_accum_ms: u32,
     next_entity_uid: u64,
     next_item_seq: u64,
     next_offer_seq: u64,
@@ -163,6 +175,18 @@ impl GameEngine {
             .cloned()
             .map(|s| (s.id.clone(), s))
             .collect();
+        let titles_map: HashMap<String, TitleDef> = catalog
+            .titles
+            .iter()
+            .cloned()
+            .map(|t| (t.id.clone(), t))
+            .collect();
+        let pets_map: HashMap<String, PetDef> = catalog
+            .pets
+            .iter()
+            .cloned()
+            .map(|p| (p.id.clone(), p))
+            .collect();
 
         let default_zone = catalog
             .zones
@@ -179,6 +203,8 @@ impl GameEngine {
             advanced_classes_map,
             skills_map,
             monster_skills_map,
+            titles_map,
+            pets_map,
             active_zone_id: default_zone,
             player: PlayerState::default(),
             monsters: Vec::new(),
@@ -196,6 +222,10 @@ impl GameEngine {
             boss_spawn_remaining_ms: BOSS_SPAWN_INTERVAL_MS,
             active_dungeon: None,
             lan_pvp_cache: LanPvpState::default(),
+            pending_offline_reward: None,
+            pet_x: 146.0,
+            pet_facing: Facing::Right,
+            coop_party_scale: 1.0,
             pending_events: Vec::new(),
             paused: false,
             playfield_width: 1920.0,
@@ -210,6 +240,8 @@ impl GameEngine {
             skill_rotation_idx: 0,
             patrol_target_x: 520.0,
             spawn_timer_ms: 800,
+            pet_skill_cd_ms: 4000,
+            pet_magnet_accum_ms: 0,
             next_entity_uid: 1,
             next_item_seq: 1,
             next_offer_seq: 1,
@@ -230,6 +262,7 @@ impl GameEngine {
             engine.ensure_all_class_loadouts();
             engine.ensure_bounties();
             engine.ensure_campaign_initialized();
+            engine.ensure_pets_initialized();
             let stats = engine.derived_stats();
             engine.player.current_hp = stats.max_hp;
         } else {
@@ -240,8 +273,11 @@ impl GameEngine {
             engine.ensure_all_class_loadouts();
             engine.ensure_bounties();
             engine.ensure_campaign_initialized();
+            engine.ensure_pets_initialized();
+            engine.check_and_unlock_titles();
         }
 
+        engine.pet_x = (engine.player.x - 34.0).max(28.0);
         engine.roll_shop_offers();
         engine.spawn_monster();
         engine.spawn_monster();
@@ -269,6 +305,10 @@ impl GameEngine {
             .unwrap_or_else(|| EMBEDDED_MONSTER_SKILLS_JSON.to_string());
         let quests_str =
             Self::read_data_file("quests.json").unwrap_or_else(|| EMBEDDED_QUESTS_JSON.to_string());
+        let titles_str =
+            Self::read_data_file("titles.json").unwrap_or_else(|| EMBEDDED_TITLES_JSON.to_string());
+        let pets_str =
+            Self::read_data_file("pets.json").unwrap_or_else(|| EMBEDDED_PETS_JSON.to_string());
         let balance_str = Self::read_data_file("balance.json")
             .unwrap_or_else(|| EMBEDDED_BALANCE_JSON.to_string());
 
@@ -300,6 +340,12 @@ impl GameEngine {
         let quests: Vec<StoryQuestDef> = serde_json::from_str(&quests_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_QUESTS_JSON).expect("valid embedded quests.json")
         });
+        let titles: Vec<TitleDef> = serde_json::from_str(&titles_str).unwrap_or_else(|_| {
+            serde_json::from_str(EMBEDDED_TITLES_JSON).expect("valid embedded titles.json")
+        });
+        let pets: Vec<PetDef> = serde_json::from_str(&pets_str).unwrap_or_else(|_| {
+            serde_json::from_str(EMBEDDED_PETS_JSON).expect("valid embedded pets.json")
+        });
         let balance: BalanceConfig = serde_json::from_str(&balance_str).unwrap_or_else(|_| {
             serde_json::from_str(EMBEDDED_BALANCE_JSON).unwrap_or_default()
         });
@@ -313,6 +359,8 @@ impl GameEngine {
             skills,
             monster_skills,
             quests,
+            titles,
+            pets,
             balance,
         }
     }
@@ -515,6 +563,7 @@ impl GameEngine {
             self.player.gold = self.player.gold.saturating_add(gold);
             self.player.pvp_honor = self.player.pvp_honor.saturating_add(honor);
         }
+        self.check_and_unlock_titles();
         self.bump_revision();
     }
 
@@ -554,6 +603,10 @@ impl GameEngine {
             portal_active,
             portal_target_zone_name,
             lan_pvp: self.lan_pvp_cache.clone(),
+            pet_x: self.pet_x,
+            pet_facing: self.pet_facing,
+            pomodoro_active: self.player.pomodoro.active,
+            pomodoro_remaining_ms: self.player.pomodoro.remaining_ms,
         };
         let full_snapshot = if self.state_revision != last_emitted_rev {
             Some(self.peek_snapshot())
@@ -595,6 +648,9 @@ impl GameEngine {
             portal_active,
             portal_target_zone_name,
             lan_pvp: self.lan_pvp_cache.clone(),
+            pet_x: self.pet_x,
+            pet_facing: self.pet_facing,
+            pending_offline_reward: self.pending_offline_reward.clone(),
         }
     }
 
@@ -626,6 +682,9 @@ impl GameEngine {
             portal_active,
             portal_target_zone_name,
             lan_pvp: self.lan_pvp_cache.clone(),
+            pet_x: self.pet_x,
+            pet_facing: self.pet_facing,
+            pending_offline_reward: self.pending_offline_reward.clone(),
         }
     }
 }

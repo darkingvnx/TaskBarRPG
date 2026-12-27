@@ -28,6 +28,9 @@ pub struct DockState {
     pub last_metrics: Mutex<DockMetrics>,
     /// Cached physical geometry `(screen_w, screen_h, win_h)`.
     pub last_phys_size: Mutex<(i32, i32, i32)>,
+    /// Customizable global Panic / Boss Key combo (default `"Ctrl+Alt+H"`).
+    pub boss_key_hotkey: Mutex<String>,
+    pub boss_key_rev: AtomicU64,
 }
 
 impl Default for DockState {
@@ -51,6 +54,8 @@ impl Default for DockState {
                 popup_open: false,
             }),
             last_phys_size: Mutex::new((0, 0, 0)),
+            boss_key_hotkey: Mutex::new("Ctrl+Alt+H".to_string()),
+            boss_key_rev: AtomicU64::new(1),
         }
     }
 }
@@ -58,6 +63,19 @@ impl Default for DockState {
 impl DockState {
     pub fn is_effectively_visible(&self) -> bool {
         !self.user_hidden.load(Ordering::Relaxed) && !self.fullscreen_hidden.load(Ordering::Relaxed)
+    }
+
+    pub fn set_boss_key_hotkey(&self, hotkey: &str) {
+        let trimmed = hotkey.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(mut g) = self.boss_key_hotkey.lock() {
+            if *g != trimmed {
+                *g = trimmed.to_string();
+                self.boss_key_rev.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 
     fn bump_hitboxes_rev(&self) {
@@ -110,16 +128,20 @@ mod imp {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        MOD_SHIFT,
+    };
     use windows::Win32::UI::Shell::{
         SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
-        GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-        WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_THICKFRAME,
+        GetWindowLongPtrW, GetWindowRect, PeekMessageW, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MSG, PM_REMOVE, SM_CXSCREEN,
+        SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        SW_HIDE, SW_SHOWNOACTIVATE, WM_HOTKEY, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
     };
 
     fn get_hwnd(window: &WebviewWindow) -> Option<HWND> {
@@ -477,6 +499,83 @@ mod imp {
 
         set_ignore_cursor(window, dock, !hit, false);
     }
+
+    fn parse_boss_key(spec: &str) -> (HOT_KEY_MODIFIERS, u32) {
+        let mut mods = MOD_NOREPEAT;
+        let mut vk: u32 = b'H' as u32;
+        for part in spec.split('+') {
+            let token = part.trim().to_ascii_uppercase();
+            match token.as_str() {
+                "CTRL" | "CONTROL" => mods |= MOD_CONTROL,
+                "ALT" => mods |= MOD_ALT,
+                "SHIFT" => mods |= MOD_SHIFT,
+                "F8" => vk = 0x77,
+                "F9" => vk = 0x78,
+                "F10" => vk = 0x79,
+                "F11" => vk = 0x7A,
+                "F12" => vk = 0x7B,
+                s if s.len() == 1 => {
+                    let b = s.as_bytes()[0];
+                    if b.is_ascii_alphanumeric() {
+                        vk = b as u32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        // If user picked a letter with no modifier, default to Ctrl+Alt so we don't hijack typing!
+        if vk < 0x70 && (mods.0 & (MOD_CONTROL.0 | MOD_ALT.0 | MOD_SHIFT.0)) == 0 {
+            mods |= MOD_CONTROL | MOD_ALT;
+        }
+        (mods, vk)
+    }
+
+    /// Global Panic / Boss Key thread using Win32 `RegisterHotKey` (< 0.1s hide/show).
+    /// Automatically unregisters and re-registers when the user changes hotkey in Settings.
+    pub fn spawn_boss_key_listener(app: AppHandle, dock: Arc<DockState>) {
+        std::thread::spawn(move || {
+            const HOTKEY_ID: i32 = 0x7001;
+            let mut active_rev = 0u64;
+            let mut registered = false;
+
+            loop {
+                let rev = dock.boss_key_rev.load(Ordering::Relaxed);
+                if rev != active_rev {
+                    if registered {
+                        unsafe {
+                            let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID);
+                        }
+                        registered = false;
+                    }
+                    let spec = dock
+                        .boss_key_hotkey
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| "Ctrl+Alt+H".to_string());
+                    let (mods, vk) = parse_boss_key(&spec);
+                    unsafe {
+                        if RegisterHotKey(HWND::default(), HOTKEY_ID, mods, vk).is_ok() {
+                            registered = true;
+                        }
+                    }
+                    active_rev = rev;
+                }
+
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, HWND::default(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE)
+                        .as_bool()
+                    {
+                        if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
+                            toggle_user_visibility(&app, &dock);
+                        }
+                    }
+                }
+
+                std::thread::sleep(Duration::from_millis(35));
+            }
+        });
+    }
 }
 
 // ============================================================================
@@ -530,6 +629,8 @@ mod imp {
             set_ignore_cursor(window, dock, true, false);
         }
     }
+
+    pub fn spawn_boss_key_listener(_app: AppHandle, _dock: Arc<DockState>) {}
 }
 
 // ============================================================================
@@ -543,6 +644,9 @@ pub fn init_docking(app: &AppHandle, dock: Arc<DockState>) {
             let _ = app.emit("dock-metrics-changed", &metrics);
         }
     }
+
+    // Dedicated global Panic / Boss Key listener thread (<0.1s hide/show)
+    imp::spawn_boss_key_listener(app.clone(), Arc::clone(&dock));
 
     // Dedicated 40ms background OS thread for global GetCursorPos hit-testing
     let app_cursor = app.clone();

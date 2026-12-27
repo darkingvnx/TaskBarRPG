@@ -369,6 +369,14 @@ async function bootstrap(): Promise<void> {
     base.portal_active = d.portal_active;
     base.portal_target_zone_name = d.portal_target_zone_name;
     base.lan_pvp = d.lan_pvp;
+    if (typeof d.pet_x === "number") base.pet_x = d.pet_x;
+    if (d.pet_facing) base.pet_facing = d.pet_facing;
+    if (p.pomodoro) {
+      if (typeof d.pomodoro_active === "boolean") p.pomodoro.active = d.pomodoro_active;
+      if (typeof d.pomodoro_remaining_ms === "number") {
+        p.pomodoro.remaining_ms = d.pomodoro_remaining_ms;
+      }
+    }
     base.events = d.events;
     base.paused = d.paused;
     base.playfield_width = d.playfield_width;
@@ -443,9 +451,23 @@ async function bootstrap(): Promise<void> {
       if (!isTauriRuntime()) return;
       applyAll(await tauriBridge.setEnvironmentSettings(visible, opacity, brightness));
     },
-    onSetVfxSettings: async (fullscreenEnabled, vfxOpacity, focusMode) => {
+    onSetVfxSettings: async (
+      fullscreenEnabled,
+      vfxOpacity,
+      focusMode,
+      showWingsAura,
+      bossKeyHotkey
+    ) => {
       if (!isTauriRuntime()) return;
-      applyAll(await tauriBridge.setVfxSettings(fullscreenEnabled, vfxOpacity, focusMode));
+      applyAll(
+        await tauriBridge.setVfxSettings(
+          fullscreenEnabled,
+          vfxOpacity,
+          focusMode,
+          showWingsAura,
+          bossKeyHotkey
+        )
+      );
     },
     onEquip: async (instanceId) => {
       if (!isTauriRuntime()) return;
@@ -589,6 +611,16 @@ async function bootstrap(): Promise<void> {
       if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
       return updateLanInSnapshot(await tauriBridge.lanHostRoom(port));
     },
+    onLanHostCoop: async (kind, tier, port) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanHostCoop(kind, tier, port));
+    },
+    onLanStartCoop: async () => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.lanStartCoop();
+      applyAll(out.snapshot);
+      return out.message;
+    },
     onLanJoin: async (addr) => {
       if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
       return updateLanInSnapshot(await tauriBridge.lanJoinRoom(addr));
@@ -604,6 +636,116 @@ async function bootstrap(): Promise<void> {
     onLanRefresh: async () => {
       if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
       return updateLanInSnapshot(await tauriBridge.lanGetState());
+    },
+    onLanTradeOpen: async () => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanTradeOpen());
+    },
+    onLanTradeSetOffer: async (instanceIds, gold) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanTradeSetOffer(instanceIds, gold));
+    },
+    onLanTradeLock: async (locked) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanTradeLock(locked));
+    },
+    onLanTradeConfirm: async () => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanTradeConfirm());
+    },
+    onLanTradeCancel: async () => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.lanTradeCancel());
+    },
+    onExportGhostCode: async () => {
+      if (!isTauriRuntime()) return "TRPG7:PREVIEW";
+      return tauriBridge.exportGhostCode();
+    },
+    onImportGhostDuel: async (code) => {
+      if (!isTauriRuntime()) throw "Chỉ khả dụng trong bản Windows (.exe)";
+      return updateLanInSnapshot(await tauriBridge.importGhostDuel(code));
+    },
+    onSalvageItem: async (instanceId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.salvageItem(instanceId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onSalvageByRarity: async (rarity) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.salvageByRarity(rarity);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onCraftTargetWeapon: async (weaponType) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.craftTargetWeapon(weaponType);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onSocketGem: async (instanceId, slot, kind, grade) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.socketGem(instanceId, slot, kind, grade);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onUnsocketGem: async (instanceId, slot, socketIdx) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.unsocketGem(instanceId, slot, socketIdx);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onFuseGems: async (kind, grade) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.fuseGems(kind, grade);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onUnlockPet: async (petId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.unlockPet(petId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onEquipPet: async (petId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.equipPet(petId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onFeedPet: async (petId, instanceId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.feedPet(petId, instanceId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onFeedPetSurplus: async (petId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.feedPetSurplus(petId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onEquipTitle: async (titleId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.equipTitle(titleId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onClaimOfflineReward: async () => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.claimOfflineReward();
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onStartPomodoro: async (minutes) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.startPomodoro(minutes);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onStopPomodoro: async () => {
+      if (!isTauriRuntime()) return;
+      applyAll(await tauriBridge.stopPomodoro());
     },
     onTogglePause: async (paused) => {
       const snap = previewMock
