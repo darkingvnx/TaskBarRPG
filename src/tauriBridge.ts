@@ -413,6 +413,14 @@ export const tauriBridge = {
     return invoke<ActionOutcome>("feed_pet_surplus", { petId });
   },
 
+  async feedPetEssence(petId: string, essenceAmount: number): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("feed_pet_essence", { petId, essenceAmount });
+  },
+
+  async equipWing(wingId: number | null): Promise<ActionOutcome> {
+    return invoke<ActionOutcome>("equip_wing", { wingId });
+  },
+
   async equipTitle(titleId: string | null): Promise<ActionOutcome> {
     return invoke<ActionOutcome>("equip_title", { titleId });
   },

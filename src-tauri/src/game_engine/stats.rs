@@ -452,18 +452,16 @@ impl GameEngine {
             magic_find += 0.30;
         }
 
-        // V7.0 Active Companion Pet Passive Bonus (scales with Pet Level & Evolution Stage)
+        // V7.2 Active Companion Pet Passive Bonus (16 Species x 8 Evolution Stages)
         let mut pet_atk_mult = 1.0_f32;
+        let mut pet_hp_mult = 1.0_f32;
+        let mut pet_def_mult = 1.0_f32;
         if let Some(ref pid) = self.player.active_pet_id {
             if let (Some(p_prog), Some(p_def)) = (
                 self.player.pets.iter().find(|p| &p.id == pid && p.unlocked),
                 self.pets_map.get(pid),
             ) {
-                let stage_scale = match p_prog.stage() {
-                    3 => 1.8,
-                    2 => 1.35,
-                    _ => 1.0,
-                };
+                let stage_scale = 1.0 + 0.14 * (p_prog.stage().saturating_sub(1) as f32);
                 let val = (p_def.base_bonus
                     + p_def.per_level_bonus * (p_prog.level.saturating_sub(1) as f32))
                     * stage_scale;
@@ -472,6 +470,19 @@ impl GameEngine {
                     "gold_find" => gold_find += val,
                     "magic_find" => magic_find += val,
                     "crit_rate" => crit_rate += val,
+                    "crit_damage" => crit_damage += val,
+                    "hp_def_pct" => {
+                        pet_hp_mult += val;
+                        pet_def_mult += val;
+                    }
+                    "attack_speed" => atk_speed_bonus += val,
+                    "cdr" => cdr += val,
+                    "lifesteal" => lifesteal += val,
+                    "all_stats_pct" => {
+                        pet_hp_mult += val;
+                        pet_atk_mult += val;
+                        pet_def_mult += val;
+                    }
                     _ => {}
                 }
             }
@@ -520,6 +531,7 @@ impl GameEngine {
             * rebirth_mult
             * breakthrough_mult
             * adv_hp_mult
+            * pet_hp_mult
             * title_hp_mult)
             .round() as i32;
 
@@ -552,6 +564,7 @@ impl GameEngine {
             * rebirth_mult
             * breakthrough_mult
             * adv_def_mult
+            * pet_def_mult
             * title_def_mult)
             .round() as i32;
 

@@ -775,6 +775,34 @@ fn feed_pet_surplus(state: State<'_, AppState>, pet_id: String) -> Result<Action
 }
 
 #[tauri::command]
+fn feed_pet_essence(
+    state: State<'_, AppState>,
+    pet_id: String,
+    essence_amount: u64,
+) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.feed_pet_essence(&pet_id, essence_amount)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
+fn equip_wing(state: State<'_, AppState>, wing_id: Option<u8>) -> Result<ActionOutcome, String> {
+    mutate_and_save(&state.engine, |engine| {
+        let msg = engine.equip_wing(wing_id)?;
+        Ok(ActionOutcome {
+            snapshot: engine.peek_snapshot(),
+            message: msg,
+            success: true,
+        })
+    })
+}
+
+#[tauri::command]
 fn equip_title(
     state: State<'_, AppState>,
     title_id: Option<String>,
@@ -1408,6 +1436,8 @@ fn main() {
             equip_pet,
             feed_pet,
             feed_pet_surplus,
+            feed_pet_essence,
+            equip_wing,
             equip_title,
             claim_offline_reward,
             start_pomodoro,

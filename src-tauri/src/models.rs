@@ -174,10 +174,18 @@ pub struct TitleDef {
     pub bonus_label: String,
 }
 
+fn default_pet_sheet() -> String {
+    "pets_mythic".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PetDef {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_pet_sheet")]
+    pub sheet: String,
+    #[serde(default)]
+    pub row: u8,
     pub element: Element,
     pub color: String,
     pub accent_color: String,
@@ -210,10 +218,22 @@ fn default_pet_exp_next() -> u64 {
 }
 
 impl PetProgress {
+    /// 8 Evolution Stages (1..=8) mapped to sprite columns 0..=7:
+    /// Lv.1 (Egg), Lv.5, Lv.10, Lv.18, Lv.28, Lv.40, Lv.55, Lv.70 (Ultimate)
     pub fn stage(&self) -> u8 {
-        if self.level >= 35 {
+        if self.level >= 70 {
+            8
+        } else if self.level >= 55 {
+            7
+        } else if self.level >= 40 {
+            6
+        } else if self.level >= 28 {
+            5
+        } else if self.level >= 18 {
+            4
+        } else if self.level >= 10 {
             3
-        } else if self.level >= 15 {
+        } else if self.level >= 5 {
             2
         } else {
             1
@@ -1195,6 +1215,8 @@ pub struct PvpFighterSnapshot {
     pub equipped_title: Option<String>,
     #[serde(default)]
     pub equipped_title_color: Option<String>,
+    #[serde(default)]
+    pub equipped_wing_id: Option<u8>,
     pub element: Element,
     pub ready: bool,
 }
@@ -1392,6 +1414,10 @@ pub struct PlayerState {
     pub undying_cooldown_ms: u32,
     #[serde(default)]
     pub undying_active_ms: u32,
+    #[serde(default)]
+    pub unlocked_wings: Vec<u8>,
+    #[serde(default)]
+    pub equipped_wing_id: Option<u8>,
     pub level: u32,
     pub exp: u64,
     pub exp_to_next: u64,
@@ -1467,6 +1493,8 @@ impl Default for PlayerState {
             highest_gem_grade: 0,
             undying_cooldown_ms: 0,
             undying_active_ms: 0,
+            unlocked_wings: Vec::new(),
+            equipped_wing_id: None,
             level: 1,
             exp: 0,
             exp_to_next: 150,

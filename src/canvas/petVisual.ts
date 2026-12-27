@@ -1,29 +1,43 @@
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Sprite } from "pixi.js";
 import type { Facing } from "../types";
+import { spriteManager } from "./spriteManager";
 
 const OUTLINE = 0x090b12;
 
 export interface PetRenderState {
   petId: string;
-  stage: number; // 1 = Baby/Egg, 2 = Adult, 3 = Ancient
+  sheet?: string;
+  row?: number;
+  stage: number; // 1..=8 (Col 0 Egg -> Col 7 Ultimate)
+  color?: string;
   facing: Facing;
   x: number;
   groundY: number;
 }
 
+function parseHex(hex: string | undefined, fallback: number): number {
+  if (!hex) return fallback;
+  const n = Number.parseInt(hex.replace(/^#/, ""), 16);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 /**
- * Compact pixel-vector Companion Pet Renderer (v7.0):
- * Draws 4 distinct species (`fire_dragon`, `lucky_cat`, `snow_owl`, `void_sprite`)
- * across 3 visual Evolution Stages while remaining crisp inside the 110px Taskbar strip.
+ * Companion Pet Renderer v7.2:
+ * - Primary: Renders 16 species x 8 evolution stages (128 pixel-art forms from `pets_mythic.png` & `pets_dark.png`),
+ *   scaling height from 26px (Egg) to 36px (Ultimate Stage 8) with smooth hover/bounce motion.
+ * - Fallback: Procedural pixel-vector renderer if pet sprite sheet is missing.
  */
 export class PetVisual {
   public readonly container = new Container();
   private auraGfx = new Graphics();
+  private petSprite = new Sprite();
   private bodyGfx = new Graphics();
   private time = 0;
 
   constructor() {
-    this.container.addChild(this.auraGfx, this.bodyGfx);
+    this.petSprite.anchor.set(0.5, 1.0);
+    this.petSprite.visible = false;
+    this.container.addChild(this.auraGfx, this.petSprite, this.bodyGfx);
     this.container.visible = false;
   }
 
@@ -34,51 +48,74 @@ export class PetVisual {
   update(dt: number, state: PetRenderState): void {
     this.time += dt;
     this.container.visible = true;
-    const hover =
-      state.petId === "lucky_cat"
-        ? Math.abs(Math.sin(this.time * 6.5)) * -2.2
-        : Math.sin(this.time * 5.2) * 2.6 - 5.5;
+    const stage = Math.max(1, Math.min(8, state.stage));
+    const isEgg = stage === 1;
+    const isFlying =
+      !isEgg &&
+      (state.petId.includes("phoenix") ||
+        state.petId.includes("dragon") ||
+        state.petId.includes("pegasus") ||
+        state.petId.includes("griffin") ||
+        state.petId.includes("wyvern") ||
+        state.petId.includes("void") ||
+        state.petId.includes("demon"));
+
+    const hover = isEgg
+      ? Math.abs(Math.sin(this.time * 5.0)) * -2.2
+      : isFlying
+        ? Math.sin(this.time * 5.4) * 2.4 - 4.2
+        : Math.abs(Math.sin(this.time * 7.2)) * -2.5;
+
     this.container.x = Math.round(state.x);
     this.container.y = Math.round(state.groundY + hover);
     const dir = state.facing === "right" ? 1 : -1;
+
+    const aura = this.auraGfx;
+    aura.clear();
+    // Ground shadow
+    aura.ellipse(0, -hover - 1, 7 + stage * 0.7, 2.2).fill({ color: 0x05070d, alpha: 0.38 });
+
+    // High-stage radiant halo (Stages 6..8)
+    if (stage >= 6) {
+      const col = parseHex(state.color, 0x38bdf8);
+      const pulse = 0.28 + 0.16 * Math.sin(this.time * 6);
+      aura
+        .beginPath()
+        .ellipse(0, -hover - 1, 10 + stage * 0.8, 3.4)
+        .stroke({ color: col, width: 1.4, alpha: pulse });
+    }
+
+    const petTex = spriteManager.getPetTexture(state.sheet, state.row ?? 0, stage);
+    if (petTex) {
+      this.petSprite.texture = petTex;
+      this.petSprite.visible = true;
+      this.bodyGfx.visible = false;
+      const targetH = Math.round(25 + stage * 1.4); // 26px (Stage 1) -> 36px (Stage 8)
+      const s = targetH / Math.max(1, petTex.height);
+      const squash = 1 + Math.sin(this.time * 6.5) * 0.03;
+      this.petSprite.scale.set(dir * s * (2 - squash), s * squash);
+      this.petSprite.y = 1;
+      return;
+    }
+
+    // Fallback to procedural drawing
+    this.petSprite.visible = false;
+    this.bodyGfx.visible = true;
     this.bodyGfx.scale.set(dir, 1);
 
     const g = this.bodyGfx;
     g.clear();
-    const aura = this.auraGfx;
-    aura.clear();
-
-    const stage = Math.max(1, Math.min(3, state.stage));
+    const legacyStage = stage >= 6 ? 3 : stage >= 3 ? 2 : 1;
     const flap = Math.sin(this.time * 11) * 2.2;
 
-    // Ground shadow
-    aura.ellipse(0, -hover - 1, 7 + stage * 1.5, 2.0).fill({ color: 0x05070d, alpha: 0.36 });
-
-    // Stage 3 Ancient radiant halo ring
-    if (stage >= 3) {
-      const col =
-        state.petId === "fire_dragon"
-          ? 0xf97316
-          : state.petId === "lucky_cat"
-            ? 0xfacc15
-            : state.petId === "snow_owl"
-              ? 0x38bdf8
-              : 0xc084fc;
-      const pulse = 0.32 + 0.16 * Math.sin(this.time * 6);
-      aura
-        .beginPath()
-        .circle(0, -9, 11.5)
-        .stroke({ color: col, width: 1.3, alpha: pulse });
-    }
-
     if (state.petId === "fire_dragon") {
-      this.drawFireDragon(g, stage, flap);
+      this.drawFireDragon(g, legacyStage, flap);
     } else if (state.petId === "lucky_cat") {
-      this.drawLuckyCat(g, stage);
+      this.drawLuckyCat(g, legacyStage);
     } else if (state.petId === "snow_owl") {
-      this.drawSnowOwl(g, stage, flap);
+      this.drawSnowOwl(g, legacyStage, flap);
     } else {
-      this.drawVoidSprite(g, stage, flap);
+      this.drawVoidSprite(g, legacyStage, flap);
     }
   }
 

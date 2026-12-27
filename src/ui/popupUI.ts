@@ -1,4 +1,14 @@
 import { renderClassAvatarDataUrl } from "../canvas/spriteLoader";
+import {
+  getGemIconIndex,
+  getSlotDefaultIconIndex,
+  getWeaponIconIndex,
+  PET_STAGE_LEVELS,
+  petLevelToStage,
+  spriteManager,
+  UI_ICON_INDEX,
+  WING_THEMES,
+} from "../canvas/spriteManager";
 import type {
   ClassId,
   DungeonKind,
@@ -45,7 +55,7 @@ import {
 } from "./popupConstants";
 
 export type PopupTab = "inventory" | "shop" | "skills" | "map_settings" | "dungeon" | "pvp";
-type InvSubTab = "gear" | "gems" | "pets";
+type InvSubTab = "gear" | "gems" | "pets" | "wings";
 type ShopSubTab = "gear" | "consumables" | "forge";
 type SkillSubTab = "skills" | "talents" | "rebirth";
 type MapSubTab = "zones" | "bounties" | "bestiary" | "titles" | "settings";
@@ -140,6 +150,8 @@ export interface PopupCallbacks {
   onEquipPet: (petId: string | null) => Promise<string>;
   onFeedPet: (petId: string, instanceId: string) => Promise<string>;
   onFeedPetSurplus: (petId: string) => Promise<string>;
+  onFeedPetEssence: (petId: string, essenceAmount: number) => Promise<string>;
+  onEquipWing: (wingId: number | null) => Promise<string>;
   onEquipTitle: (titleId: string | null) => Promise<string>;
   onClaimOfflineReward: () => Promise<string>;
   onStartPomodoro: (minutes: number) => Promise<string>;
@@ -152,6 +164,15 @@ export interface PopupCallbacks {
 const MAX_ENHANCE = 15;
 const MAX_SKILL_LEVEL = 5;
 const MAX_TALENT_LEVEL = 20;
+
+const RARITY_GLOW_STYLE: Record<ItemRarity, string> = {
+  common: "border-zinc-500/70 bg-slate-900/90",
+  uncommon: "border-emerald-400/80 bg-emerald-950/60 shadow-[0_0_5px_rgba(52,211,153,0.35)]",
+  rare: "border-sky-400/90 bg-sky-950/60 shadow-[0_0_6px_rgba(56,189,248,0.45)]",
+  epic: "border-purple-400/90 bg-purple-950/65 shadow-[0_0_7px_rgba(192,132,252,0.5)]",
+  legendary: "border-amber-400 bg-amber-950/70 shadow-[0_0_8px_rgba(250,204,21,0.6)]",
+  mythic: "border-red-500 bg-red-950/80 shadow-[0_0_10px_rgba(239,68,68,0.75)]",
+};
 
 export class PopupUI {
   private container: HTMLElement;
@@ -182,7 +203,7 @@ export class PopupUI {
   private pendingRebirthBase: ClassId | null = null;
   private pendingRebirthAdv: string | null = null;
 
-  // v7.0 UI states
+  // v7.0 / v7.2 UI states
   private craftWeaponType: WeaponType = "sword";
   private coopKind: DungeonKind = "boss_rush";
   private coopTier = 1;
@@ -191,6 +212,8 @@ export class PopupUI {
   private tradeOfferIds = new Set<string>();
   private tradeGoldInput = "0";
   private selectedSocketGem = "";
+  private petFilter: "all" | "mythic" | "dark" = "all";
+  private wingThemeRow = 0;
 
   private toastMessage: string | null = null;
   private toastTimeout: number | null = null;
@@ -225,6 +248,43 @@ export class PopupUI {
 
   get opened(): boolean {
     return this.isOpen;
+  }
+
+  refreshSprites(): void {
+    this.forceRender();
+  }
+
+  private renderPixelIcon(
+    url: string | null,
+    fallback: string,
+    sizePx = 18,
+    extraCls = ""
+  ): string {
+    if (!url) {
+      return `<span class="inline-flex items-center justify-center shrink-0 leading-none ${extraCls}" style="width:${sizePx}px;height:${sizePx}px;">${fallback}</span>`;
+    }
+    return `<img src="${url}" alt="" class="shrink-0 object-contain ${extraCls}" style="width:${sizePx}px;height:${sizePx}px;image-rendering:pixelated;" />`;
+  }
+
+  private renderItemIconBox(
+    def: ItemDef | null | undefined,
+    slot: EquipSlot,
+    sizePx = 22
+  ): string {
+    const url = def
+      ? spriteManager.getItemIconDataUrl(def)
+      : spriteManager.getIconDataUrl(getSlotDefaultIconIndex(slot));
+    const glowCls = def
+      ? RARITY_GLOW_STYLE[def.rarity]
+      : slot === "relic"
+        ? "border-dashed border-amber-500/50 bg-slate-900/70 opacity-60"
+        : "border-dashed border-slate-600/70 bg-slate-900/60 opacity-55";
+    const innerPx = Math.max(12, sizePx - 4);
+    return `<span class="inline-flex items-center justify-center shrink-0 rounded border ${glowCls}" style="width:${sizePx}px;height:${sizePx}px;">${this.renderPixelIcon(
+      url,
+      SLOT_ICONS[slot],
+      innerPx
+    )}</span>`;
   }
 
   getCurrentRect(): HitRect | null {
@@ -341,7 +401,8 @@ export class PopupUI {
       ? `${lp.phase}:${lp.mode ?? "pvp"}:${lp.is_ghost_match ? 1 : 0}:${lp.local_ready ? 1 : 0}:${lp.peer_ready ? 1 : 0}:${lp.opponent?.name ?? ""}:${(lp.coop_peers ?? []).length}:${lp.discovered_rooms.length}:${lp.winner_is_local ?? ""}:${p.pvp_record?.wins ?? 0}-${p.pvp_record?.losses ?? 0}:${tradeKey}`
       : "";
     const gemsKey = (p.gems ?? []).map((g) => `${g.kind[0]}${g.grade}x${g.count}`).join(",");
-    const petsKey = `${p.active_pet_id ?? ""}|${(p.pets ?? []).map((pt) => `${pt.id}:${pt.unlocked ? 1 : 0}:${pt.level}:${pt.exp}`).join(",")}`;
+    const petsKey = `${p.active_pet_id ?? ""}|${this.petFilter}|${(p.pets ?? []).map((pt) => `${pt.id}:${pt.unlocked ? 1 : 0}:${pt.level}:${pt.exp}`).join(",")}`;
+    const wingsKey = `${p.equipped_wing_id ?? "auto"}|${(p.unlocked_wings ?? []).length}|${this.wingThemeRow}`;
     const titlesKey = `${p.equipped_title ?? ""}|${(p.unlocked_titles ?? []).length}`;
     const bestiaryKey = Object.entries(p.bestiary ?? {})
       .map(([k, v]) => `${k}:${v}`)
@@ -379,6 +440,7 @@ export class PopupUI {
       invKey,
       gemsKey,
       petsKey,
+      wingsKey,
       titlesKey,
       bestiaryKey,
       pomoKey,
@@ -1212,6 +1274,38 @@ export class PopupUI {
           }
           break;
         }
+        case "feed-pet-essence": {
+          const petId = target.dataset.id;
+          const amt = Number(target.dataset.amount ?? 15);
+          if (petId) {
+            const msg = await this.callbacks.onFeedPetEssence(petId, amt);
+            this.showToast(msg);
+          }
+          break;
+        }
+        case "pick-pet-filter": {
+          const flt = target.dataset.filter as "all" | "mythic" | "dark" | undefined;
+          if (flt) {
+            this.petFilter = flt;
+            this.forceRender();
+          }
+          break;
+        }
+        case "pick-wing-row": {
+          const row = Number(target.dataset.row ?? 0);
+          if (Number.isFinite(row) && row >= 0 && row < 8) {
+            this.wingThemeRow = row;
+            this.forceRender();
+          }
+          break;
+        }
+        case "equip-wing": {
+          const raw = target.dataset.wing;
+          const wingId = raw !== undefined && raw !== "" ? Number(raw) : null;
+          const msg = await this.callbacks.onEquipWing(wingId);
+          this.showToast(msg);
+          break;
+        }
         case "equip-title": {
           const id = target.dataset.id || null;
           const msg = await this.callbacks.onEquipTitle(id);
@@ -1351,7 +1445,7 @@ export class PopupUI {
   private renderStructure(): void {
     const snap = this.snapshot;
     if (!snap || !this.catalog) {
-      this.panelEl.innerHTML = `<div class="p-4 text-center text-slate-400">Đang tải Taskbar RPG v7.0...</div>`;
+      this.panelEl.innerHTML = `<div class="p-4 text-center text-slate-400">Đang tải Taskbar RPG v7.2...</div>`;
       return;
     }
 
@@ -1366,6 +1460,21 @@ export class PopupUI {
     const essence = p.forge_essence ?? 0;
     const off = snap.pending_offline_reward;
     const pomo = p.pomodoro;
+    const essenceIcon = this.renderPixelIcon(
+      spriteManager.getIconDataUrl(UI_ICON_INDEX.forge_essence),
+      "⚒",
+      11
+    );
+    const shardIcon = this.renderPixelIcon(
+      spriteManager.getIconDataUrl(UI_ICON_INDEX.relic_shard),
+      "🔮",
+      11
+    );
+    const honorIcon = this.renderPixelIcon(
+      spriteManager.getIconDataUrl(UI_ICON_INDEX.pvp_honor),
+      "🏅",
+      11
+    );
 
     this.panelEl.innerHTML = `
       <!-- Header (32px) -->
@@ -1374,9 +1483,9 @@ export class PopupUI {
           <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[9.5px] shrink-0">LV.${p.level}/${maxCap}</span>
           ${rebirthCount > 0 ? `<span class="px-1 py-0.5 rounded bg-fuchsia-950/90 border border-fuchsia-400/60 text-fuchsia-300 font-bold text-[9px] shrink-0">R${rebirthCount}</span>` : ""}
           <span data-live="sp" class="px-1 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 text-cyan-300 font-bold text-[8.5px] shrink-0">✨${p.skill_points}SP</span>
-          <span title="Tinh Chất Rèn (Phân giải đồ → Đúc vũ khí tại Lò Rèn)" class="px-1 py-0.5 rounded bg-orange-950/70 border border-orange-400/40 text-orange-300 text-[8.5px] font-bold shrink-0">⚒${essence}</span>
-          <span title="Mảnh Cổ Vật (rơi Hầm Ngục Tier IV–V)" class="px-1 py-0.5 rounded bg-red-950/70 border border-red-400/40 text-red-300 text-[8.5px] font-bold shrink-0">🔮${shards}</span>
-          <span title="Điểm Vinh Quang PvP LAN" class="px-1 py-0.5 rounded bg-indigo-950/70 border border-indigo-400/40 text-indigo-300 text-[8.5px] font-bold shrink-0">🏅${honor}</span>
+          <span title="Tinh Chất Rèn (Phân giải đồ → Đúc vũ khí tại Lò Rèn / Nuôi Pet)" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-orange-950/70 border border-orange-400/40 text-orange-300 text-[8.5px] font-bold shrink-0">${essenceIcon}${essence}</span>
+          <span title="Mảnh Cổ Vật (rơi Hầm Ngục Tier IV–V)" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-red-950/70 border border-red-400/40 text-red-300 text-[8.5px] font-bold shrink-0">${shardIcon}${shards}</span>
+          <span title="Điểm Vinh Quang PvP LAN" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-indigo-950/70 border border-indigo-400/40 text-indigo-300 text-[8.5px] font-bold shrink-0">${honorIcon}${honor}</span>
           ${
             off
               ? `<button data-action="claim-offline" title="Thu hoạch Ngoại tuyến (${Math.round(off.elapsed_seconds / 60)} phút tại ${escapeHtml(off.zone_name)}: +${off.gold}🪙, +${off.exp} EXP)" class="px-1.5 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[8.5px] animate-pulse shrink-0">🌙 Nhận Thu Hoạch (+${off.gold}🪙)</button>`
@@ -1423,7 +1532,10 @@ export class PopupUI {
   private renderLeftColumn(snap: GameSnapshot): string {
     const p = snap.player;
     const st = snap.derived_stats;
-    const avatarUrl = this.avatarCache.get(p.class_id) ?? "";
+    const avatarUrl =
+      spriteManager.getHeroAvatarDataUrl(p.class_id, p.advanced_class) ??
+      this.avatarCache.get(p.class_id) ??
+      "";
     const baseClassDef = this.catalog?.classes.find((c) => c.id === p.class_id);
     const advClassDef = p.advanced_class
       ? (this.catalog?.advanced_classes ?? []).find((a) => a.id === p.advanced_class)
@@ -1470,27 +1582,31 @@ export class PopupUI {
       const selected = this.selection?.kind === "equipped" && this.selection.slot === slot;
       const isBadWeapon = slot === "weapon" && !st.weapon_compatible;
       const borderCls = isBadWeapon
-        ? "border-rose-500 animate-pulse"
+        ? "border-rose-500 animate-pulse bg-rose-950/50"
         : def
-          ? RARITY_STYLES[def.rarity].border
+          ? RARITY_GLOW_STYLE[def.rarity]
           : slot === "relic"
-            ? "border-dashed border-amber-500/60"
-            : "border-dashed border-slate-600";
+            ? "border-dashed border-amber-500/60 bg-rpg-card"
+            : "border-dashed border-slate-600 bg-rpg-card";
       const textCls = def ? RARITY_STYLES[def.rarity].text : "text-slate-500";
       const enhBadge =
         eq && eq.enhance_level > 0
-          ? `<span class="text-amber-300 font-bold">+${eq.enhance_level}</span>`
+          ? `<span class="text-amber-300 font-bold text-[7.5px] leading-none">+${eq.enhance_level}</span>`
           : "";
+      const iconUrl = def
+        ? spriteManager.getItemIconDataUrl(def)
+        : spriteManager.getIconDataUrl(getSlotDefaultIconIndex(slot));
       return `
         <button data-action="select-equipped" data-slot="${slot}" title="${
           def ? escapeHtml(def.name) : `${SLOT_LABELS[slot]} trống`
-        }" class="px-1 py-0.5 rounded border bg-rpg-card hover:bg-slate-800 transition-colors text-left min-w-0 ${borderCls} ${
+        }" class="px-1 py-0.5 rounded border hover:brightness-110 transition-all text-left min-w-0 ${borderCls} ${
           selected ? "ring-1 ring-rpg-gold" : ""
         }">
-          <div class="flex items-center justify-between text-[8.5px] leading-none">
-            <span>${SLOT_ICONS[slot]}</span>${enhBadge}
+          <div class="flex items-center justify-between gap-0.5 leading-none">
+            ${this.renderPixelIcon(iconUrl, SLOT_ICONS[slot], 16, def ? "" : "opacity-45")}
+            ${enhBadge}
           </div>
-          <div class="text-[7.5px] truncate mt-0.5 font-semibold ${textCls}">${
+          <div class="text-[7px] truncate mt-0.5 font-semibold leading-tight ${textCls}">${
             def ? escapeHtml(SLOT_LABELS[slot]) : slot === "relic" ? "Cổ Vật" : "Trống"
           }</div>
         </button>
@@ -1599,28 +1715,111 @@ export class PopupUI {
     `;
   }
 
+  private formatPetBonusLabel(bonusKind: string, bonusVal: number): string {
+    switch (bonusKind) {
+      case "gold_find":
+        return `+${bonusVal}% Vàng`;
+      case "magic_find":
+        return `+${bonusVal}% Magic Find`;
+      case "crit_rate":
+        return `+${bonusVal}% Chí Mạng`;
+      case "crit_damage":
+        return `+${bonusVal}% ST Chí Mạng`;
+      case "hp_def_pct":
+        return `+${bonusVal}% HP & DEF`;
+      case "attack_speed":
+        return `+${bonusVal}% Tốc Đánh`;
+      case "cdr":
+        return `+${bonusVal}% Giảm CD`;
+      case "lifesteal":
+        return `+${bonusVal}% Hút Máu`;
+      case "all_stats_pct":
+        return `+${bonusVal}% Toàn Chỉ Số`;
+      default:
+        return `+${bonusVal}% ATK`;
+    }
+  }
+
   private renderInventoryTab(snap: GameSnapshot): string {
     const inv = snap.player.inventory;
     const gems = snap.player.gems ?? [];
     const totalGems = gems.reduce((acc, g) => acc + g.count, 0);
     const activePetId = snap.player.active_pet_id;
+    const unlockedWings = snap.player.unlocked_wings ?? [];
 
     const invSubBar = `
       <div class="shrink-0 flex items-center justify-between gap-1 mb-1 pb-1 border-b border-rpg-border/60">
-        <div class="flex items-center gap-1">
-          <button data-action="subtab-inv" data-sub="gear" class="px-1.5 py-0.5 rounded text-[8.5px] font-bold ${
+        <div class="flex items-center gap-0.5">
+          <button data-action="subtab-inv" data-sub="gear" class="px-1.5 py-0.5 rounded text-[8px] font-bold ${
             this.invSubTab === "gear" ? "bg-amber-500 text-slate-950" : "bg-rpg-card text-slate-300"
-          }">🎒Trang Bị(${inv.length})</button>
-          <button data-action="subtab-inv" data-sub="gems" class="px-1.5 py-0.5 rounded text-[8.5px] font-bold ${
+          }">🎒Đồ(${inv.length})</button>
+          <button data-action="subtab-inv" data-sub="gems" class="px-1.5 py-0.5 rounded text-[8px] font-bold ${
             this.invSubTab === "gems" ? "bg-cyan-500 text-slate-950" : "bg-rpg-card text-cyan-300"
           }">💎Ngọc(${totalGems})</button>
-          <button data-action="subtab-inv" data-sub="pets" class="px-1.5 py-0.5 rounded text-[8.5px] font-bold ${
+          <button data-action="subtab-inv" data-sub="pets" class="px-1.5 py-0.5 rounded text-[8px] font-bold ${
             this.invSubTab === "pets" ? "bg-emerald-500 text-slate-950" : "bg-rpg-card text-emerald-300"
-          }">🐾Thú Cưng${activePetId ? "●" : ""}</button>
+          }">🐾Pet${activePetId ? "●" : ""}</button>
+          <button data-action="subtab-inv" data-sub="wings" class="px-1.5 py-0.5 rounded text-[8px] font-bold ${
+            this.invSubTab === "wings" ? "bg-fuchsia-500 text-white" : "bg-rpg-card text-fuchsia-300"
+          }">🪽Cánh(${unlockedWings.length})</button>
         </div>
         <span class="text-[8px] text-orange-300 font-bold" title="Tinh Chất Rèn">⚒${snap.player.forge_essence ?? 0}</span>
       </div>
     `;
+
+    // --- SUB-TAB: WINGS WARDROBE (64 Đôi Cánh Pixel Art) ---
+    if (this.invSubTab === "wings") {
+      const unlockedSet = new Set(unlockedWings);
+      const eqWing = snap.player.equipped_wing_id ?? null;
+      const themeTabs = WING_THEMES.map((t) => {
+        const active = t.row === this.wingThemeRow;
+        return `<button data-action="pick-wing-row" data-row="${t.row}" class="px-1 py-0.5 rounded text-[7.5px] font-bold truncate border ${
+          active
+            ? "bg-fuchsia-600 border-fuchsia-300 text-white"
+            : "bg-rpg-card border-rpg-border/60 text-slate-300 hover:bg-slate-800"
+        }">${escapeHtml(t.name)}</button>`;
+      }).join("");
+
+      const curTheme = WING_THEMES[this.wingThemeRow] ?? WING_THEMES[0];
+      const wingCards = Array.from({ length: 8 }, (_, col) => {
+        const wid = this.wingThemeRow * 8 + col;
+        const unlocked = unlockedSet.has(wid);
+        const equipped = eqWing === wid;
+        const url = spriteManager.getWingDataUrl(wid);
+        const tierLabel = `Cấp ${col + 1}`;
+        return `
+          <button data-action="equip-wing" data-wing="${wid}" ${unlocked ? "" : "disabled"} title="${
+            unlocked
+              ? `${curTheme.name} #${col + 1} (Bấm để trang bị)`
+              : `${curTheme.name} #${col + 1} — Mở khóa khi tăng Lv, Vũ khí +12, Set 4, Trọng Sinh, Legendary/Mythic/Relic hoặc Hầm Ngục Tier V`
+          }" class="relative p-1 rounded border flex flex-col items-center justify-center gap-0.5 transition-all ${
+            equipped
+              ? "border-rpg-gold bg-fuchsia-950/75 ring-1 ring-rpg-gold shadow-[0_0_8px_rgba(250,204,21,0.55)]"
+              : unlocked
+                ? "border-fuchsia-500/60 bg-rpg-card hover:bg-slate-800"
+                : "border-slate-800 bg-slate-950/70 opacity-50 cursor-not-allowed"
+          }">
+            ${this.renderPixelIcon(url, "🪽", 32, unlocked ? "" : "grayscale opacity-50")}
+            <span class="text-[7px] font-bold ${
+              equipped ? "text-amber-300" : unlocked ? "text-fuchsia-200" : "text-slate-500"
+            }">${equipped ? "★Đang đeo" : unlocked ? tierLabel : "🔒Khóa"}</span>
+          </button>
+        `;
+      }).join("");
+
+      return `${invSubBar}
+        <div class="shrink-0 flex items-center justify-between gap-1 mb-1 text-[8px]">
+          <span class="text-fuchsia-200 font-bold truncate">🪽 Tủ Cánh (${unlockedSet.size}/64) • ${escapeHtml(curTheme.name)}</span>
+          <button data-action="equip-wing" data-wing="" class="shrink-0 px-1.5 py-0.5 rounded font-bold text-[7.5px] ${
+            eqWing === null
+              ? "bg-amber-500 text-slate-950"
+              : "bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40"
+          }">${eqWing === null ? "★Tự động" : "Đặt Tự động"}</button>
+        </div>
+        <div class="shrink-0 grid grid-cols-4 gap-0.5 mb-1">${themeTabs}</div>
+        <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll grid grid-cols-4 gap-1 content-start pr-0.5">${wingCards}</div>
+      `;
+    }
 
     // --- SUB-TAB: GEMS (Ngọc Nguyên Tố & Ghép 3→Lv.+1) ---
     if (this.invSubTab === "gems") {
@@ -1638,11 +1837,15 @@ export class PopupUI {
                 .map((g) => {
                   const meta = GEM_META[g.kind];
                   const canFuse = g.count >= 3 && g.grade < 5;
+                  const gemUrl = spriteManager.getIconDataUrl(getGemIconIndex(g.kind));
                   return `
                     <div class="p-1.5 rounded border ${meta.color} flex items-center justify-between gap-2">
-                      <div class="min-w-0">
-                        <div class="font-bold text-[9px] truncate">${meta.icon} ${meta.name} Lv.${g.grade} <span class="text-white">×${g.count}</span></div>
-                        <div class="text-[7.5px] text-slate-300 truncate">${meta.effect}</div>
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        ${this.renderPixelIcon(gemUrl, meta.icon, 20)}
+                        <div class="min-w-0">
+                          <div class="font-bold text-[9px] truncate">${meta.name} Lv.${g.grade} <span class="text-white">×${g.count}</span></div>
+                          <div class="text-[7.5px] text-slate-300 truncate">${meta.effect}</div>
+                        </div>
                       </div>
                       <button data-action="fuse-gem" data-kind="${g.kind}" data-grade="${g.grade}" ${canFuse ? "" : "disabled"} class="shrink-0 px-2 py-0.5 rounded text-[8px] font-bold ${
                         canFuse
@@ -1657,17 +1860,40 @@ export class PopupUI {
       return `${invSubBar}${gemBody}`;
     }
 
-    // --- SUB-TAB: EVOLVING PETS (Thú Cưng Tiến Hóa) ---
+    // --- SUB-TAB: EVOLVING PETS (16 Loài × 8 Cấp Tiến Hóa = 128 Hình Thái Pixel Art) ---
     if (this.invSubTab === "pets") {
-      const petDefs = this.catalog?.pets ?? [];
+      const allPetDefs = this.catalog?.pets ?? [];
+      const petDefs = allPetDefs.filter((d) => {
+        if (this.petFilter === "mythic") return (d.sheet ?? "pets_mythic") === "pets_mythic";
+        if (this.petFilter === "dark") return d.sheet === "pets_dark";
+        return true;
+      });
       const petProgMap = new Map((snap.player.pets ?? []).map((pt) => [pt.id, pt]));
       const surplusCount = inv.filter((i) => {
         if (i.locked) return false;
         const r = this.itemMap.get(i.item_id)?.rarity;
         return r === "common" || r === "uncommon";
       }).length;
+      const essence = snap.player.forge_essence ?? 0;
 
-      return `${invSubBar}
+      const filterBar = `
+        <div class="shrink-0 flex items-center justify-between gap-1 mb-1 text-[7.5px]">
+          <div class="flex items-center gap-0.5">
+            <button data-action="pick-pet-filter" data-filter="all" class="px-1.5 py-0.5 rounded font-bold ${
+              this.petFilter === "all" ? "bg-emerald-500 text-slate-950" : "bg-rpg-card text-slate-300"
+            }">Tất cả(${allPetDefs.length})</button>
+            <button data-action="pick-pet-filter" data-filter="mythic" class="px-1.5 py-0.5 rounded font-bold ${
+              this.petFilter === "mythic" ? "bg-amber-500 text-slate-950" : "bg-rpg-card text-amber-300"
+            }">✨Thần Thoại(8)</button>
+            <button data-action="pick-pet-filter" data-filter="dark" class="px-1.5 py-0.5 rounded font-bold ${
+              this.petFilter === "dark" ? "bg-purple-500 text-white" : "bg-rpg-card text-purple-300"
+            }">🌑Hắc Ám(8)</button>
+          </div>
+          <span class="text-slate-400">8 Cấp: Lv.1→70</span>
+        </div>
+      `;
+
+      return `${invSubBar}${filterBar}
         <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1 pr-0.5">
           ${petDefs
             .map((def) => {
@@ -1676,58 +1902,76 @@ export class PopupUI {
                 unlocked: false,
                 level: 1,
                 exp: 0,
-                exp_to_next: 40,
+                exp_to_next: 45,
               };
               const isEquipped = activePetId === def.id;
-              const stageIdx = prog.level >= 35 ? 2 : prog.level >= 15 ? 1 : 0;
-              const stageName = def.stage_names[stageIdx] ?? def.name;
+              const stage = petLevelToStage(prog.level); // 1..8
+              const stageName = def.stage_names[stage - 1] ?? def.name;
+              const nextStageLv = stage < 8 ? PET_STAGE_LEVELS[stage] : null;
+              const stageScale = 1 + 0.14 * (stage - 1);
               const bonusVal = Math.round(
-                (def.base_bonus + Math.max(0, prog.level - 1) * def.per_level_bonus) * 100
+                (def.base_bonus + Math.max(0, prog.level - 1) * def.per_level_bonus) * stageScale * 100
               );
-              const bonusUnit =
-                def.bonus_kind === "gold_find"
-                  ? `+${bonusVal}% Vàng`
-                  : def.bonus_kind === "magic_find"
-                    ? `+${bonusVal}% Magic Find`
-                    : def.bonus_kind === "crit_rate"
-                      ? `+${bonusVal}% Chí Mạng`
-                      : `+${bonusVal}% ATK`;
+              const bonusUnit = this.formatPetBonusLabel(def.bonus_kind, bonusVal);
               const pct = Math.min(100, Math.round((prog.exp / Math.max(1, prog.exp_to_next)) * 100));
+              const petUrl = spriteManager.getPetDataUrl(def.sheet, def.row ?? 0, stage);
+              const isDark = def.sheet === "pets_dark";
+
               return `
-                <div class="p-1.5 rounded bg-rpg-card border ${
-                  isEquipped ? "border-emerald-400 ring-1 ring-emerald-400/40" : "border-rpg-border"
-                } space-y-1">
+                <div class="p-1 rounded bg-rpg-card border ${
+                  isEquipped
+                    ? "border-emerald-400 ring-1 ring-emerald-400/40"
+                    : isDark
+                      ? "border-purple-500/40"
+                      : "border-rpg-border"
+                } space-y-0.5">
                   <div class="flex items-center justify-between gap-1">
-                    <div class="min-w-0">
-                      <div class="font-bold text-[9px] truncate" style="color:${def.color}">🐾 ${escapeHtml(stageName)} <span class="text-slate-300 text-[8px]">(GĐ ${stageIdx + 1}/3 • Lv.${prog.level})</span></div>
-                      <div class="text-[7.5px] text-slate-300 truncate">${bonusUnit} • Hút đồ toàn Taskbar • Chiêu 8s: <b class="text-amber-300">${escapeHtml(def.skill_name)}</b></div>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="w-8 h-8 shrink-0 rounded border ${
+                        isEquipped
+                          ? "border-emerald-400 bg-emerald-950/60"
+                          : isDark
+                            ? "border-purple-500/50 bg-purple-950/50"
+                            : "border-amber-500/40 bg-slate-900/90"
+                      } flex items-center justify-center overflow-hidden">
+                        ${this.renderPixelIcon(petUrl, "🐾", 26, prog.unlocked ? "" : "opacity-65")}
+                      </span>
+                      <div class="min-w-0">
+                        <div class="font-bold text-[8.5px] truncate" style="color:${def.color}">${escapeHtml(stageName)} <span class="text-slate-300 text-[7.5px]">(GĐ ${stage}/8 • Lv.${prog.level})</span></div>
+                        <div class="text-[7px] text-slate-300 truncate">${bonusUnit} • <b class="text-amber-300">${escapeHtml(def.skill_name)}</b>${nextStageLv ? ` • ⬆GĐ${stage + 1}:Lv.${nextStageLv}` : " • ★Tối Thượng"}</div>
+                      </div>
                     </div>
-                    <div class="flex items-center gap-1 shrink-0">
+                    <div class="flex items-center gap-0.5 shrink-0">
                       ${
                         !prog.unlocked
-                          ? `<button data-action="unlock-pet" data-id="${def.id}" ${snap.player.gold < def.unlock_gold ? "disabled" : ""} class="px-2 py-0.5 rounded text-[8px] font-bold ${
+                          ? `<button data-action="unlock-pet" data-id="${def.id}" ${snap.player.gold < def.unlock_gold ? "disabled" : ""} class="px-1.5 py-0.5 rounded text-[7.5px] font-bold ${
                               snap.player.gold >= def.unlock_gold
                                 ? "bg-amber-500 hover:bg-amber-400 text-slate-950"
                                 : "bg-slate-800 text-slate-500 cursor-not-allowed"
                             }">Mở (${def.unlock_gold}🪙)</button>`
-                          : `<button data-action="equip-pet" data-id="${isEquipped ? "" : def.id}" class="px-1.5 py-0.5 rounded text-[8px] font-bold ${
+                          : `<button data-action="equip-pet" data-id="${isEquipped ? "" : def.id}" class="px-1 py-0.5 rounded text-[7.5px] font-bold ${
                               isEquipped
                                 ? "bg-rose-600 hover:bg-rose-500 text-white"
                                 : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                            }">${isEquipped ? "Cất" : "Triệu hồi"}</button>
-                            <button data-action="feed-pet-surplus" data-id="${def.id}" ${surplusCount === 0 ? "disabled" : ""} title="Cho Pet ăn toàn bộ đồ Trắng/Lá mở khóa để tăng EXP tiến hóa (Lv.15 / Lv.35)" class="px-1.5 py-0.5 rounded text-[8px] font-bold ${
+                            }">${isEquipped ? "Cất" : "Gọi"}</button>
+                            <button data-action="feed-pet-surplus" data-id="${def.id}" ${surplusCount === 0 ? "disabled" : ""} title="Cho Pet ăn toàn bộ đồ Trắng/Lá mở khóa để tăng EXP tiến hóa" class="px-1 py-0.5 rounded text-[7.5px] font-bold ${
                               surplusCount > 0
                                 ? "bg-sky-600 hover:bg-sky-500 text-white"
                                 : "bg-slate-800 text-slate-500 cursor-not-allowed"
-                            }">🍖Ăn(${surplusCount})</button>`
+                            }">🍖${surplusCount}</button>
+                            <button data-action="feed-pet-essence" data-id="${def.id}" data-amount="15" ${essence < 15 ? "disabled" : ""} title="Nuôi Pet bằng 15 Tinh Chất Rèn (+330 EXP)" class="px-1 py-0.5 rounded text-[7.5px] font-bold ${
+                              essence >= 15
+                                ? "bg-orange-600 hover:bg-orange-500 text-white"
+                                : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                            }">⚒15</button>`
                       }
                     </div>
                   </div>
                   ${
                     prog.unlocked
-                      ? `<div class="flex items-center gap-1.5 text-[7.5px]">
-                          <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div class="h-full bg-emerald-400" style="width:${pct}%"></div></div>
-                          <span class="text-slate-400 shrink-0">${prog.exp}/${prog.exp_to_next} EXP</span>
+                      ? `<div class="flex items-center gap-1 text-[7px]">
+                          <div class="flex-1 h-1 bg-slate-900 rounded overflow-hidden"><div class="h-full bg-emerald-400" style="width:${pct}%"></div></div>
+                          <span class="text-slate-400 shrink-0">${prog.exp}/${prog.exp_to_next}</span>
                         </div>`
                       : ""
                   }
@@ -1810,26 +2054,29 @@ export class PopupUI {
                 const sockCount = entry.max_sockets ?? 0;
                 const filledCount = entry.socketed_gems?.length ?? 0;
                 return `
-                  <button data-action="select-inv" data-id="${entry.instance_id}" class="text-left p-1 rounded border transition-colors ${st.border} ${
+                  <button data-action="select-inv" data-id="${entry.instance_id}" class="text-left p-1 rounded border transition-colors flex items-center gap-1.5 ${st.border} ${
                     isBulkChecked
                       ? "bg-amber-900/50 ring-1 ring-amber-400"
                       : isSelected
                         ? "bg-slate-700/90 ring-1 ring-rpg-gold"
                         : "bg-rpg-card hover:bg-slate-800"
                   }">
-                    <div class="flex items-center justify-between gap-1">
-                      <span class="truncate font-bold text-[8.5px] ${st.text}">${
-                        this.multiSelectMode ? (isBulkChecked ? "☑ " : "☐ ") : ""
-                      }${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
-                        entry.enhance_level > 0 ? ` +${entry.enhance_level}` : ""
-                      }</span>
-                      <span class="text-[7.5px] shrink-0 text-slate-400">${entry.locked ? "🔒" : tierTag}</span>
-                    </div>
-                    <div class="flex justify-between text-[7.5px] text-slate-400 mt-0.5">
-                      <span class="truncate ${wrongCls ? "text-rose-400" : ""}">${
-                        def.weapon_type ? WEAPON_LABELS[def.weapon_type] : SLOT_LABELS[def.slot]
-                      }${wrongCls ? " ⚠️" : ""}${sockCount > 0 ? ` 💎${filledCount}/${sockCount}` : ""}</span>
-                      <span class="text-amber-300 shrink-0">🪙${sellVal}</span>
+                    ${this.renderItemIconBox(def, def.slot, 24)}
+                    <div class="flex-1 min-w-0">
+                      <div class="flex items-center justify-between gap-1">
+                        <span class="truncate font-bold text-[8.5px] ${st.text}">${
+                          this.multiSelectMode ? (isBulkChecked ? "☑ " : "☐ ") : ""
+                        }${escapeHtml(def.name)}${
+                          entry.enhance_level > 0 ? ` +${entry.enhance_level}` : ""
+                        }</span>
+                        <span class="text-[7px] shrink-0 text-slate-400">${entry.locked ? "🔒" : tierTag}</span>
+                      </div>
+                      <div class="flex justify-between text-[7.5px] text-slate-400 mt-0.5">
+                        <span class="truncate ${wrongCls ? "text-rose-400" : ""}">${
+                          def.weapon_type ? WEAPON_LABELS[def.weapon_type] : SLOT_LABELS[def.slot]
+                        }${wrongCls ? " ⚠️" : ""}${sockCount > 0 ? ` 💎${filledCount}/${sockCount}` : ""}</span>
+                        <span class="text-amber-300 shrink-0">🪙${sellVal}</span>
+                      </div>
                     </div>
                   </button>
                 `;
@@ -1903,6 +2150,11 @@ export class PopupUI {
           isOwn ? "★ " : ""
         }${WEAPON_LABELS[wt]}</option>`;
       }).join("");
+      const targetWeaponIcon = this.renderPixelIcon(
+        spriteManager.getIconDataUrl(getWeaponIconIndex(this.craftWeaponType, "epic")),
+        "⚔",
+        20
+      );
       const relics = (this.catalog?.items ?? []).filter((it) => it.slot === "relic");
 
       return `${subBar}
@@ -1913,6 +2165,7 @@ export class PopupUI {
               <span class="text-orange-300 font-bold">⚒${essence}</span>
             </div>
             <div class="flex items-center gap-1">
+              <span class="w-6 h-6 shrink-0 rounded border border-orange-400/70 bg-slate-900 flex items-center justify-center">${targetWeaponIcon}</span>
               <select data-action="pick-craft-weapon" class="flex-1 min-w-0 bg-slate-900 border border-orange-400/50 rounded px-1.5 py-0.5 text-[8.5px] font-bold text-amber-200 focus:outline-none">
                 ${weaponOpts}
               </select>
@@ -1946,10 +2199,13 @@ export class PopupUI {
                 pvpTags.push(`Giảm Hồi Máu -${Math.round((r.pvp_heal_cut ?? 0) * 100)}%`);
               return `
                 <div class="p-1.5 rounded bg-rpg-card border ${st.border} flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="font-bold text-[9px] truncate ${st.text}">🔱 ${escapeHtml(r.name)}</div>
-                    <div class="text-[7.5px] text-cyan-300 truncate">${pvpTags.join(" • ")}</div>
-                    <div class="text-[7.5px] text-slate-300">Cần: <b class="${shards >= needShards ? "text-emerald-300" : "text-rose-400"}">${needShards}🔮</b> • <b class="${honor >= needHonor ? "text-emerald-300" : "text-rose-400"}">${needHonor}🏅</b> • <b class="${snap.player.gold >= needGold ? "text-amber-300" : "text-rose-400"}">${needGold}🪙</b></div>
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    ${this.renderItemIconBox(r, "relic", 24)}
+                    <div class="min-w-0">
+                      <div class="font-bold text-[9px] truncate ${st.text}">${escapeHtml(r.name)}</div>
+                      <div class="text-[7.5px] text-cyan-300 truncate">${pvpTags.join(" • ")}</div>
+                      <div class="text-[7.5px] text-slate-300">Cần: <b class="${shards >= needShards ? "text-emerald-300" : "text-rose-400"}">${needShards}🔮</b> • <b class="${honor >= needHonor ? "text-emerald-300" : "text-rose-400"}">${needHonor}🏅</b> • <b class="${snap.player.gold >= needGold ? "text-amber-300" : "text-rose-400"}">${needGold}🪙</b></div>
+                    </div>
                   </div>
                   <button data-action="craft-relic" data-id="${r.id}" ${canCraft ? "" : "disabled"} class="shrink-0 px-2 py-1 rounded text-[8.5px] font-bold ${
                     canCraft
@@ -1965,44 +2221,65 @@ export class PopupUI {
     }
 
     if (this.shopSubTab === "consumables") {
+      const spIcon = this.renderPixelIcon(spriteManager.getIconDataUrl(UI_ICON_INDEX.small_potion), "🧪", 20);
+      const lpIcon = this.renderPixelIcon(spriteManager.getIconDataUrl(UI_ICON_INDEX.large_potion), "🧪", 20);
+      const abIcon = this.renderPixelIcon(spriteManager.getIconDataUrl(UI_ICON_INDEX.atk_buff), "⚔", 20);
+      const lbIcon = this.renderPixelIcon(spriteManager.getIconDataUrl(UI_ICON_INDEX.luck_buff), "🍀", 20);
+      const keyIcon = this.renderPixelIcon(spriteManager.getIconDataUrl(UI_ICON_INDEX.dungeon_key), "🔑", 22);
       return `${subBar}
         <div class="flex-1 min-h-0 overflow-y-auto rpg-scroll space-y-1 pr-0.5">
           <div class="grid grid-cols-2 gap-1">
-            <button data-action="buy-small-potion" class="p-1.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-left">
-              <div class="flex justify-between font-bold text-[9px] text-rose-200"><span>🧪 Máu Nhỏ</span><span class="text-amber-300">🪙${shop.small_potion_cost}</span></div>
-              <div class="text-[8px] text-slate-300">Hồi 40% HP • Có: <b class="text-white">${cons.small_potions}</b></div>
+            <button data-action="buy-small-potion" class="p-1.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-500/50 text-left flex items-center gap-1.5">
+              ${spIcon}
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between font-bold text-[9px] text-rose-200"><span>Máu Nhỏ</span><span class="text-amber-300">🪙${shop.small_potion_cost}</span></div>
+                <div class="text-[8px] text-slate-300">Hồi 40% HP • Có: <b class="text-white">${cons.small_potions}</b></div>
+              </div>
             </button>
-            <button data-action="buy-large-potion" class="p-1.5 rounded bg-rose-950/90 hover:bg-rose-900 border border-rose-400/70 text-left">
-              <div class="flex justify-between font-bold text-[9px] text-rose-100"><span>🧪 Máu Lớn</span><span class="text-amber-300">🪙${shop.large_potion_cost}</span></div>
-              <div class="text-[8px] text-slate-300">Hồi 75% HP • Có: <b class="text-white">${cons.large_potions}</b></div>
+            <button data-action="buy-large-potion" class="p-1.5 rounded bg-rose-950/90 hover:bg-rose-900 border border-rose-400/70 text-left flex items-center gap-1.5">
+              ${lpIcon}
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between font-bold text-[9px] text-rose-100"><span>Máu Lớn</span><span class="text-amber-300">🪙${shop.large_potion_cost}</span></div>
+                <div class="text-[8px] text-slate-300">Hồi 75% HP • Có: <b class="text-white">${cons.large_potions}</b></div>
+              </div>
             </button>
-            <button data-action="buy-buff" class="p-1.5 rounded bg-amber-950/70 hover:bg-amber-900 border border-amber-500/50 text-left">
-              <div class="flex justify-between font-bold text-[9px] text-amber-200"><span>⚔ Cuồng Lực</span><span class="text-amber-300">🪙${shop.buff_cost}</span></div>
-              <div class="text-[8px] text-slate-300">+25% ATK trong 5 phút</div>
+            <button data-action="buy-buff" class="p-1.5 rounded bg-amber-950/70 hover:bg-amber-900 border border-amber-500/50 text-left flex items-center gap-1.5">
+              ${abIcon}
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between font-bold text-[9px] text-amber-200"><span>Cuồng Lực</span><span class="text-amber-300">🪙${shop.buff_cost}</span></div>
+                <div class="text-[8px] text-slate-300">+25% ATK trong 5 phút</div>
+              </div>
             </button>
-            <button data-action="buy-luck-buff" class="p-1.5 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/50 text-left">
-              <div class="flex justify-between font-bold text-[9px] text-emerald-200"><span>🍀 May Mắn</span><span class="text-amber-300">🪙${shop.luck_buff_cost}</span></div>
-              <div class="text-[8px] text-slate-300">+30% Magic Find 5 phút</div>
+            <button data-action="buy-luck-buff" class="p-1.5 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/50 text-left flex items-center gap-1.5">
+              ${lbIcon}
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between font-bold text-[9px] text-emerald-200"><span>May Mắn</span><span class="text-amber-300">🪙${shop.luck_buff_cost}</span></div>
+                <div class="text-[8px] text-slate-300">+30% Magic Find 5 phút</div>
+              </div>
             </button>
           </div>
-          <button data-action="buy-dungeon-key" class="w-full p-1.5 rounded bg-sky-950/80 hover:bg-sky-900 border border-sky-400/60 text-left flex items-center justify-between">
-            <div>
-              <div class="font-bold text-[9.5px] text-sky-200">🔑 Chìa Khóa Hầm Ngục (+1)</div>
-              <div class="text-[8px] text-slate-300">Đang có: <b class="text-sky-300">${dung?.dungeon_keys ?? 3}/${dung?.max_dungeon_keys ?? 10}</b> • Tự hồi mỗi 15p</div>
+          <button data-action="buy-dungeon-key" class="w-full p-1.5 rounded bg-sky-950/80 hover:bg-sky-900 border border-sky-400/60 text-left flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              ${keyIcon}
+              <div class="min-w-0">
+                <div class="font-bold text-[9.5px] text-sky-200">Chìa Khóa Hầm Ngục (+1)</div>
+                <div class="text-[8px] text-slate-300">Đang có: <b class="text-sky-300">${dung?.dungeon_keys ?? 3}/${dung?.max_dungeon_keys ?? 10}</b> • Tự hồi mỗi 15p</div>
+              </div>
             </div>
-            <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[9.5px]">🪙${keyCost}</span>
+            <span class="shrink-0 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[9.5px]">🪙${keyCost}</span>
           </button>
         </div>
       `;
     }
 
+    const chestIcon = this.renderPixelIcon(spriteManager.getIconDataUrl(UI_ICON_INDEX.gold_chest), "🎁", 15);
     const mysteryRow = `
       <div class="shrink-0 grid grid-cols-2 gap-1 mb-1">
-        <button data-action="buy-mystery-box" data-cls="1" title="Tối đa bậc Tím (Epic) — Đồ Cam/Đỏ chỉ rơi Hầm Ngục!" class="px-2 py-1 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-400/60 text-indigo-200 text-[8.5px] font-bold flex justify-between">
-          <span>🎁 Rương Class (Max Tím)</span><span class="text-amber-300">🪙${shop.mystery_box_cost}</span>
+        <button data-action="buy-mystery-box" data-cls="1" title="Tối đa bậc Tím (Epic) — Đồ Cam/Đỏ chỉ rơi Hầm Ngục!" class="px-2 py-1 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-400/60 text-indigo-200 text-[8.5px] font-bold flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1 truncate">${chestIcon} Rương Class</span><span class="text-amber-300 shrink-0">🪙${shop.mystery_box_cost}</span>
         </button>
-        <button data-action="buy-mystery-box" data-cls="0" title="Tối đa bậc Tím (Epic) — Đồ Cam/Đỏ chỉ rơi Hầm Ngục!" class="px-2 py-1 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-400/60 text-purple-200 text-[8.5px] font-bold flex justify-between">
-          <span>🎲 Rương Bí Ẩn</span><span class="text-amber-300">🪙${shop.mystery_box_cost}</span>
+        <button data-action="buy-mystery-box" data-cls="0" title="Tối đa bậc Tím (Epic) — Đồ Cam/Đỏ chỉ rơi Hầm Ngục!" class="px-2 py-1 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-400/60 text-purple-200 text-[8.5px] font-bold flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1 truncate">${chestIcon} Rương Bí Ẩn</span><span class="text-amber-300 shrink-0">🪙${shop.mystery_box_cost}</span>
         </button>
       </div>
     `;
@@ -2017,17 +2294,20 @@ export class PopupUI {
             const selected = this.selection?.kind === "shop" && this.selection.offerId === o.offer_id;
             const canAfford = snap.player.gold >= o.price;
             return `
-              <button data-action="select-shop" data-id="${o.offer_id}" class="text-left p-1.5 rounded border transition-colors ${st.border} ${
+              <button data-action="select-shop" data-id="${o.offer_id}" class="text-left p-1 rounded border transition-colors flex items-center gap-1.5 ${st.border} ${
                 o.sold
                   ? "opacity-45 bg-slate-900"
                   : selected
                     ? "bg-slate-700/90 ring-1 ring-rpg-gold"
                     : "bg-rpg-card hover:bg-slate-800"
               }">
-                <div class="truncate font-bold text-[9px] ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}</div>
-                <div class="flex justify-between text-[8px] mt-0.5">
-                  <span class="text-slate-400 truncate">${o.sold ? "Đã mua" : def.weapon_type ? WEAPON_LABELS[def.weapon_type] : SLOT_LABELS[def.slot]}</span>
-                  <span class="${canAfford ? "text-rpg-gold" : "text-rose-400"} font-bold">🪙${o.price}</span>
+                ${this.renderItemIconBox(def, def.slot, 24)}
+                <div class="flex-1 min-w-0">
+                  <div class="truncate font-bold text-[8.5px] ${st.text}">${escapeHtml(def.name)}</div>
+                  <div class="flex justify-between text-[7.5px] mt-0.5">
+                    <span class="text-slate-400 truncate">${o.sold ? "Đã mua" : def.weapon_type ? WEAPON_LABELS[def.weapon_type] : SLOT_LABELS[def.slot]}</span>
+                    <span class="${canAfford ? "text-rpg-gold" : "text-rose-400"} font-bold shrink-0">🪙${o.price}</span>
+                  </div>
                 </div>
               </button>
             `;
@@ -3122,7 +3402,8 @@ export class PopupUI {
       const g = socketed[idx];
       if (g) {
         const m = GEM_META[g.kind];
-        return `<span class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded border text-[7.5px] font-bold ${m.color}">${m.icon}${m.short} Lv.${g.grade} <button data-action="unsocket-gem" ${attrTarget} data-idx="${idx}" title="Gỡ ngọc về túi" class="ml-0.5 text-rose-300 hover:text-white">✕</button></span>`;
+        const gUrl = spriteManager.getIconDataUrl(getGemIconIndex(g.kind));
+        return `<span class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded border text-[7.5px] font-bold ${m.color}">${this.renderPixelIcon(gUrl, m.icon, 13)}${m.short} Lv.${g.grade} <button data-action="unsocket-gem" ${attrTarget} data-idx="${idx}" title="Gỡ ngọc về túi" class="ml-0.5 text-rose-300 hover:text-white">✕</button></span>`;
       }
       return `<span class="inline-flex items-center px-1 py-0.5 rounded border border-dashed border-slate-600 text-[7.5px] text-slate-500">◇ Lỗ trống</span>`;
     }).join("");
@@ -3184,10 +3465,13 @@ export class PopupUI {
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
-              <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[10.5px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
-                  entry.enhance_level > 0 ? ` +${entry.enhance_level}` : ""
-                }</span>
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  ${this.renderItemIconBox(def, def.slot, 28)}
+                  <span class="font-bold text-[10px] truncate ${st.text}">${escapeHtml(def.name)}${
+                    entry.enhance_level > 0 ? ` +${entry.enhance_level}` : ""
+                  }</span>
+                </div>
                 <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold ${st.badge}">${st.label}</span>
               </div>
               ${
@@ -3251,10 +3535,13 @@ export class PopupUI {
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
-              <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[10.5px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}${
-                  eq.enhance_level > 0 ? ` +${eq.enhance_level}` : ""
-                }</span>
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  ${this.renderItemIconBox(def, def.slot, 28)}
+                  <span class="font-bold text-[10px] truncate ${st.text}">${escapeHtml(def.name)}${
+                    eq.enhance_level > 0 ? ` +${eq.enhance_level}` : ""
+                  }</span>
+                </div>
                 <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold bg-emerald-900 text-emerald-300">Đang mặc</span>
               </div>
               ${this.renderItemStatsAndAffixes(eq, def, false)}
@@ -3288,8 +3575,11 @@ export class PopupUI {
         return `
           <div class="flex flex-col h-full justify-between">
             <div class="min-h-0 overflow-y-auto rpg-scroll pr-0.5">
-              <div class="flex items-center justify-between gap-1">
-                <span class="font-bold text-[10.5px] truncate ${st.text}">${SLOT_ICONS[def.slot]} ${escapeHtml(def.name)}</span>
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  ${this.renderItemIconBox(def, def.slot, 28)}
+                  <span class="font-bold text-[10px] truncate ${st.text}">${escapeHtml(def.name)}</span>
+                </div>
                 <span class="shrink-0 px-1 py-0.5 rounded text-[8px] font-bold ${st.badge}">${st.label}</span>
               </div>
               ${this.renderItemStatsAndAffixes(offer.item, def, true)}

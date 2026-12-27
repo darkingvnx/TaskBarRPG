@@ -449,8 +449,8 @@ impl GameEngine {
     // ========================================================================
 
     pub fn pet_exp_curve(level: u32) -> u64 {
-        let lv = level.max(1).min(60);
-        (80.0 * 1.18_f64.powi((lv - 1) as i32)).round() as u64
+        let lv = level.max(1).min(80);
+        (65.0 * 1.105_f64.powi((lv - 1) as i32)).round() as u64
     }
 
     pub fn ensure_pets_initialized(&mut self) {
@@ -533,7 +533,7 @@ impl GameEngine {
         let pet = self.player.pets.iter_mut().find(|p| p.id == pet_id && p.unlocked)?;
         let prev_stage = pet.stage();
         pet.exp = pet.exp.saturating_add(amount);
-        while pet.level < 50 && pet.exp >= pet.exp_to_next {
+        while pet.level < 80 && pet.exp >= pet.exp_to_next {
             pet.exp -= pet.exp_to_next;
             pet.level += 1;
             pet.exp_to_next = Self::pet_exp_curve(pet.level);
@@ -549,7 +549,7 @@ impl GameEngine {
                 .unwrap_or_else(|| pet_id.to_string());
             self.pending_events.push(CombatEvent::QuestBanner {
                 x: self.pet_x,
-                label: format!("🌟 THÚ CƯNG TIẾN HÓA: {pet_name} (GĐ {new_stage})!"),
+                label: format!("🌟 THÚ CƯNG TIẾN HÓA CẤP {new_stage}/8: {pet_name}!"),
                 color: "#2dd4bf".to_string(),
             });
         }
@@ -583,8 +583,8 @@ impl GameEngine {
             self.add_gem(g.kind, g.grade, 1);
         }
         let exp_gain = match rarity {
-            ItemRarity::Common => 25 * (tier as u64),
-            _ => 60 * (tier as u64),
+            ItemRarity::Common => 28 * (tier as u64),
+            _ => 68 * (tier as u64),
         };
         let (lv, stage, evolved) = self
             .grant_pet_exp(pet_id, exp_gain)
@@ -592,9 +592,9 @@ impl GameEngine {
         self.check_and_unlock_titles();
         self.bump_revision();
         if evolved {
-            Ok(format!("🌟 Pet ăn ngon (+{exp_gain} EXP) và TIẾN HÓA Giai đoạn {stage} (Lv.{lv})!"))
+            Ok(format!("🌟 Pet ăn ngon (+{exp_gain} EXP) và TIẾN HÓA GĐ {stage}/8 (Lv.{lv})!"))
         } else {
-            Ok(format!("🍖 Cho Pet ăn +{exp_gain} EXP (Lv.{lv})!"))
+            Ok(format!("🍖 Cho Pet ăn +{exp_gain} EXP (Lv.{lv} • GĐ {stage}/8)!"))
         }
     }
 
@@ -616,8 +616,8 @@ impl GameEngine {
             if !item.locked && matches!(rarity, ItemRarity::Common | ItemRarity::Uncommon) {
                 fed += 1;
                 total_exp += match rarity {
-                    ItemRarity::Common => 25 * (tier as u64),
-                    _ => 60 * (tier as u64),
+                    ItemRarity::Common => 28 * (tier as u64),
+                    _ => 68 * (tier as u64),
                 };
                 recovered_gems.extend(item.socketed_gems);
             } else {
@@ -638,10 +638,41 @@ impl GameEngine {
         self.bump_revision();
         if evolved {
             Ok(format!(
-                "🌟 Cho ăn {fed} món (+{total_exp} EXP) — TIẾN HÓA Giai đoạn {stage} (Lv.{lv})!"
+                "🌟 Cho ăn {fed} món (+{total_exp} EXP) — TIẾN HÓA GĐ {stage}/8 (Lv.{lv})!"
             ))
         } else {
-            Ok(format!("🍖 Cho Pet ăn {fed} món (+{total_exp} EXP • Lv.{lv})!"))
+            Ok(format!("🍖 Cho Pet ăn {fed} món (+{total_exp} EXP • Lv.{lv} GĐ {stage}/8)!"))
+        }
+    }
+
+    /// Feed Forge Essence directly to a Pet for faster 8-stage evolution (15 Essence = +280 EXP).
+    pub fn feed_pet_essence(&mut self, pet_id: &str, essence_amount: u64) -> Result<String, String> {
+        self.ensure_pets_initialized();
+        if !self.player.pets.iter().any(|p| p.id == pet_id && p.unlocked) {
+            return Err("Thú Cưng chưa được mở khóa!".to_string());
+        }
+        let cost = essence_amount.clamp(5, 500);
+        if self.player.forge_essence < cost {
+            return Err(format!(
+                "Cần {cost} Tinh Chất Rèn để nuôi Pet (hiện có {}).",
+                self.player.forge_essence
+            ));
+        }
+        self.player.forge_essence -= cost;
+        let exp_gain = cost.saturating_mul(22);
+        let (lv, stage, evolved) = self
+            .grant_pet_exp(pet_id, exp_gain)
+            .ok_or_else(|| "Lỗi tăng EXP Pet".to_string())?;
+        self.check_and_unlock_titles();
+        self.bump_revision();
+        if evolved {
+            Ok(format!(
+                "🌟 Nuôi Pet bằng {cost}⚒ (+{exp_gain} EXP) — TIẾN HÓA GĐ {stage}/8 (Lv.{lv})!"
+            ))
+        } else {
+            Ok(format!(
+                "✨ Nuôi Pet bằng {cost}⚒ (+{exp_gain} EXP • Lv.{lv} GĐ {stage}/8)!"
+            ))
         }
     }
 
@@ -689,12 +720,8 @@ impl GameEngine {
         self.pet_skill_cd_ms = self.pet_skill_cd_ms.saturating_sub(dt_ms);
         if self.pet_skill_cd_ms == 0 && !self.monsters.is_empty() && self.player.respawn_remaining_ms == 0 {
             self.pet_skill_cd_ms = PET_SKILL_COOLDOWN_MS;
-            let stage_mult = match pet_prog.stage() {
-                3 => 2.0,
-                2 => 1.4,
-                _ => 1.0,
-            };
-            let lv_mult = 1.0 + 0.025 * (pet_prog.level.saturating_sub(1) as f32);
+            let stage_mult = 1.0 + 0.18 * (pet_prog.stage().saturating_sub(1) as f32);
+            let lv_mult = 1.0 + 0.02 * (pet_prog.level.saturating_sub(1) as f32);
             if let Some(target_idx) = self
                 .monsters
                 .iter()
@@ -886,6 +913,119 @@ impl GameEngine {
                 });
             }
             self.bump_revision();
+        }
+        self.check_and_unlock_wings();
+    }
+
+    /// V7.2: Automatically unlocks pixel-art wings (0..=63 from `wings_sheet.png`, 8 rows x 8 cols)
+    /// as the hero hits power & progression milestones.
+    pub fn check_and_unlock_wings(&mut self) {
+        let stats = self.derived_stats();
+        let mut to_unlock: Vec<u8> = Vec::new();
+
+        // Starter milestone: Lv.10+ or unlocked Map 2+ -> Col 0 across starter elemental rows
+        if self.player.level >= 10
+            || self.player.rebirth_count > 0
+            || self.player.campaign.unlocked_zones.len() >= 2
+        {
+            to_unlock.extend_from_slice(&[0, 8, 16, 24, 32]);
+        }
+
+        // Power Tier 1: Weapon +12 OR Set 4pc active -> Col 1 + Demon/Void starter
+        if stats.equipped_weapon_enhance >= 12 || stats.has_set4_bonus {
+            to_unlock.extend_from_slice(&[1, 9, 17, 25, 33, 40, 48]);
+        }
+
+        // Power Tier 2: Rebirth 1+ -> Mid-tier Wings (Cols 2..3 across Rows 0..6)
+        if self.player.rebirth_count >= 1 {
+            for row in 0..7u8 {
+                to_unlock.push(row * 8 + 2);
+                to_unlock.push(row * 8 + 3);
+            }
+        }
+
+        // Power Tier 3: Advanced Class ascension -> Class-affinity Wings (Cols 4..5)
+        if let Some(ref adv) = self.player.advanced_class {
+            let rows: &[u8] = match adv.as_str() {
+                "paladin" => &[0, 3],
+                "berserker" => &[1, 5],
+                "sniper" => &[3, 2],
+                "shadow_hunter" => &[6, 4],
+                "archmage" => &[1, 2, 3],
+                "necromancer" => &[5, 6],
+                "phantom_blade" => &[6, 3],
+                "venom_lord" => &[4, 5],
+                "ancient_overlord" => &[6, 7],
+                "spirit_master" => &[0, 4],
+                _ => &[0, 1],
+            };
+            for &r in rows {
+                to_unlock.push(r * 8 + 4);
+                to_unlock.push(r * 8 + 5);
+            }
+        }
+
+        // Power Tier 4: Legendary gear OR Rebirth 2+ -> High-tier Wings (Cols 5..6 + Mythic starter)
+        if stats.has_legendary_gear || self.player.rebirth_count >= 2 {
+            for row in 0..7u8 {
+                to_unlock.push(row * 8 + 5);
+                to_unlock.push(row * 8 + 6);
+            }
+            to_unlock.extend_from_slice(&[56, 57, 58, 59]);
+        }
+
+        // Power Tier 5: Mythic gear, PvP Relic, or Tier V Hell clear -> Ultimate Col 7 & Row 7 Mythic Wings
+        if stats.has_mythic_gear || stats.has_relic || self.player.tier5_clears > 0 {
+            for row in 0..8u8 {
+                to_unlock.push(row * 8 + 7);
+            }
+            to_unlock.extend_from_slice(&[60, 61, 62, 63]);
+        }
+
+        let mut added = 0u32;
+        for wid in to_unlock {
+            if wid < 64 && !self.player.unlocked_wings.contains(&wid) {
+                self.player.unlocked_wings.push(wid);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.player.unlocked_wings.sort_unstable();
+            self.bump_revision();
+        }
+    }
+
+    pub fn equip_wing(&mut self, wing_id: Option<u8>) -> Result<String, String> {
+        self.check_and_unlock_wings();
+        match wing_id {
+            None => {
+                self.player.equipped_wing_id = None;
+                self.bump_revision();
+                Ok("🪽 Đã chuyển Cánh về chế độ Tự động theo sức mạnh!".to_string())
+            }
+            Some(wid) => {
+                if wid >= 64 {
+                    return Err("Mã Cánh không hợp lệ!".to_string());
+                }
+                if !self.player.unlocked_wings.contains(&wid) {
+                    return Err("Đôi cánh này chưa được mở khóa! Hãy đạt mốc sức mạnh cao hơn.".to_string());
+                }
+                self.player.equipped_wing_id = Some(wid);
+                self.bump_revision();
+                let row = wid / 8;
+                let col = wid % 8;
+                let theme = match row {
+                    0 => "Thiên Thần",
+                    1 => "Hỏa Phượng",
+                    2 => "Băng Tuyết",
+                    3 => "Lôi Phong",
+                    4 => "Thiên Nhiên",
+                    5 => "Ác Quỷ",
+                    6 => "Hư Không",
+                    _ => "Thần Thoại",
+                };
+                Ok(format!("🪽 Đã trang bị Cánh {theme} #{col}!"))
+            }
         }
     }
 

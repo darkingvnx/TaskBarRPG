@@ -135,6 +135,8 @@ pub struct FighterProfile {
     #[serde(default)]
     pub equipped_title_color: Option<String>,
     #[serde(default)]
+    pub equipped_wing_id: Option<u8>,
+    #[serde(default)]
     pub pvp_crit_resist: f32,
     #[serde(default)]
     pub pvp_armor_pen: f32,
@@ -157,6 +159,7 @@ impl FighterProfile {
         rebirth_count: u32,
         stats: &DerivedStats,
         weapon_rarity: Option<ItemRarity>,
+        equipped_wing_id: Option<u8>,
     ) -> Self {
         let scaled_hp = ((stats.max_hp as f32) * PVP_HP_MULTIPLIER).round().max(150.0) as i32;
         Self {
@@ -182,6 +185,7 @@ impl FighterProfile {
             has_set4: stats.has_set4_bonus,
             equipped_title: stats.equipped_title_name.clone(),
             equipped_title_color: stats.equipped_title_color.clone(),
+            equipped_wing_id,
             pvp_crit_resist: stats.pvp_crit_resist,
             pvp_armor_pen: stats.pvp_armor_pen,
             pvp_heal_cut: stats.pvp_heal_cut,
@@ -219,6 +223,7 @@ impl FighterProfile {
             has_set4: self.has_set4,
             equipped_title: self.equipped_title.clone(),
             equipped_title_color: self.equipped_title_color.clone(),
+            equipped_wing_id: self.equipped_wing_id,
             element: self.element,
             ready,
         }

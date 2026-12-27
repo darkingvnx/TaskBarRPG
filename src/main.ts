@@ -725,6 +725,18 @@ async function bootstrap(): Promise<void> {
       applyAll(out.snapshot);
       return out.message;
     },
+    onFeedPetEssence: async (petId, essenceAmount) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.feedPetEssence(petId, essenceAmount);
+      applyAll(out.snapshot);
+      return out.message;
+    },
+    onEquipWing: async (wingId) => {
+      if (!isTauriRuntime()) return "Preview mode";
+      const out = await tauriBridge.equipWing(wingId);
+      applyAll(out.snapshot);
+      return out.message;
+    },
     onEquipTitle: async (titleId) => {
       if (!isTauriRuntime()) return "Preview mode";
       const out = await tauriBridge.equipTitle(titleId);
@@ -792,14 +804,10 @@ async function bootstrap(): Promise<void> {
       }
     },
   });
-  renderer.setZoneEnvironments(
-    catalog.zones.map((z) => ({ id: z.id, environment: z.environment }))
-  );
-  renderer.setItemRarities(
-    catalog.items.map((i) => ({ id: i.id, rarity: i.rarity }))
-  );
+  renderer.setCatalog(catalog);
 
   await renderer.init(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
+  popup.refreshSprites();
   popup.updateMetrics(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
 
   window.addEventListener("keydown", (e) => {

@@ -38,7 +38,7 @@ const EMBEDDED_TITLES_JSON: &str = include_str!("../../../assets/data/titles.jso
 const EMBEDDED_PETS_JSON: &str = include_str!("../../../assets/data/pets.json");
 const EMBEDDED_BALANCE_JSON: &str = include_str!("../../../assets/data/balance.json");
 
-const SAVE_VERSION: u32 = 9;
+const SAVE_VERSION: u32 = 10;
 const BASE_HERO_MOVE_SPEED: f32 = 76.0;
 const BASE_HERO_ATTACK_COOLDOWN_MS: u32 = 820;
 const HERO_ATTACK_ANIM_MS: u32 = 340;
@@ -539,6 +539,7 @@ impl GameEngine {
             self.player.rebirth_count,
             &stats,
             weapon_rarity,
+            self.player.equipped_wing_id,
         )
     }
 

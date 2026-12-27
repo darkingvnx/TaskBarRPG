@@ -14,12 +14,15 @@ import type {
   DroppedLoot,
   EliteTrait,
   EnvironmentTheme,
+  GameCatalog,
   GameSnapshot,
   GroundTrap,
   HeroAnimState,
   HitRect,
+  ItemDef,
   ItemRarity,
   MonsterInstance,
+  PetDef,
   SummonInstance,
 } from "../types";
 import { ArticulatedHeroRig } from "./articulatedHero";
@@ -28,6 +31,7 @@ import { ObjectPool } from "./objectPool";
 import { PetVisual } from "./petVisual";
 import { safeArc, safeLine, safePolyline } from "./safeGraphics";
 import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
+import { petLevelToStage, spriteManager, UI_ICON_INDEX } from "./spriteManager";
 import { VfxSystem } from "./vfxSystem";
 
 interface CoopPeerVisual {
@@ -70,6 +74,8 @@ interface MonsterVisual {
   subLabel: Text;
   baseTint: number;
   scale: number;
+  usesPixelSheet: boolean;
+  targetHeightPx: number;
   yOffset: number;
   recoilX: number;
   squash: number;
@@ -208,6 +214,8 @@ export class TaskbarRenderer {
 
   private zoneEnvironmentMap = new Map<string, EnvironmentTheme>();
   private itemRarityMap = new Map<string, ItemRarity>();
+  private itemDefMap = new Map<string, ItemDef>();
+  private petDefMap = new Map<string, PetDef>();
   private stageWidth = 1920;
   private stageHeight = 1080;
   private taskbarHeight = 40;
@@ -218,6 +226,21 @@ export class TaskbarRenderer {
   constructor(hostEl: HTMLElement, callbacks: RendererCallbacks) {
     this.hostEl = hostEl;
     this.callbacks = callbacks;
+  }
+
+  setCatalog(catalog: GameCatalog): void {
+    this.setZoneEnvironments(
+      catalog.zones.map((z) => ({ id: z.id, environment: z.environment }))
+    );
+    this.setItemRarities(catalog.items.map((i) => ({ id: i.id, rarity: i.rarity })));
+    this.itemDefMap.clear();
+    for (const item of catalog.items) {
+      this.itemDefMap.set(item.id, item);
+    }
+    this.petDefMap.clear();
+    for (const pet of catalog.pets ?? []) {
+      this.petDefMap.set(pet.id, pet);
+    }
   }
 
   setZoneEnvironments(entries: { id: string; environment: EnvironmentTheme }[]): void {
@@ -262,7 +285,8 @@ export class TaskbarRenderer {
     this.stageWidth = Math.round(this.app.screen.width);
     this.stageHeight = Math.round(this.app.screen.height);
 
-    this.sprites = await loadSpriteBank();
+    const [bank] = await Promise.all([loadSpriteBank(), spriteManager.init()]);
+    this.sprites = bank;
     this.environmentLayer = new EnvironmentLayer(
       this.stageWidth,
       this.stageHeight,
@@ -1111,7 +1135,7 @@ export class TaskbarRenderer {
       visual.yOffset = m.y_offset;
 
       const dispScale = this.monsterDisplayScale(m);
-      const relScale = dispScale / 0.56;
+      const relScale = visual.usesPixelSheet ? visual.targetHeightPx / 36 : dispScale / 0.56;
 
       visual.container.x = Math.round(m.x + visual.recoilX);
       const hoverWave = m.y_offset > 0 ? Math.sin(this.elapsedSec * 5 + m.uid) * 2.5 : 0;
@@ -1162,7 +1186,9 @@ export class TaskbarRenderer {
       }
 
       const hpRatio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.max_hp)));
-      const barY = Math.round(-36 * relScale);
+      const barY = visual.usesPixelSheet
+        ? Math.round(-(visual.targetHeightPx + 5))
+        : Math.round(-36 * relScale);
       const barW = m.is_boss ? 44 : m.is_elite ? 32 : 26;
       visual.hpBg
         .clear()
@@ -1379,13 +1405,29 @@ export class TaskbarRenderer {
     const elementAura = new Graphics();
     elementAura.blendMode = "normal";
 
-    const frames = this.sprites.monsters[m.sprite_key] ?? this.sprites.monsters.slime;
+    const pixelTex = spriteManager.getMonsterTexture(m.def_id, m.sprite_key, m.is_boss);
+    const usesPixelSheet = Boolean(pixelTex);
+    const targetHeightPx = m.is_boss
+      ? m.is_tier5_boss || m.boss_enraged
+        ? 72
+        : 64
+      : m.is_elite
+        ? 49
+        : m.is_mini_split
+          ? 28
+          : 37;
+
+    const frames = pixelTex
+      ? [pixelTex]
+      : (this.sprites.monsters[m.sprite_key] ?? this.sprites.monsters.slime);
     const sprite = new AnimatedSprite(frames);
     sprite.anchor.set(0.5, 1);
-    sprite.animationSpeed = m.sprite_key === "slime" || m.sprite_key === "slime_king" ? 0.16 : 0.22;
-    sprite.play();
+    if (!usesPixelSheet) {
+      sprite.animationSpeed = m.sprite_key === "slime" || m.sprite_key === "slime_king" ? 0.16 : 0.22;
+      sprite.play();
+    }
 
-    const baseTint = parseTint(m.tint);
+    const baseTint = usesPixelSheet ? (m.is_elite ? 0xfff7ed : 0xffffff) : parseTint(m.tint);
     sprite.tint = baseTint;
 
     const flashOverlay = new Graphics();
@@ -1396,8 +1438,8 @@ export class TaskbarRenderer {
     const shieldFill = new Graphics();
     const bossCrown = new Graphics();
     if (m.is_boss) {
-      const relScale = this.monsterDisplayScale(m) / 0.56;
-      const cy = Math.round(-41 * relScale);
+      const relScale = usesPixelSheet ? targetHeightPx / 36 : this.monsterDisplayScale(m) / 0.56;
+      const cy = usesPixelSheet ? Math.round(-(targetHeightPx + 10)) : Math.round(-41 * relScale);
       bossCrown
         .rect(-6, cy, 12, 3)
         .rect(-6, cy - 3, 2.5, 3)
@@ -1449,6 +1491,8 @@ export class TaskbarRenderer {
       subLabel,
       baseTint,
       scale: m.scale,
+      usesPixelSheet,
+      targetHeightPx,
       yOffset: m.y_offset,
       recoilX: 0,
       squash: 0,
@@ -1494,13 +1538,33 @@ export class TaskbarRenderer {
     const aura = new Graphics();
     aura.blendMode = "normal";
     const rarityColor = RARITY_HEX[loot.rarity] ?? 0xfacc15;
-    aura.circle(0, -8, 7).fill({ color: rarityColor, alpha: 0.25 });
+    aura.circle(0, -9, 8).fill({ color: rarityColor, alpha: 0.25 });
 
-    const tex = this.sprites.items[loot.sprite_key] ?? this.sprites.items.coin;
+    let pixelTex = null;
+    let targetH = 22;
+    if (loot.loot.kind === "item") {
+      const def = this.itemDefMap.get(loot.loot.item.item_id);
+      pixelTex = spriteManager.getItemIconTexture(def);
+      targetH = 22;
+    } else if (loot.loot.kind === "chest") {
+      pixelTex = spriteManager.getIconTexture(UI_ICON_INDEX.gold_chest);
+      targetH = 24;
+    } else {
+      pixelTex = spriteManager.getIconTexture(UI_ICON_INDEX.solar_crest);
+      targetH = 18;
+    }
+
+    const tex = pixelTex ?? (this.sprites.items[loot.sprite_key] ?? this.sprites.items.coin);
     const sprite = new Sprite(tex);
     sprite.anchor.set(0.5, 1);
-    sprite.scale.set(0.66);
-    sprite.tint = parseTint(loot.tint);
+    if (pixelTex) {
+      const s = targetH / Math.max(1, pixelTex.height);
+      sprite.scale.set(s);
+      sprite.tint = 0xffffff;
+    } else {
+      sprite.scale.set(0.66);
+      sprite.tint = parseTint(loot.tint);
+    }
 
     container.eventMode = "static";
     container.cursor = "pointer";
@@ -1639,7 +1703,8 @@ export class TaskbarRenderer {
         ev.from_x,
         ev.target_x,
         ev.aoe_radius,
-        ev.is_boss_ult
+        ev.is_boss_ult,
+        ev.element
       );
       if (ev.is_boss_ult) {
         this.spawnFloatingText(
@@ -1843,7 +1908,7 @@ export class TaskbarRenderer {
           (hero.consumables?.luck_buff_remaining_ms ?? 0) > 0 ||
           hero.buff_remaining_ms > 0;
 
-        // Update Articulated 7-Layer Hero Rig!
+        // Update Articulated 8-Layer Pixel-Art Hero & Wing Rig!
         this.heroRig.update(dt, {
           classId: hero.class_id,
           facing: hero.facing,
@@ -1870,6 +1935,7 @@ export class TaskbarRenderer {
           hasRelic: stats.has_relic ?? false,
           hasSet4Bonus: stats.has_set4_bonus ?? false,
           set4Id: stats.set4_id ?? null,
+          equippedWingId: hero.equipped_wing_id ?? null,
           showWingsAura: this.lastSnapshot.vfx_settings.show_wings_aura ?? true,
         });
       } else {
@@ -1882,7 +1948,7 @@ export class TaskbarRenderer {
         this.heroSprite.scale.set(facing * sx, sy);
       }
 
-      // V7.0 Animate Companion Pet (4 species x 3 evolution stages)
+      // V7.2 Animate Companion Pet (16 species x 8 evolution stages = 128 pixel-art forms)
       const activePetId = hero.active_pet_id;
       const inPvpArena =
         (this.lastSnapshot.lan_pvp?.mode ?? "pvp") === "pvp" &&
@@ -1891,10 +1957,14 @@ export class TaskbarRenderer {
       if (activePetId && !inPvpArena && hero.respawn_remaining_ms === 0) {
         const petProg = hero.pets?.find((p) => p.id === activePetId && p.unlocked);
         if (petProg) {
-          const stage = petProg.level >= 35 ? 3 : petProg.level >= 15 ? 2 : 1;
+          const petDef = this.petDefMap.get(activePetId);
+          const stage = petLevelToStage(petProg.level);
           this.petVisual.update(dt, {
             petId: activePetId,
+            sheet: petDef?.sheet,
+            row: petDef?.row ?? 0,
             stage,
+            color: petDef?.color,
             facing: this.lastSnapshot.pet_facing ?? hero.facing,
             x: this.lastSnapshot.pet_x ?? hero.x - 34,
             groundY: this.groundY,
@@ -1939,6 +2009,7 @@ export class TaskbarRenderer {
           hasMythicGear: opp.has_mythic ?? false,
           hasRelic: opp.has_relic ?? false,
           hasSet4Bonus: opp.has_set4 ?? false,
+          equippedWingId: opp.equipped_wing_id ?? null,
           showWingsAura: this.lastSnapshot.vfx_settings.show_wings_aura ?? true,
         });
       }
@@ -2000,6 +2071,7 @@ export class TaskbarRenderer {
           hasMythicGear: peer.has_mythic ?? false,
           hasRelic: peer.has_relic ?? false,
           hasSet4Bonus: peer.has_set4 ?? false,
+          equippedWingId: peer.equipped_wing_id ?? null,
           showWingsAura: this.lastSnapshot.vfx_settings.show_wings_aura ?? true,
         });
       }
@@ -2018,11 +2090,16 @@ export class TaskbarRenderer {
 
       const m = monstersByUid.get(uid);
       if (m) {
-        const base = this.monsterDisplayScale(m);
-        const idleBreath = Math.sin(this.elapsedSec * 4.5 + uid) * 0.025;
+        const base = mv.usesPixelSheet
+          ? mv.targetHeightPx / Math.max(1, mv.sprite.texture.height)
+          : this.monsterDisplayScale(m);
+        const idleBreath = Math.sin(this.elapsedSec * 4.5 + uid) * 0.028;
+        const moving = m.state === "chase" || m.state === "flee";
+        const walkHop = mv.usesPixelSheet && moving ? Math.abs(Math.sin(this.elapsedSec * 9.5 + uid)) * -2.2 : 0;
         const sx = base * (1 + mv.squash * 0.16);
         const sy = base * (1 - mv.squash * 0.13 + idleBreath);
         mv.sprite.scale.set((m.facing === "right" ? 1 : -1) * sx, sy);
+        mv.sprite.y = walkHop;
         mv.container.x = Math.round(m.x + mv.recoilX);
       }
     }

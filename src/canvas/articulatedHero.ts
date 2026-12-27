@@ -1,5 +1,6 @@
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Sprite } from "pixi.js";
 import { safeArc, safePolyline } from "./safeGraphics";
+import { resolveAutoWingId, spriteManager } from "./spriteManager";
 import type {
   ClassId,
   HeroAnimState,
@@ -33,6 +34,7 @@ export interface HeroRigState {
   hasSet4Bonus?: boolean;
   set4Id?: string | null;
   showWingsAura?: boolean;
+  equippedWingId?: number | null;
 }
 
 interface RigPalette {
@@ -167,15 +169,11 @@ interface WingMote {
 const WING_MOTE_POOL_SIZE = 14;
 
 /**
- * 8-Layer Articulated Multi-Part Hero Model (v7.0)
- * Layer 1: Ground Shadow & Rotating Floor Aura (Mythic crimson runes / Legendary gold / Advanced Class)
- * Layer 1b: 3-Tier Animated Wings (Energy -> Angel/Demon/Phoenix/Void -> Multi-Layer Mythic + Pooled Feathers)
- * Layer 2: Flowing Cape / Scarf
- * Layer 3: Articulated Legs & 4-Tone Shaded Torso Armor + Pauldrons + Belt
- * Layer 4: Class-Signature Head / Helmet / Hood / Mask / Runic Crown
- * Layer 5: Independent Weapon Rig (all 15 weapon_types)
- * Layer 6: Enhancement Glow (+7/+12/+15) & Passive VFX
- * Layer 7: Special Gear Overlay VFX (Mythic orbiting orbs/blades, Legendary rim halo, Set 4-pc wave, Relic shoulder sigil)
+ * Hero Renderer v7.2:
+ * - Primary: 15 Pixel Art Hero Sprites (`heroes_base`, `heroes_adv_1`, `heroes_adv_2`)
+ *   normalized to 46px height with smooth procedural Idle/Run/Attack/Hurt motion,
+ *   paired with 64 Animated Pixel Art Wings (`wings_sheet.png`) behind the hero's back.
+ * - Fallback: Full 8-layer procedural Articulated Hero Rig if any sprite sheet fails to load.
  */
 export class ArticulatedHeroRig {
   public readonly container = new Container();
@@ -183,7 +181,10 @@ export class ArticulatedHeroRig {
   private rigPivot = new Container();
   private shadowGfx = new Graphics();
   private floorAuraGfx = new Graphics();
+  private wingSprite = new Sprite();
   private wingsGfx = new Graphics();
+  private heroSprite = new Sprite();
+  private heroFlashGfx = new Graphics();
   private capeGfx = new Graphics();
   private bodyGfx = new Graphics();
   private headGfx = new Graphics();
@@ -219,6 +220,11 @@ export class ArticulatedHeroRig {
     this.gearFxGfx.blendMode = "normal";
     this.moteGfx.blendMode = "normal";
 
+    this.wingSprite.anchor.set(0.5, 0.55);
+    this.wingSprite.visible = false;
+    this.heroSprite.anchor.set(0.5, 1.0);
+    this.heroSprite.visible = false;
+
     for (let i = 0; i < WING_MOTE_POOL_SIZE; i++) {
       this.motes.push({
         active: false,
@@ -234,15 +240,18 @@ export class ArticulatedHeroRig {
     }
 
     // Static soft oval ground shadow (drawn ONCE instead of 30x/sec)
-    this.shadowGfx.ellipse(0, -1, 13, 3.2).fill({ color: 0x05070d, alpha: 0.46 });
+    this.shadowGfx.ellipse(0, -1, 14, 3.4).fill({ color: 0x05070d, alpha: 0.44 });
 
     this.weaponPivot.addChild(this.weaponTrailGfx, this.weaponGfx, this.enhanceGfx);
     this.rigPivot.addChild(
+      this.wingSprite,
       this.wingsGfx,
       this.capeGfx,
       this.bodyGfx,
       this.headGfx,
-      this.weaponPivot
+      this.weaponPivot,
+      this.heroSprite,
+      this.heroFlashGfx
     );
     this.container.addChild(
       this.shadowGfx,
@@ -266,9 +275,9 @@ export class ArticulatedHeroRig {
 
   update(dt: number, state: HeroRigState): void {
     this.time += dt;
-    this.attackSwingPhase = Math.max(0, this.attackSwingPhase - dt * 4.2);
-    this.castPulse = Math.max(0, this.castPulse - dt * 2.5);
-    this.hurtShake = Math.max(0, this.hurtShake - dt * 6.5);
+    this.attackSwingPhase = Math.max(0, this.attackSwingPhase - dt * 4.4);
+    this.castPulse = Math.max(0, this.castPulse - dt * 2.6);
+    this.hurtShake = Math.max(0, this.hurtShake - dt * 10.0);
 
     const pal = RIG_PALETTES[state.classId] ?? RIG_PALETTES.knight;
     const facingDir = state.facing === "right" ? 1 : -1;
@@ -280,49 +289,125 @@ export class ArticulatedHeroRig {
     this.rigPivot.alpha = state.isDead ? 0.35 : 1.0;
     this.rigPivot.scale.set(facingDir, 1);
 
-    // Hurt recoil tilt & idle breathing bob
+    // Smooth procedural locomotion (Idle breath, Run hop, Attack lunge + lean, Hurt recoil)
     const breath = isRunning
-      ? Math.abs(Math.sin(this.time * 13)) * -2.0
-      : Math.sin(this.time * 4.2) * 0.85;
-    const hurtOffsetX = isHurt ? Math.sin(this.time * 55) * 2.2 : 0;
-    const bodyTilt = isRunning
-      ? 0.06
-      : isHurt
-        ? -0.14
-        : isCasting
-          ? -0.04
-          : 0;
-    this.rigPivot.x = hurtOffsetX;
+      ? Math.abs(Math.sin(this.time * 13)) * -2.6
+      : Math.sin(this.time * 4.0) * 0.9;
+    const attackLunge = isAttacking ? Math.sin(this.attackSwingPhase * Math.PI) * 5.2 : 0;
+    const hurtOffsetX = isHurt ? Math.sin(this.time * 60) * 2.2 : 0;
+    const bodyTilt = isAttacking
+      ? 0.11 * Math.sin(this.attackSwingPhase * Math.PI)
+      : isRunning
+        ? 0.055
+        : isHurt
+          ? -0.14
+          : isCasting
+            ? -0.04
+            : 0;
+    this.rigPivot.x = hurtOffsetX + attackLunge * facingDir;
     this.rigPivot.y = breath;
     this.rigPivot.rotation = bodyTilt * facingDir;
 
     // 1. Layer 1: Ground Shadow & Rotating Floor Aura
     this.drawShadowAndFloorAura(state, pal);
 
-    // 1b. V7.0 3-Tier Animated Wings behind cape
-    this.drawAnimatedWings(state, pal, isRunning);
-
-    // 2. Layer 2: Flowing Cape / Scarf
-    this.drawFlowingCape(state, pal, isRunning);
-
-    // 3. Layer 3: Legs & 4-Tone Shaded Torso Armor (cached when idle/unchanged!)
-    const strideStep = isRunning ? Math.round(Math.sin(this.time * 14) * 5) : 0;
-    const bodyKey = `${state.classId}|${strideStep}|${isRunning ? 1 : 0}|${isAttacking ? 1 : 0}|${isHurt ? 1 : 0}`;
-    if (bodyKey !== this.lastBodyKey) {
-      this.lastBodyKey = bodyKey;
-      this.drawBodyAndLegs(pal, isRunning, isAttacking, isHurt);
+    // 1b. Layer 1b: 64 Animated Pixel Art Wings (with procedural fallback)
+    const activeWingId =
+      state.isDead || state.showWingsAura === false
+        ? null
+        : resolveAutoWingId({
+            classId: state.classId,
+            advancedClass: state.advancedClassId ?? null,
+            rebirthCount: state.rebirthCount ?? 0,
+            weaponEnhance: state.weaponEnhance,
+            hasSet4: Boolean(state.hasSet4Bonus),
+            hasLegendary: Boolean(state.hasLegendaryGear),
+            hasMythic: Boolean(state.hasMythicGear),
+            hasRelic: Boolean(state.hasRelic),
+            equippedWingId: state.equippedWingId,
+          });
+    const wingTex = activeWingId !== null ? spriteManager.getWingTexture(activeWingId) : null;
+    if (wingTex) {
+      this.wingSprite.texture = wingTex;
+      this.wingSprite.visible = true;
+      const isMythicWing = activeWingId !== null && (activeWingId >= 56 || activeWingId % 8 === 7);
+      const targetWingH = isMythicWing ? 46 : 40;
+      const baseScale = targetWingH / Math.max(1, wingTex.height);
+      const flapSpeed = isRunning ? 10.5 : 5.4;
+      const flapCycle = Math.sin(this.time * flapSpeed);
+      this.wingSprite.scale.set(
+        baseScale * (0.91 + 0.12 * flapCycle),
+        baseScale * (0.97 - 0.04 * flapCycle)
+      );
+      this.wingSprite.x = -3;
+      this.wingSprite.y = -24 + flapCycle * 1.4;
+      this.wingSprite.alpha = isMythicWing ? 0.96 : 0.92;
+      if (!this.wingsWereEmpty) {
+        this.wingsGfx.clear();
+        this.wingsWereEmpty = true;
+      }
+    } else {
+      this.wingSprite.visible = false;
+      this.drawAnimatedWings(state, pal, isRunning);
     }
 
-    // 4. Layer 4: Class-Signature Head (cached; knight plume quantized to 8Hz)
-    const plumeBucket = state.classId === "knight" ? Math.floor(this.time * 8) % 16 : 0;
-    const headKey = `${state.classId}|${isHurt ? 1 : 0}|${plumeBucket}`;
-    if (headKey !== this.lastHeadKey) {
-      this.lastHeadKey = headKey;
-      this.drawHead(state.classId, pal, isHurt);
-    }
+    // 2. Primary Pixel Art Hero Sprite (15 Classes) with graceful fallback to procedural rig
+    const heroTex = spriteManager.getHeroTexture(state.classId, state.advancedClassId);
+    if (heroTex) {
+      this.heroSprite.texture = heroTex;
+      this.heroSprite.visible = true;
+      const targetH = state.advancedClassId ? 47 : 45;
+      const baseScale = targetH / Math.max(1, heroTex.height);
+      const squashY = isAttacking
+        ? 1 + Math.sin(this.attackSwingPhase * Math.PI) * 0.06
+        : 1 + Math.sin(this.time * 4.0) * 0.02;
+      const squashX = 2 - squashY;
+      this.heroSprite.scale.set(baseScale * squashX, baseScale * squashY);
+      this.heroSprite.y = 1;
+      this.heroSprite.tint = isHurt ? 0xffffff : 0xffffff;
 
-    // 5 & 6. Layers 5 & 6: Weapon Rig + Enhancement & Passive VFX
-    this.drawWeaponAndEffects(state, pal, isRunning, isAttacking, isCasting, isHurt);
+      this.heroFlashGfx.clear();
+      if (isHurt) {
+        this.heroFlashGfx
+          .ellipse(0, -22, 13, 19)
+          .fill({ color: 0xffffff, alpha: 0.55 });
+      }
+
+      // Hide procedural body/head/weapon layers while real Pixel Art sprite is active
+      this.capeGfx.visible = false;
+      this.bodyGfx.visible = false;
+      this.headGfx.visible = false;
+      this.weaponPivot.visible = false;
+    } else {
+      this.heroSprite.visible = false;
+      this.heroFlashGfx.clear();
+      this.capeGfx.visible = true;
+      this.bodyGfx.visible = true;
+      this.headGfx.visible = true;
+      this.weaponPivot.visible = true;
+
+      // 2. Layer 2: Flowing Cape / Scarf
+      this.drawFlowingCape(state, pal, isRunning);
+
+      // 3. Layer 3: Legs & 4-Tone Shaded Torso Armor (cached when idle/unchanged!)
+      const strideStep = isRunning ? Math.round(Math.sin(this.time * 14) * 5) : 0;
+      const bodyKey = `${state.classId}|${strideStep}|${isRunning ? 1 : 0}|${isAttacking ? 1 : 0}|${isHurt ? 1 : 0}`;
+      if (bodyKey !== this.lastBodyKey) {
+        this.lastBodyKey = bodyKey;
+        this.drawBodyAndLegs(pal, isRunning, isAttacking, isHurt);
+      }
+
+      // 4. Layer 4: Class-Signature Head (cached; knight plume quantized to 8Hz)
+      const plumeBucket = state.classId === "knight" ? Math.floor(this.time * 8) % 16 : 0;
+      const headKey = `${state.classId}|${isHurt ? 1 : 0}|${plumeBucket}`;
+      if (headKey !== this.lastHeadKey) {
+        this.lastHeadKey = headKey;
+        this.drawHead(state.classId, pal, isHurt);
+      }
+
+      // 5 & 6. Layers 5 & 6: Weapon Rig + Enhancement & Passive VFX
+      this.drawWeaponAndEffects(state, pal, isRunning, isAttacking, isCasting, isHurt);
+    }
 
     // 7. Layer 7: Special High-Tier Gear VFX (Mythic Orbs, Legendary Rim, Set 4pc Wave, Relic Sigil, Pooled Wing Feathers)
     this.drawSpecialGearFx(dt, state, pal, facingDir, isRunning);

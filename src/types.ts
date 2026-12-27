@@ -114,6 +114,8 @@ export interface TitleDef {
 export interface PetDef {
   id: string;
   name: string;
+  sheet?: "pets_mythic" | "pets_dark" | string;
+  row?: number;
   element: ElementType;
   color: string;
   accent_color: string;
@@ -244,6 +246,7 @@ export interface PvpFighterSnapshot {
   has_set4?: boolean;
   equipped_title?: string | null;
   equipped_title_color?: string | null;
+  equipped_wing_id?: number | null;
   element: ElementType;
   ready: boolean;
 }
@@ -659,6 +662,8 @@ export interface PlayerState {
   highest_gem_grade?: number;
   undying_cooldown_ms?: number;
   undying_active_ms?: number;
+  unlocked_wings?: number[];
+  equipped_wing_id?: number | null;
   level: number;
   exp: number;
   exp_to_next: number;

@@ -1,7 +1,26 @@
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import type { MonsterSkillKind } from "../types";
 import { ObjectPool } from "./objectPool";
 import { safeArc, safeLine, safePolyline, safeQuadratic } from "./safeGraphics";
+import { spriteManager } from "./spriteManager";
+
+interface SpriteVfxNode {
+  sprite: Sprite;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  startScale: number;
+  endScale: number;
+  baseAlpha: number;
+  spinSpeed: number;
+  flipX: number;
+  life: number;
+  maxLife: number;
+  motion: "burst" | "projectile" | "fall" | "rise";
+  impactVfxKey: string | null;
+  impactFired: boolean;
+}
 
 interface SparkParticle {
   gfx: Graphics;
@@ -74,14 +93,10 @@ function seededRand(seed: number): number {
 }
 
 /**
- * v4.1 Calm & Compact VFX System:
- * - Designed for the compact 110px bottom overlay strip (no full-screen canvas bloat).
- * - Strict coordinate sanitization: NO beam, projectile, arrow, or bolt may ever originate from (0, 0).
- *   All sky/falling effects start locally directly above the target (`target.x ± 25`, `y = 5`).
- * - Normal skills, monster skills, sparks & aftermath use normal blend mode with soft harmonious
- *   alpha (0.45 - 0.65) and 55%-65% compact scale to avoid distracting desktop work.
- * - Gentle `add` glow (`alpha <= 0.35`) is reserved exclusively for Ultimates and Level Up pillars.
- * - Hard-capped 40-particle Object Pool & Focus Mode ("Chế độ Tập trung") to disable large VFX.
+ * v7.2 Pixel Art Sprite VFX + Calm Fallback System:
+ * - Primary: Object-pooled Pixel Art VFX sprites sliced from `vfx_sheet.png` (64 cells),
+ *   soft comfortable alpha (0.65-0.85), zero `(0, 0)` coordinates.
+ * - Fallback: Procedural compact Graphics VFX if `vfx_sheet.png` is missing.
  */
 export class VfxSystem {
   public readonly container = new Container();
@@ -89,8 +104,10 @@ export class VfxSystem {
   private aftermathLayer = new Container();
   private ultimateLayer = new Container();
   private normalLayer = new Container();
+  private spriteVfxLayer = new Container();
   private sparkLayer = new Container();
 
+  private spriteVfxPool: ObjectPool<SpriteVfxNode>;
   private vfxPool: ObjectPool<ActiveSkillVfx>;
   private monsterVfxPool: ObjectPool<ActiveMonsterSkillVfx>;
   private sparkPool: ObjectPool<SparkParticle>;
@@ -112,7 +129,45 @@ export class VfxSystem {
       this.aftermathLayer,
       this.ultimateLayer,
       this.normalLayer,
+      this.spriteVfxLayer,
       this.sparkLayer
+    );
+
+    this.spriteVfxPool = new ObjectPool<SpriteVfxNode>(
+      12,
+      28,
+      () => {
+        const sprite = new Sprite(Texture.EMPTY);
+        sprite.anchor.set(0.5, 0.5);
+        sprite.visible = false;
+        this.spriteVfxLayer.addChild(sprite);
+        return {
+          sprite,
+          startX: 100,
+          startY: 50,
+          endX: 100,
+          endY: 50,
+          startScale: 0.5,
+          endScale: 1.0,
+          baseAlpha: 0.78,
+          spinSpeed: 0,
+          flipX: 1,
+          life: 0,
+          maxLife: 0.42,
+          motion: "burst",
+          impactVfxKey: null,
+          impactFired: false,
+        };
+      },
+      (n) => {
+        n.sprite.visible = false;
+        n.sprite.alpha = 1;
+        n.sprite.rotation = 0;
+        n.sprite.scale.set(1, 1);
+        n.life = 0;
+        n.impactVfxKey = null;
+        n.impactFired = false;
+      }
     );
 
     this.vfxPool = new ObjectPool<ActiveSkillVfx>(
@@ -357,16 +412,86 @@ export class VfxSystem {
     node.gfx.visible = true;
   }
 
+  private spawnSpriteVfxNode(opts: {
+    texture: Texture;
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+    targetSize: number;
+    maxLife: number;
+    baseAlpha: number;
+    motion: "burst" | "projectile" | "fall" | "rise";
+    flipX?: number;
+    spinSpeed?: number;
+    impactVfxKey?: string | null;
+  }): void {
+    // Hard anti-(0,0) guard: never spawn at invalid or origin coordinates
+    if (
+      !this.isValidCoord(opts.startX) ||
+      !this.isValidCoord(opts.endX) ||
+      !Number.isFinite(opts.startY) ||
+      !Number.isFinite(opts.endY)
+    ) {
+      return;
+    }
+    const sx = this.clampX(opts.startX);
+    const ex = this.clampX(opts.endX);
+    const sy = Math.max(this.stripTopY + 4, Math.min(this.groundY - 4, opts.startY));
+    const ey = Math.max(this.stripTopY + 4, Math.min(this.groundY - 4, opts.endY));
+
+    const node = this.spriteVfxPool.acquire();
+    node.sprite.texture = opts.texture;
+    const baseScale = opts.targetSize / Math.max(1, Math.max(opts.texture.width, opts.texture.height));
+    node.startX = sx;
+    node.startY = sy;
+    node.endX = ex;
+    node.endY = ey;
+    node.startScale = opts.motion === "burst" ? baseScale * 0.55 : baseScale * 0.92;
+    node.endScale = opts.motion === "burst" ? baseScale * 1.12 : baseScale;
+    node.baseAlpha = Math.max(0.25, Math.min(0.85, opts.baseAlpha));
+    node.spinSpeed = opts.spinSpeed ?? 0;
+    node.flipX = opts.flipX ?? 1;
+    node.life = 0;
+    node.maxLife = opts.maxLife;
+    node.motion = opts.motion;
+    node.impactVfxKey = opts.impactVfxKey ?? null;
+    node.impactFired = false;
+
+    node.sprite.x = Math.round(sx);
+    node.sprite.y = Math.round(sy);
+    node.sprite.scale.set(node.startScale * node.flipX, node.startScale);
+    node.sprite.alpha = node.baseAlpha;
+    node.sprite.rotation =
+      opts.motion === "projectile" ? Math.atan2(ey - sy, ex - sx) : 0;
+    node.sprite.visible = true;
+  }
+
   /**
-   * Compact golden pillar of light when Hero levels up (<= 0.35 alpha, suppressed in Focus Mode).
+   * Compact golden pillar + crisp `LEVEL UP!` pixel art sprite when Hero levels up.
    */
   spawnLevelUpPillar(x: number): void {
     if (this.focusMode || !this.isValidCoord(x)) return;
     const safeX = this.clampX(x);
-    const gfx = new Graphics();
-    gfx.blendMode = "add";
-    this.ultimateLayer.addChild(gfx);
-    this.levelPillars.push({ gfx, x: safeX, life: 0, maxLife: 1.05 });
+    const lvTex = spriteManager.getVfxTexture("level_up");
+    if (lvTex) {
+      this.spawnSpriteVfxNode({
+        texture: lvTex,
+        startX: safeX,
+        startY: this.groundY - 26,
+        endX: safeX,
+        endY: this.groundY - 56,
+        targetSize: 56,
+        maxLife: 1.15,
+        baseAlpha: 0.85,
+        motion: "rise",
+      });
+    } else {
+      const gfx = new Graphics();
+      gfx.blendMode = "add";
+      this.ultimateLayer.addChild(gfx);
+      this.levelPillars.push({ gfx, x: safeX, life: 0, maxLife: 1.05 });
+    }
     this.spawnHitSparks(safeX, this.groundY - 14, true, 0xfde047, 8);
   }
 
@@ -377,10 +502,127 @@ export class VfxSystem {
     const pts = this.sanitizeEndpoints(casterX, targetX);
     if (!pts) return;
 
+    const [cx, tx] = pts;
+    const dir = tx >= cx ? 1 : -1;
+    const gy = this.groundY;
+    const tex = spriteManager.getVfxTexture(vfxType);
+
+    if (tex) {
+      const normalAlpha = this.focusMode ? 0.58 : 0.78;
+      const ultAlpha = Math.max(0.55, Math.min(0.82, this.vfxOpacity + 0.38));
+
+      // Projectiles & Ranged Arrows
+      if (
+        vfxType === "fireball" ||
+        vfxType === "ice_arrow" ||
+        vfxType === "arrow_pierce" ||
+        vfxType === "multishot" ||
+        vfxType === "arcane_bolt" ||
+        vfxType === "soul_bolt" ||
+        vfxType === "poison_fan"
+      ) {
+        const impactMap: Record<string, string> = {
+          fireball: "fire_explosion",
+          ice_arrow: "ice_shatter",
+          arcane_bolt: "plasma_burst",
+          soul_bolt: "void_collapse",
+          poison_fan: "poison_puddle",
+          arrow_pierce: "crit_star",
+          multishot: "crit_star",
+        };
+        this.spawnSpriteVfxNode({
+          texture: tex,
+          startX: cx + dir * 14,
+          startY: gy - 22,
+          endX: tx,
+          endY: gy - 20,
+          targetSize: vfxType === "multishot" ? 42 : 34,
+          maxLife: 0.28,
+          baseAlpha: normalAlpha,
+          motion: "projectile",
+          impactVfxKey: impactMap[vfxType] ?? null,
+        });
+        return;
+      }
+
+      // Falling / Sky Strikes & Ultimates (strictly above targetX, NEVER (0,0)!)
+      if (
+        vfxType === "ult_holy_sword" ||
+        vfxType === "ult_meteor" ||
+        vfxType === "ult_arrow_rain" ||
+        vfxType === "lightning"
+      ) {
+        const isUlt = isUltimate || vfxType.startsWith("ult_");
+        const count = vfxType === "ult_arrow_rain" ? 3 : 1;
+        for (let i = 0; i < count; i++) {
+          const ox = count > 1 ? (i - 1) * 24 : 0;
+          this.spawnSpriteVfxNode({
+            texture: tex,
+            startX: tx + ox - dir * (vfxType === "ult_meteor" || vfxType === "ult_arrow_rain" ? 20 : 0),
+            startY: this.stripTopY + 12,
+            endX: tx + ox,
+            endY: gy - 22,
+            targetSize: isUlt ? 64 : 48,
+            maxLife: isUlt ? 0.56 : 0.36,
+            baseAlpha: isUlt ? ultAlpha : normalAlpha,
+            motion: "fall",
+            impactVfxKey:
+              vfxType === "ult_meteor"
+                ? "solar_nova"
+                : vfxType === "ult_holy_sword"
+                  ? "divine_flash"
+                  : vfxType === "lightning"
+                    ? "shock_ring"
+                    : "crit_star",
+          });
+        }
+        return;
+      }
+
+      // Magic Circles & Summon Ultimates
+      if (vfxType === "ult_summon_golem" || vfxType === "summon_pulse" || vfxType === "holy_aura") {
+        this.spawnSpriteVfxNode({
+          texture: tex,
+          startX: vfxType === "holy_aura" ? cx : tx,
+          startY: gy - 20,
+          endX: vfxType === "holy_aura" ? cx : tx,
+          endY: gy - 22,
+          targetSize: isUltimate ? 64 : 44,
+          maxLife: isUltimate ? 0.65 : 0.42,
+          baseAlpha: isUltimate ? ultAlpha : normalAlpha,
+          motion: "burst",
+          spinSpeed: vfxType === "ult_summon_golem" ? 2.4 : 0,
+          impactVfxKey: isUltimate ? "cosmic_burst" : null,
+        });
+        return;
+      }
+
+      // Melee Slashes, Novas, Phantom Dance, Whirlwind, Void Collapse
+      const burstCount = vfxType === "ult_phantom_dance" ? 3 : 1;
+      for (let i = 0; i < burstCount; i++) {
+        const ox = burstCount > 1 ? (i - 1) * 18 : 0;
+        this.spawnSpriteVfxNode({
+          texture: tex,
+          startX: tx + ox,
+          startY: gy - 22,
+          endX: tx + ox,
+          endY: gy - 22,
+          targetSize: isUltimate ? 62 : vfxType === "frost_nova" || vfxType === "whirlwind" ? 48 : 40,
+          maxLife: isUltimate ? 0.55 : 0.34,
+          baseAlpha: isUltimate ? ultAlpha : normalAlpha,
+          motion: "burst",
+          flipX: dir,
+          spinSpeed: vfxType === "whirlwind" || vfxType === "void_collapse" ? 7.0 * dir : 0,
+        });
+      }
+      return;
+    }
+
+    // Procedural fallback when vfx_sheet.png is unavailable
     const node = this.vfxPool.acquire();
     node.vfxType = vfxType;
-    node.casterX = pts[0];
-    node.targetX = pts[1];
+    node.casterX = cx;
+    node.targetX = tx;
     node.isUltimate = isUltimate;
     node.life = 0;
     node.maxLife = isUltimate ? 1.05 : 0.46;
@@ -402,7 +644,8 @@ export class VfxSystem {
     fromX: number,
     targetX: number,
     aoeRadius: number,
-    isBossUlt: boolean
+    isBossUlt: boolean,
+    element = "shadow"
   ): void {
     if (isBossUlt && (this.focusMode || !this.fullscreenEnabled)) {
       return;
@@ -410,11 +653,33 @@ export class VfxSystem {
     const pts = this.sanitizeEndpoints(fromX, targetX);
     if (!pts) return;
 
+    const [fx, tx] = pts;
+    const gy = this.groundY;
+    const tex = spriteManager.getMonsterSkillVfxTexture(kind, element);
+    if (tex) {
+      const dir = tx >= fx ? 1 : -1;
+      const isProj = kind === "projectile" || kind === "beam" || kind === "life_drain";
+      const isFall = kind === "rain_aoe" || kind === "boss_ultimate";
+      this.spawnSpriteVfxNode({
+        texture: tex,
+        startX: isFall ? tx : isProj ? fx : kind === "shield" || kind === "summon" ? fx : tx,
+        startY: isFall ? this.stripTopY + 12 : gy - 20,
+        endX: kind === "shield" || kind === "summon" ? fx : tx,
+        endY: gy - 20,
+        targetSize: isBossUlt ? 64 : Math.max(34, Math.min(54, aoeRadius * 0.75)),
+        maxLife: isBossUlt ? 0.58 : isProj ? 0.30 : 0.38,
+        baseAlpha: isBossUlt ? 0.72 : 0.74,
+        motion: isFall ? "fall" : isProj ? "projectile" : "burst",
+        flipX: dir,
+      });
+      return;
+    }
+
     const node = this.monsterVfxPool.acquire();
     node.kind = kind;
     node.color = parseHexColor(colorHex);
-    node.fromX = pts[0];
-    node.targetX = pts[1];
+    node.fromX = fx;
+    node.targetX = tx;
     node.aoeRadius = Math.max(18, Math.min(90, aoeRadius * 0.6));
     node.isBossUlt = isBossUlt;
     node.life = 0;
@@ -431,6 +696,51 @@ export class VfxSystem {
   }
 
   update(dt: number): void {
+    // Update Object-Pooled Pixel Art Sprite VFX (64-cell vfx_sheet.png)
+    const pendingImpacts: Array<{ key: string; x: number; y: number }> = [];
+    this.spriteVfxPool.forEachActive((n) => {
+      n.life += dt;
+      if (n.life >= n.maxLife) {
+        if (n.impactVfxKey && !n.impactFired) {
+          n.impactFired = true;
+          pendingImpacts.push({ key: n.impactVfxKey, x: n.endX, y: n.endY });
+        }
+        return false;
+      }
+      const t = Math.min(1, n.life / n.maxLife);
+      const ease = 1 - Math.pow(1 - t, 2);
+      const cx = n.startX + (n.endX - n.startX) * (n.motion === "projectile" || n.motion === "fall" ? t : ease);
+      const cy = n.startY + (n.endY - n.startY) * (n.motion === "projectile" || n.motion === "fall" ? t : ease);
+      const sc = n.startScale + (n.endScale - n.startScale) * ease;
+      const fade = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+
+      n.sprite.x = Math.round(cx);
+      n.sprite.y = Math.round(cy);
+      n.sprite.scale.set(sc * n.flipX, sc);
+      n.sprite.alpha = n.baseAlpha * fade;
+      if (n.spinSpeed !== 0) {
+        n.sprite.rotation += n.spinSpeed * dt;
+      }
+      return true;
+    });
+
+    for (const imp of pendingImpacts) {
+      const impTex = spriteManager.getVfxTexture(imp.key);
+      if (impTex) {
+        this.spawnSpriteVfxNode({
+          texture: impTex,
+          startX: imp.x,
+          startY: imp.y,
+          endX: imp.x,
+          endY: imp.y,
+          targetSize: 44,
+          maxLife: 0.28,
+          baseAlpha: 0.78,
+          motion: "burst",
+        });
+      }
+    }
+
     this.sparkPool.forEachActive((p) => {
       p.life += dt;
       if (p.life >= p.maxLife) return false;
@@ -485,6 +795,7 @@ export class VfxSystem {
   }
 
   clearAll(): void {
+    this.spriteVfxPool.clear();
     this.vfxPool.clear();
     this.monsterVfxPool.clear();
     this.sparkPool.clear();

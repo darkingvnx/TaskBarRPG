@@ -759,17 +759,70 @@ fn salvage_target_craft_and_gem_socketing_fusion() {
 
 #[test]
 fn evolving_pet_feeding_and_stage_evolution() {
+    use crate::models::PetProgress;
+
     let mut engine = GameEngine::new_fresh();
-    assert_eq!(engine.catalog.pets.len(), 4);
+    assert_eq!(engine.catalog.pets.len(), 16);
+    assert_eq!(
+        engine
+            .catalog
+            .pets
+            .iter()
+            .filter(|p| p.sheet == "pets_mythic")
+            .count(),
+        8
+    );
+    assert_eq!(
+        engine
+            .catalog
+            .pets
+            .iter()
+            .filter(|p| p.sheet == "pets_dark")
+            .count(),
+        8
+    );
+    for pet_def in &engine.catalog.pets {
+        assert_eq!(
+            pet_def.stage_names.len(),
+            8,
+            "Pet {} should define all 8 evolution stage names",
+            pet_def.id
+        );
+    }
+
+    // Verify exact 8-stage level thresholds (Lv.1, 5, 10, 18, 28, 40, 55, 70)
+    let mut probe = PetProgress {
+        id: "probe".to_string(),
+        unlocked: true,
+        level: 1,
+        exp: 0,
+        exp_to_next: 45,
+    };
+    for (lv, expected_stage) in [
+        (1, 1),
+        (4, 1),
+        (5, 2),
+        (10, 3),
+        (18, 4),
+        (28, 5),
+        (40, 6),
+        (55, 7),
+        (70, 8),
+    ] {
+        probe.level = lv;
+        assert_eq!(probe.stage(), expected_stage);
+    }
+
     engine.player.gold = 20_000;
+    engine.player.forge_essence = 100;
     engine.player.inventory.clear();
 
-    // Unlock and equip a paid pet (snow_owl, unlock_gold = 600, bonus = magic_find)
+    // Unlock and equip a paid pet (snow_owl, bonus = magic_find)
     engine.unlock_pet("snow_owl").expect("unlock snow_owl");
     assert_eq!(engine.player.active_pet_id.as_deref(), Some("snow_owl"));
     let mf_before = engine.derived_stats().magic_find;
 
-    // Feed surplus Tier 2 Uncommon gear (120 EXP each) to reach Stage 2 (Lv.15+)
+    // Feed surplus Tier 2 Uncommon gear to evolve multiple stages
     for _ in 0..50 {
         let item = engine.create_inventory_item("iron_shortsword");
         engine.player.inventory.push(item);
@@ -777,14 +830,33 @@ fn evolving_pet_feeding_and_stage_evolution() {
     engine
         .feed_pet_surplus("snow_owl")
         .expect("feed surplus to snow_owl");
+    let lv_after_surplus = engine
+        .player
+        .pets
+        .iter()
+        .find(|p| p.id == "snow_owl")
+        .unwrap()
+        .level;
+    assert!(
+        lv_after_surplus >= 18,
+        "Pet should reach Stage 4+ (Lv.18+), got Lv.{}",
+        lv_after_surplus
+    );
+
+    // Also feed Forge Essence directly to Pet
+    let ess_before = engine.player.forge_essence;
+    engine
+        .feed_pet_essence("snow_owl", 30)
+        .expect("feed forge essence to snow_owl");
+    assert_eq!(engine.player.forge_essence, ess_before - 30);
+
     let pet = engine
         .player
         .pets
         .iter()
         .find(|p| p.id == "snow_owl")
         .unwrap();
-    assert!(pet.level >= 15, "Pet should reach Stage 2 (Lv.15+), got Lv.{}", pet.level);
-    assert!(pet.stage() >= 2);
+    assert!(pet.stage() >= 4);
     assert!(engine.derived_stats().magic_find > mf_before);
 }
 
@@ -890,5 +962,43 @@ fn lan_trade_anti_dupe_commit_and_coop_boss_hp_scaling() {
         "Expected 3-player Co-op Boss HP ({coop3_boss_hp}) >= 2.2x solo ({solo_boss_hp})"
     );
 }
+
+#[test]
+fn wing_wardrobe_unlock_milestones_and_equip() {
+    use crate::lan_pvp::{decode_ghost_code, encode_ghost_code};
+
+    let mut engine = GameEngine::new_fresh();
+    assert!(engine.player.unlocked_wings.is_empty());
+    // Equipping a locked wing fails
+    assert!(engine.equip_wing(Some(0)).is_err());
+    assert!(engine.equip_wing(Some(64)).is_err());
+
+    // Reach Lv.10 -> starter wings unlock
+    engine.player.level = 10;
+    engine.check_and_unlock_wings();
+    assert!(engine.player.unlocked_wings.contains(&0));
+    assert!(engine.player.unlocked_wings.contains(&32));
+
+    // Rebirth 1 + Paladin unlocks Angel/Paladin themed wings
+    engine.player.rebirth_count = 1;
+    engine.player.advanced_class = Some("paladin".to_string());
+    engine.check_and_unlock_wings();
+    assert!(engine.player.unlocked_wings.contains(&4));
+    assert!(engine.player.unlocked_wings.contains(&5));
+
+    // Equip unlocked wing #5 and confirm it syncs into PvP/Ghost Profile roundtrip
+    engine.equip_wing(Some(5)).expect("equip unlocked wing #5");
+    assert_eq!(engine.player.equipped_wing_id, Some(5));
+    let profile = engine.build_pvp_profile();
+    assert_eq!(profile.equipped_wing_id, Some(5));
+    let code = encode_ghost_code(&profile).expect("encode ghost with wing");
+    let decoded = decode_ghost_code(&code).expect("decode ghost with wing");
+    assert_eq!(decoded.equipped_wing_id, Some(5));
+
+    // Reset back to Auto mode (`None`)
+    engine.equip_wing(None).expect("reset wing to auto");
+    assert_eq!(engine.player.equipped_wing_id, None);
+}
+
 
 
