@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -30,6 +34,12 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm install
+
+      - name: Verify Asset Manifest Integrity
+        run: node tools/verify_manifest.mjs
+
+      - name: Verify Frontend TypeScript & Vite Build
+        run: npm run build
 
       - name: Run Rust unit tests
         working-directory: src-tauri
