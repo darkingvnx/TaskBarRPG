@@ -15,3 +15,11 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.log
+
+# Asset staging, backups & quarantine (never commit to Git)
+_duplicates/
+_quarantine/
+_dryrun_staging/
+_backup_*/
+_reports/
+
