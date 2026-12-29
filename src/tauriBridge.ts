@@ -122,6 +122,11 @@ export const tauriBridge = {
     await invoke("update_popup_rect", { popupRect });
   },
 
+  async setPanelToggleHotkey(hotkey: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("set_panel_toggle_hotkey", { hotkey });
+  },
+
   async clickMonster(monsterUid: number): Promise<GameSnapshot> {
     return invoke<GameSnapshot>("click_monster", { monsterUid });
   },
@@ -469,5 +474,10 @@ export const tauriBridge = {
   async onTrayOpenPopup(handler: () => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen("tray-open-popup", () => handler());
+  },
+
+  async onToggleDetailPanel(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen("toggle-detail-panel", () => handler());
   },
 };

@@ -100,6 +100,12 @@ fn update_popup_rect(state: State<'_, AppState>, popup_rect: Option<HitRect>) ->
 }
 
 #[tauri::command]
+fn set_panel_toggle_hotkey(state: State<'_, AppState>, hotkey: String) -> Result<(), String> {
+    state.dock.set_panel_toggle_hotkey(&hotkey);
+    Ok(())
+}
+
+#[tauri::command]
 fn click_monster(state: State<'_, AppState>, monster_uid: u64) -> Result<GameSnapshot, String> {
     let mut engine = state
         .engine
@@ -1382,6 +1388,7 @@ fn main() {
             update_hitboxes,
             set_popup_state,
             update_popup_rect,
+            set_panel_toggle_hotkey,
             click_monster,
             pickup_loot,
             select_class,

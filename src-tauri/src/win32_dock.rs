@@ -9,8 +9,10 @@ use crate::models::{DockMetrics, HitRect, VisibilityPayload};
 
 /// Compact horizontal overlay height anchored at the bottom of the screen (cuts WebView2 GPU/RAM ~10x).
 pub const DOCK_COMPACT_HEIGHT: f64 = 110.0;
-/// Expanded height while the Popup UI is open so the horizontal popup sits cleanly above the Taskbar.
-pub const DOCK_POPUP_HEIGHT: f64 = 310.0;
+/// Fallback expanded height on non-Windows hosts; on Windows the overlay expands cleanly to
+/// the monitor height while the detail management window is open (still 100% click-through outside `popup_rect`).
+#[allow(dead_code)]
+pub const DOCK_POPUP_HEIGHT: f64 = 760.0;
 
 /// Shared Bottom-Strip Transparent Overlay, Rust Global Hit-Test (`GetCursorPos`),
 /// fail-safe click-through, and visibility controller.
@@ -31,6 +33,9 @@ pub struct DockState {
     /// Customizable global Panic / Boss Key combo (default `"Ctrl+Alt+H"`).
     pub boss_key_hotkey: Mutex<String>,
     pub boss_key_rev: AtomicU64,
+    /// Customizable global Detail Panel toggle shortcut (default `"Alt+Shift+R"`).
+    pub panel_toggle_hotkey: Mutex<String>,
+    pub panel_toggle_rev: AtomicU64,
 }
 
 impl Default for DockState {
@@ -56,6 +61,8 @@ impl Default for DockState {
             last_phys_size: Mutex::new((0, 0, 0)),
             boss_key_hotkey: Mutex::new("Ctrl+Alt+H".to_string()),
             boss_key_rev: AtomicU64::new(1),
+            panel_toggle_hotkey: Mutex::new("Alt+Shift+R".to_string()),
+            panel_toggle_rev: AtomicU64::new(1),
         }
     }
 }
@@ -74,6 +81,19 @@ impl DockState {
             if *g != trimmed {
                 *g = trimmed.to_string();
                 self.boss_key_rev.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn set_panel_toggle_hotkey(&self, hotkey: &str) {
+        let trimmed = hotkey.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(mut g) = self.panel_toggle_hotkey.lock() {
+            if *g != trimmed {
+                *g = trimmed.to_string();
+                self.panel_toggle_rev.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -225,13 +245,14 @@ mod imp {
         };
 
         let popup_open = dock.popup_open.load(Ordering::Relaxed);
-        let target_logical_h = if popup_open {
-            DOCK_POPUP_HEIGHT
+        let win_h = if popup_open {
+            // Expand transparent overlay to full monitor height so the detail window can be
+            // freely dragged and resized anywhere on screen (click-through outside popup_rect).
+            (screen_h - 1).max(320)
         } else {
-            DOCK_COMPACT_HEIGHT
+            ((DOCK_COMPACT_HEIGHT * dpi_scale).round() as i32)
+                .clamp(80, (screen_h - 1).max(80))
         };
-        let win_h = ((target_logical_h * dpi_scale).round() as i32)
-            .clamp(80, (screen_h - 1).max(80));
         let win_y = (screen_h - win_h).max(1);
 
         let tray_h_phys = query_taskbar_rect()
@@ -530,22 +551,27 @@ mod imp {
         (mods, vk)
     }
 
-    /// Global Panic / Boss Key thread using Win32 `RegisterHotKey` (< 0.1s hide/show).
-    /// Automatically unregisters and re-registers when the user changes hotkey in Settings.
+    /// Global Hotkey thread using Win32 `RegisterHotKey`:
+    /// - `HOTKEY_ID_BOSS` (0x7001): Boss Key (< 0.1s hide/show entire overlay)
+    /// - `HOTKEY_ID_PANEL` (0x7002): Toggle Detail Management Window (`Alt+Shift+R` default)
+    /// Automatically re-registers whenever either hotkey changes in Settings.
     pub fn spawn_boss_key_listener(app: AppHandle, dock: Arc<DockState>) {
         std::thread::spawn(move || {
-            const HOTKEY_ID: i32 = 0x7001;
-            let mut active_rev = 0u64;
-            let mut registered = false;
+            const HOTKEY_ID_BOSS: i32 = 0x7001;
+            const HOTKEY_ID_PANEL: i32 = 0x7002;
+            let mut active_boss_rev = 0u64;
+            let mut active_panel_rev = 0u64;
+            let mut boss_registered = false;
+            let mut panel_registered = false;
 
             loop {
-                let rev = dock.boss_key_rev.load(Ordering::Relaxed);
-                if rev != active_rev {
-                    if registered {
+                let boss_rev = dock.boss_key_rev.load(Ordering::Relaxed);
+                if boss_rev != active_boss_rev {
+                    if boss_registered {
                         unsafe {
-                            let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID);
+                            let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID_BOSS);
                         }
-                        registered = false;
+                        boss_registered = false;
                     }
                     let spec = dock
                         .boss_key_hotkey
@@ -554,11 +580,33 @@ mod imp {
                         .unwrap_or_else(|_| "Ctrl+Alt+H".to_string());
                     let (mods, vk) = parse_boss_key(&spec);
                     unsafe {
-                        if RegisterHotKey(HWND::default(), HOTKEY_ID, mods, vk).is_ok() {
-                            registered = true;
+                        if RegisterHotKey(HWND::default(), HOTKEY_ID_BOSS, mods, vk).is_ok() {
+                            boss_registered = true;
                         }
                     }
-                    active_rev = rev;
+                    active_boss_rev = boss_rev;
+                }
+
+                let panel_rev = dock.panel_toggle_rev.load(Ordering::Relaxed);
+                if panel_rev != active_panel_rev {
+                    if panel_registered {
+                        unsafe {
+                            let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID_PANEL);
+                        }
+                        panel_registered = false;
+                    }
+                    let spec = dock
+                        .panel_toggle_hotkey
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| "Alt+Shift+R".to_string());
+                    let (mods, vk) = parse_boss_key(&spec);
+                    unsafe {
+                        if RegisterHotKey(HWND::default(), HOTKEY_ID_PANEL, mods, vk).is_ok() {
+                            panel_registered = true;
+                        }
+                    }
+                    active_panel_rev = panel_rev;
                 }
 
                 unsafe {
@@ -566,8 +614,14 @@ mod imp {
                     while PeekMessageW(&mut msg, HWND::default(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE)
                         .as_bool()
                     {
-                        if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
-                            toggle_user_visibility(&app, &dock);
+                        if msg.message == WM_HOTKEY {
+                            let id = msg.wParam.0 as i32;
+                            if id == HOTKEY_ID_BOSS {
+                                toggle_user_visibility(&app, &dock);
+                            } else if id == HOTKEY_ID_PANEL {
+                                ensure_user_visible(&app, &dock);
+                                let _ = app.emit("toggle-detail-panel", ());
+                            }
                         }
                     }
                 }

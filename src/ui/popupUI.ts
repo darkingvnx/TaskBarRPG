@@ -33,6 +33,7 @@ import {
   ELEMENT_META,
   GEM_META,
   MYTHIC_PASSIVE_LABELS,
+  PANEL_HOTKEY_PRESETS,
   POPUP_HEIGHT,
   POPUP_WIDTH,
   PASSIVE_LABELS,
@@ -46,13 +47,21 @@ import {
   enhanceRatePct,
   escapeHtml,
   formatAffix,
+  formatCompactNumber,
   formatDiff,
+  formatExactNumber,
   formatTimeMMSS,
   phaseBadge,
   renderElementBadge,
   skillUpgradeGoldCost,
   talentUpgradeGoldCost,
 } from "./popupConstants";
+import {
+  WindowController,
+  formatKeyboardEventToHotkey,
+  loadPersistedWindowState,
+  savePersistedWindowState,
+} from "./windowController";
 
 export type PopupTab = "inventory" | "shop" | "skills" | "map_settings" | "dungeon" | "pvp";
 type InvSubTab = "gear" | "gems" | "pets" | "wings";
@@ -159,6 +168,7 @@ export interface PopupCallbacks {
   onTogglePause: (paused: boolean) => Promise<void>;
   onManualSave: () => Promise<void>;
   onBoundsChange: (rect: HitRect | null) => void;
+  onSetPanelToggleHotkey?: (hotkey: string) => void;
 }
 
 const MAX_ENHANCE = 15;
@@ -224,16 +234,43 @@ export class PopupUI {
   private viewportHeight = window.innerHeight || 1080;
   private lastStructureDigest = "";
 
+  private winCtrl: WindowController;
+  private panelToggleHotkey = "Alt+Shift+R";
+  private recordingPanelHotkey = false;
+  private savedShouldOpen = false;
+
   constructor(container: HTMLElement, callbacks: PopupCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
 
+    const saved = loadPersistedWindowState();
+    const validTabs: PopupTab[] = ["inventory", "shop", "skills", "map_settings", "dungeon", "pvp"];
+    if (validTabs.includes(saved.activeTab as PopupTab)) {
+      this.activeTab = saved.activeTab as PopupTab;
+    }
+    this.panelToggleHotkey = saved.toggleHotkey || "Alt+Shift+R";
+    this.savedShouldOpen = saved.isOpen;
+
     this.panelEl = document.createElement("div");
     this.panelEl.className =
       "hidden pointer-events-auto fixed z-30 flex flex-col bg-rpg-bg/95 backdrop-blur-md border-2 border-rpg-border rounded-lg text-slate-100 font-mono text-[11px] pixel-panel overflow-hidden";
-    this.panelEl.style.width = `${POPUP_WIDTH}px`;
+    this.panelEl.style.width = `${saved.width || POPUP_WIDTH}px`;
     this.panelEl.style.maxWidth = "calc(100vw - 16px)";
-    this.panelEl.style.height = `${POPUP_HEIGHT}px`;
+    this.panelEl.style.height = `${saved.height || POPUP_HEIGHT}px`;
+
+    this.winCtrl = new WindowController({
+      panelEl: this.panelEl,
+      onRectChange: (rect) => {
+        if (this.isOpen) {
+          this.callbacks.onBoundsChange(rect);
+        }
+      },
+      onPersist: (rect) => {
+        this.persistWindowState(rect);
+      },
+    });
+    this.winCtrl.setViewport(this.viewportWidth, this.viewportHeight, this.taskbarHeight);
+    this.winCtrl.applySavedState(saved, this.anchorX);
 
     this.panelEl.addEventListener("click", (e) => void this.handleClick(e));
     this.panelEl.addEventListener("change", (e) => void this.handleChange(e));
@@ -243,11 +280,68 @@ export class PopupUI {
   }
 
   get extraWindowHeight(): number {
-    return POPUP_HEIGHT + 12;
+    return this.winCtrl.currentRect.height + 32;
   }
 
   get opened(): boolean {
     return this.isOpen;
+  }
+
+  getToggleHotkey(): string {
+    return this.panelToggleHotkey;
+  }
+
+  getShouldAutoOpen(): boolean {
+    return this.savedShouldOpen;
+  }
+
+  isRecordingHotkey(): boolean {
+    return this.recordingPanelHotkey;
+  }
+
+  handleHotkeyRecordEvent(e: KeyboardEvent): boolean {
+    if (!this.recordingPanelHotkey) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      this.recordingPanelHotkey = false;
+      this.forceRender();
+      this.showToast("Đã hủy đổi phím tắt.");
+      return true;
+    }
+    const combo = formatKeyboardEventToHotkey(e);
+    if (!combo) return true;
+    this.recordingPanelHotkey = false;
+    this.setPanelToggleHotkey(combo);
+    return true;
+  }
+
+  private setPanelToggleHotkey(hotkey: string): void {
+    const clean = hotkey.trim();
+    if (!clean) return;
+    this.panelToggleHotkey = clean;
+    this.persistWindowState();
+    this.callbacks.onSetPanelToggleHotkey?.(clean);
+    this.forceRender();
+    this.showToast(`⌨ Đã đặt phím mở/đóng bảng: ${clean}`);
+  }
+
+  private persistWindowState(overrideRect?: HitRect): void {
+    const r = overrideRect ?? this.winCtrl.currentRect;
+    savePersistedWindowState({
+      x: r.x,
+      y: r.y,
+      width: r.width,
+      height: r.height,
+      isOpen: this.isOpen,
+      activeTab: this.activeTab,
+      toggleHotkey: this.panelToggleHotkey,
+    });
+  }
+
+  resetWindowPosition(): void {
+    this.winCtrl.resetToDefault(this.viewportWidth / 2);
+    this.showToast("↺ Đã đặt lại vị trí & kích thước cửa sổ mặc định!");
   }
 
   refreshSprites(): void {
@@ -310,11 +404,11 @@ export class PopupUI {
   }
 
   updateMetrics(viewportWidth: number, viewportHeight: number, taskbarHeight: number): void {
-    this.viewportWidth = Math.max(400, viewportWidth);
-    this.viewportHeight = Math.max(300, viewportHeight);
+    this.viewportWidth = Math.max(480, viewportWidth);
+    this.viewportHeight = Math.max(360, viewportHeight);
     this.taskbarHeight = Math.max(36, taskbarHeight);
+    this.winCtrl.setViewport(this.viewportWidth, this.viewportHeight, this.taskbarHeight);
     if (this.isOpen) {
-      this.positionPanel();
       this.reportBounds();
     }
   }
@@ -323,16 +417,19 @@ export class PopupUI {
     this.isOpen = true;
     this.anchorX = heroX;
     this.panelEl.classList.remove("hidden");
-    this.positionPanel();
+    const rect = this.winCtrl.openNear(heroX);
+    this.persistWindowState(rect);
     this.ensureValidSelection();
     this.forceRender();
-    return this.computePlannedRect();
+    return rect;
   }
 
   close(): void {
     if (!this.isOpen) return;
     this.isOpen = false;
+    this.recordingPanelHotkey = false;
     this.panelEl.classList.add("hidden");
+    this.persistWindowState();
     this.callbacks.onBoundsChange(null);
   }
 
@@ -459,6 +556,8 @@ export class PopupUI {
       snapshot.vfx_settings.focus_mode ? "1" : "0",
       snapshot.vfx_settings.show_wings_aura !== false ? "1" : "0",
       snapshot.vfx_settings.boss_key_hotkey ?? "Ctrl+Alt+H",
+      this.panelToggleHotkey,
+      this.recordingPanelHotkey ? "1" : "0",
       snapshot.threat_level,
       snapshot.time_phase.id,
       snapshot.derived_stats.weapon_compatible ? "1" : "0",
@@ -486,20 +585,7 @@ export class PopupUI {
   }
 
   private computePlannedRect(): HitRect {
-    const effW = Math.min(POPUP_WIDTH, this.viewportWidth - 16);
-    const left = Math.max(
-      8,
-      Math.min(this.viewportWidth - effW - 8, Math.round(this.anchorX - effW / 2))
-    );
-    const top = Math.max(4, Math.round(this.viewportHeight - this.taskbarHeight - 4 - POPUP_HEIGHT));
-    return { x: left, y: top, width: effW, height: POPUP_HEIGHT };
-  }
-
-  private positionPanel(): void {
-    const r = this.computePlannedRect();
-    this.panelEl.style.left = `${r.x}px`;
-    this.panelEl.style.top = `${r.y}px`;
-    this.panelEl.style.bottom = "";
+    return this.winCtrl.currentRect;
   }
 
   private reportBounds(): void {
@@ -687,6 +773,8 @@ export class PopupUI {
           el.value
         );
         this.showToast(`⌨ Đã đặt Boss Key: ${el.value}`);
+      } else if (el.dataset.action === "change-panel-hotkey") {
+        this.setPanelToggleHotkey(el.value);
       }
     } catch (err) {
       this.showToast(typeof err === "string" ? err : "Lỗi cập nhật cài đặt");
@@ -754,10 +842,21 @@ export class PopupUI {
         case "close":
           this.callbacks.onClose();
           break;
+        case "reset-window-pos":
+          this.resetWindowPosition();
+          break;
+        case "record-panel-hotkey":
+          this.recordingPanelHotkey = !this.recordingPanelHotkey;
+          this.forceRender();
+          if (this.recordingPanelHotkey) {
+            this.showToast("⌨ Nhấn tổ hợp phím mới (vd: Alt+Shift+R) hoặc Esc để hủy...");
+          }
+          break;
         case "tab": {
           const tab = target.dataset.tab as PopupTab | undefined;
           if (tab) {
             this.activeTab = tab;
+            this.persistWindowState();
             this.selection = null;
             this.ensureValidSelection();
             this.forceRender();
@@ -1367,9 +1466,11 @@ export class PopupUI {
   private patchLiveMetrics(snap: GameSnapshot): void {
     const p = snap.player;
     const st = snap.derived_stats;
-    const setText = (key: string, val: string) => {
+    const setText = (key: string, val: string, exactTooltip?: string) => {
       const el = this.panelEl.querySelector<HTMLElement>(`[data-live="${key}"]`);
-      if (el && el.textContent !== val) el.textContent = val;
+      if (!el) return;
+      if (el.textContent !== val) el.textContent = val;
+      if (exactTooltip !== undefined && el.title !== exactTooltip) el.title = exactTooltip;
     };
     const setWidth = (key: string, pct: number) => {
       const el = this.panelEl.querySelector<HTMLElement>(`[data-live="${key}"]`);
@@ -1377,27 +1478,39 @@ export class PopupUI {
       if (el && el.style.width !== next) el.style.width = next;
     };
 
-    setText("gold", `🪙 ${p.gold}`);
-    setText("sp", `✨ ${p.skill_points} SP`);
+    setText("gold", `🪙 ${formatCompactNumber(p.gold)}`, `Vàng chính xác: ${formatExactNumber(p.gold)}`);
+    setText("sp", `✨ ${formatCompactNumber(p.skill_points)} SP`, `Điểm kỹ năng: ${formatExactNumber(p.skill_points)}`);
     setText(
       "hp-text",
       p.respawn_remaining_ms > 0
         ? `☠ ${(p.respawn_remaining_ms / 1000).toFixed(1)}s`
-        : `${p.current_hp}/${st.max_hp}`
+        : `${formatCompactNumber(p.current_hp)}/${formatCompactNumber(st.max_hp)}`,
+      `HP chính xác: ${formatExactNumber(p.current_hp)} / ${formatExactNumber(st.max_hp)}`
     );
     setWidth("hp-bar", (p.current_hp / Math.max(1, st.max_hp)) * 100);
-    setText("exp-text", `${p.exp}/${p.exp_to_next}`);
+    setText(
+      "exp-text",
+      `${formatCompactNumber(p.exp)}/${formatCompactNumber(p.exp_to_next)}`,
+      `EXP chính xác: ${formatExactNumber(p.exp)} / ${formatExactNumber(p.exp_to_next)}`
+    );
     setWidth("exp-bar", (p.exp / Math.max(1, p.exp_to_next)) * 100);
     const ultCdSec = Math.ceil((p.ultimate_cooldown_ms ?? 0) / 1000);
     setText(
       "rage-text",
-      ultCdSec > 0 ? `${Math.round(p.rage)}% (${ultCdSec}s)` : `${Math.round(p.rage)}%`
+      ultCdSec > 0 ? `${Math.round(p.rage)}% (${ultCdSec}s)` : `${Math.round(p.rage)}%`,
+      `Nộ / MP: ${p.rage.toFixed(1)}%${ultCdSec > 0 ? ` • Hồi Ulti: ${ultCdSec}s` : ""}`
     );
     setWidth("rage-bar", p.rage);
-    setText("atk", `${st.atk}`);
-    setText("def", `${st.def}`);
-    setText("crit", `${(st.crit_rate * 100).toFixed(0)}%`);
-    setText("spd", `${st.speed.toFixed(2)}x`);
+    setText("atk", formatCompactNumber(st.atk), `Sát thương (ATK): ${formatExactNumber(st.atk)}`);
+    setText("def", formatCompactNumber(st.def), `Phòng thủ (DEF): ${formatExactNumber(st.def)}`);
+    setText("crit", `${(st.crit_rate * 100).toFixed(1)}%`, `Tỷ lệ Chí Mạng: ${(st.crit_rate * 100).toFixed(2)}%`);
+    setText("crit-dmg", `${Math.round(st.crit_damage * 100)}%`, `Sát thương Chí Mạng: ${(st.crit_damage * 100).toFixed(1)}%`);
+    setText("spd", `${st.speed.toFixed(2)}x`, `Tốc độ đánh (ASPD): ${st.speed.toFixed(3)}x`);
+    setText("lifesteal", `${(st.lifesteal * 100).toFixed(1)}%`, `Hút máu: ${(st.lifesteal * 100).toFixed(2)}%`);
+    setText("armor-pen", `${(st.armor_pen * 100).toFixed(1)}%`, `Xuyên giáp: ${(st.armor_pen * 100).toFixed(2)}%`);
+    setText("cdr", `${(st.cdr * 100).toFixed(1)}%`, `Giảm hồi chiêu (CDR): ${(st.cdr * 100).toFixed(2)}%`);
+    setText("gold-find", `+${Math.round(st.gold_find * 100)}%`, `Tăng Vàng rơi: +${(st.gold_find * 100).toFixed(1)}%`);
+    setText("magic-find", `+${Math.round(st.magic_find * 100)}%`, `Magic Find: +${(st.magic_find * 100).toFixed(1)}%`);
     setText("boss-cd", `👑 ${formatTimeMMSS(snap.boss_spawn_remaining_ms)}`);
     setText("shop-cd", `⏱ ${formatTimeMMSS(snap.shop.refresh_remaining_ms)}`);
     const pomo = p.pomodoro;
@@ -1407,6 +1520,7 @@ export class PopupUI {
 
     const atkMs = Math.max(p.consumables?.atk_buff_remaining_ms ?? 0, p.buff_remaining_ms ?? 0);
     const luckMs = p.consumables?.luck_buff_remaining_ms ?? 0;
+    const potCdMs = p.consumables?.potion_cooldown_ms ?? 0;
     const buffEl = this.panelEl.querySelector<HTMLElement>('[data-live="buff-badge"]');
     if (buffEl) {
       const parts: string[] = [];
@@ -1418,6 +1532,33 @@ export class PopupUI {
       } else {
         buffEl.classList.add("hidden");
       }
+    }
+
+    // Patch live skill cooldowns & active buffs strip in expanded left panel
+    const cdStripEl = this.panelEl.querySelector<HTMLElement>('[data-live="cooldowns-strip"]');
+    if (cdStripEl) {
+      const badges: string[] = [];
+      if (atkMs > 0) badges.push(`<span class="px-1 py-0.5 rounded bg-amber-950/90 border border-amber-400/50 text-amber-300">⚔ ATK ${formatTimeMMSS(atkMs)}</span>`);
+      if (luckMs > 0) badges.push(`<span class="px-1 py-0.5 rounded bg-emerald-950/90 border border-emerald-400/50 text-emerald-300">🍀 LUCK ${formatTimeMMSS(luckMs)}</span>`);
+      if (potCdMs > 0) badges.push(`<span class="px-1 py-0.5 rounded bg-rose-950/80 border border-rose-400/40 text-rose-300">🧪 CD ${(potCdMs / 1000).toFixed(1)}s</span>`);
+      if (ultCdSec > 0) badges.push(`<span class="px-1 py-0.5 rounded bg-purple-950/80 border border-purple-400/40 text-purple-300">⚡ Ulti ${ultCdSec}s</span>`);
+      for (const [sid, ms] of Object.entries(snap.skill_cooldowns ?? {})) {
+        if (ms > 200) {
+          const skName = this.skillMap.get(sid)?.name ?? sid;
+          badges.push(`<span title="${escapeHtml(skName)}" class="px-1 py-0.5 rounded bg-slate-800/90 border border-slate-600 text-sky-300 truncate max-w-[96px]">⏱ ${escapeHtml(skName.slice(0, 8))} ${(ms / 1000).toFixed(1)}s</span>`);
+        }
+      }
+      cdStripEl.innerHTML =
+        badges.length > 0
+          ? badges.join("")
+          : `<span class="text-slate-500">Không có Buff / Cooldown đang chạy</span>`;
+    }
+
+    const lootStripEl = this.panelEl.querySelector<HTMLElement>('[data-live="loot-summary"]');
+    if (lootStripEl) {
+      const groundLoots = snap.loots?.length ?? 0;
+      lootStripEl.textContent = `💀 ${formatCompactNumber(p.total_kills)} hạ • 🎁 ${groundLoots} rơi`;
+      lootStripEl.title = `Tổng quái đã hạ: ${formatExactNumber(p.total_kills)} • Vật phẩm đang rơi trên sàn: ${groundLoots}`;
     }
 
     const ultBtn = this.panelEl.querySelector<HTMLButtonElement>('[data-live="ult-btn"]');
@@ -1477,18 +1618,19 @@ export class PopupUI {
     );
 
     this.panelEl.innerHTML = `
-      <!-- Header (32px) -->
-      <div class="h-8 shrink-0 flex items-center justify-between px-2 bg-rpg-panel border-b border-rpg-border gap-1">
+      <!-- Draggable Title Bar (36px) -->
+      <div data-window-drag-handle title="Kéo thanh tiêu đề để di chuyển cửa sổ (Phím tắt: ${escapeHtml(this.panelToggleHotkey)})" class="h-9 shrink-0 flex items-center justify-between px-2 bg-rpg-panel border-b border-rpg-border gap-1 cursor-grab active:cursor-grabbing select-none">
         <div class="flex items-center gap-1 min-w-0">
+          <span class="text-slate-400 text-[11px] font-bold pr-0.5 shrink-0" title="Kéo để di chuyển">⋮⋮</span>
           <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[9.5px] shrink-0">LV.${p.level}/${maxCap}</span>
           ${rebirthCount > 0 ? `<span class="px-1 py-0.5 rounded bg-fuchsia-950/90 border border-fuchsia-400/60 text-fuchsia-300 font-bold text-[9px] shrink-0">R${rebirthCount}</span>` : ""}
-          <span data-live="sp" class="px-1 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 text-cyan-300 font-bold text-[8.5px] shrink-0">✨${p.skill_points}SP</span>
-          <span title="Tinh Chất Rèn (Phân giải đồ → Đúc vũ khí tại Lò Rèn / Nuôi Pet)" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-orange-950/70 border border-orange-400/40 text-orange-300 text-[8.5px] font-bold shrink-0">${essenceIcon}${essence}</span>
-          <span title="Mảnh Cổ Vật (rơi Hầm Ngục Tier IV–V)" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-red-950/70 border border-red-400/40 text-red-300 text-[8.5px] font-bold shrink-0">${shardIcon}${shards}</span>
-          <span title="Điểm Vinh Quang PvP LAN" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-indigo-950/70 border border-indigo-400/40 text-indigo-300 text-[8.5px] font-bold shrink-0">${honorIcon}${honor}</span>
+          <span data-live="sp" title="Điểm kỹ năng: ${formatExactNumber(p.skill_points)}" class="px-1 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 text-cyan-300 font-bold text-[8.5px] shrink-0">✨${formatCompactNumber(p.skill_points)}SP</span>
+          <span title="Tinh Chất Rèn: ${formatExactNumber(essence)} (Phân giải đồ → Đúc vũ khí tại Lò Rèn / Nuôi Pet)" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-orange-950/70 border border-orange-400/40 text-orange-300 text-[8.5px] font-bold shrink-0">${essenceIcon}${formatCompactNumber(essence)}</span>
+          <span title="Mảnh Cổ Vật: ${formatExactNumber(shards)} (rơi Hầm Ngục Tier IV–V)" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-red-950/70 border border-red-400/40 text-red-300 text-[8.5px] font-bold shrink-0">${shardIcon}${formatCompactNumber(shards)}</span>
+          <span title="Điểm Vinh Quang PvP LAN: ${formatExactNumber(honor)}" class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-indigo-950/70 border border-indigo-400/40 text-indigo-300 text-[8.5px] font-bold shrink-0">${honorIcon}${formatCompactNumber(honor)}</span>
           ${
             off
-              ? `<button data-action="claim-offline" title="Thu hoạch Ngoại tuyến (${Math.round(off.elapsed_seconds / 60)} phút tại ${escapeHtml(off.zone_name)}: +${off.gold}🪙, +${off.exp} EXP)" class="px-1.5 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[8.5px] animate-pulse shrink-0">🌙 Nhận Thu Hoạch (+${off.gold}🪙)</button>`
+              ? `<button data-action="claim-offline" title="Thu hoạch Ngoại tuyến (${Math.round(off.elapsed_seconds / 60)} phút tại ${escapeHtml(off.zone_name)}: +${formatExactNumber(off.gold)}🪙, +${formatExactNumber(off.exp)} EXP)" class="px-1.5 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[8.5px] animate-pulse shrink-0">🌙 Nhận (+${formatCompactNumber(off.gold)}🪙)</button>`
               : pomo?.active
                 ? `<span data-live="pomodoro-cd" title="Pomodoro Raid đang chạy: ×2 EXP & Vàng + Rương khi xong!" class="px-1 py-0.5 rounded bg-rose-950/90 border border-rose-400/70 text-rose-200 text-[8.5px] font-bold shrink-0">🍅${formatTimeMMSS(pomo.remaining_ms)} ×2</span>`
                 : `<span title="${escapeHtml(snap.time_phase.bonus_desc)}" class="px-1 py-0.5 rounded border text-[8px] font-bold truncate ${pb.cls}">${pb.icon} ${escapeHtml(snap.time_phase.name)}</span>`
@@ -1497,18 +1639,19 @@ export class PopupUI {
           <span data-live="buff-badge" class="hidden px-1 py-0.5 rounded bg-emerald-950 border border-emerald-400/50 text-emerald-300 text-[8px] font-bold shrink-0"></span>
         </div>
         <div class="flex items-center gap-1 shrink-0">
-          <span data-live="gold" class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-rpg-gold font-bold text-[9.5px]">🪙 ${p.gold}</span>
+          <span data-live="gold" title="Vàng chính xác: ${formatExactNumber(p.gold)}" class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-rpg-gold font-bold text-[9.5px]">🪙 ${formatCompactNumber(p.gold)}</span>
           <button data-action="cast-ult" data-live="ult-btn" title="Tung Chiêu Cuối (Nộ 100%)" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-500 text-[9.5px]">⚡Nộ</button>
           <button data-action="toggle-pause" title="${snap.paused ? "Tiếp tục" : "Tạm dừng"}" class="px-1.5 py-0.5 rounded bg-rpg-card hover:bg-slate-700 border border-rpg-border text-[9.5px]">${snap.paused ? "▶" : "⏸"}</button>
           <button data-action="save" title="Lưu ngay" class="px-1.5 py-0.5 rounded bg-rpg-card hover:bg-slate-700 border border-rpg-border text-[9.5px]">💾</button>
-          <button data-action="close" title="Ẩn bảng" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[9.5px]">Ẩn</button>
+          <button data-action="reset-window-pos" title="Đặt lại vị trí & kích thước cửa sổ mặc định" class="px-1.5 py-0.5 rounded bg-rpg-card hover:bg-slate-700 border border-rpg-border text-sky-300 text-[9px]">↺</button>
+          <button data-action="close" title="Ẩn bảng (${escapeHtml(this.panelToggleHotkey)} hoặc Esc)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[9.5px]">Ẩn</button>
           <button data-action="exit-app" title="Thoát hoàn toàn Taskbar RPG" class="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 border border-rose-400/60 text-white font-bold text-[9.5px]">Thoát ✕</button>
         </div>
       </div>
 
-      <!-- Fixed 3-Column Horizontal Grid (zero page scroll) -->
+      <!-- Expanded 3-Column Management Layout -->
       <div class="flex-1 min-h-0 grid grid-cols-12 gap-2 p-2 overflow-hidden">
-        <div class="col-span-3 flex flex-col justify-between bg-rpg-panel/80 border border-rpg-border rounded p-1.5 overflow-hidden">
+        <div class="col-span-3 flex flex-col gap-1.5 bg-rpg-panel/80 border border-rpg-border rounded p-2 overflow-y-auto rpg-scroll min-h-0">
           ${this.renderLeftColumn(snap)}
         </div>
         <div class="col-span-5 flex flex-col bg-rpg-panel/80 border border-rpg-border rounded overflow-hidden min-h-0">
@@ -1518,6 +1661,11 @@ export class PopupUI {
           ${this.renderRightColumn(snap)}
         </div>
       </div>
+
+      <!-- Resize Handles (right edge, bottom edge, SE corner grip) -->
+      <div data-window-resize="e" title="Kéo thay đổi chiều rộng" class="absolute top-9 right-0 bottom-3 w-1.5 cursor-ew-resize hover:bg-sky-400/30 transition-colors"></div>
+      <div data-window-resize="s" title="Kéo thay đổi chiều cao" class="absolute left-2 right-3 bottom-0 h-1.5 cursor-ns-resize hover:bg-sky-400/30 transition-colors"></div>
+      <div data-window-resize="se" title="Kéo góc để thay đổi kích thước cửa sổ" class="absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-slate-400 hover:text-amber-300 select-none text-[10px] leading-none">◢</div>
 
       <div data-live="toast" class="${
         this.toastMessage ? "" : "hidden"
@@ -1629,29 +1777,46 @@ export class PopupUI {
       .join(" ");
 
     const cons = p.consumables ?? { small_potions: 0, large_potions: 0 };
+    const activePetDef = p.active_pet_id
+      ? (this.catalog?.pets ?? []).find((pt) => pt.id === p.active_pet_id)
+      : null;
+    const activePetProg = p.active_pet_id
+      ? (p.pets ?? []).find((pt) => pt.id === p.active_pet_id)
+      : null;
+    const activePetStage = activePetProg ? petLevelToStage(activePetProg.level) : 1;
+    const activePetUrl = activePetDef
+      ? spriteManager.getPetDataUrl(activePetDef.sheet, activePetDef.row ?? 0, activePetStage, activePetDef.id)
+      : null;
+    const eqWingId = p.equipped_wing_id;
+    const wingTheme =
+      eqWingId !== null && eqWingId !== undefined
+        ? WING_THEMES[Math.floor(eqWingId / 8)]?.name ?? `Cánh #${eqWingId + 1}`
+        : "Tự động theo lực chiến";
+    const wingUrl =
+      eqWingId !== null && eqWingId !== undefined ? spriteManager.getWingDataUrl(eqWingId) : null;
 
     return `
-      <div class="flex items-center gap-1.5">
-        <div class="w-9 h-9 shrink-0 rounded bg-slate-900/90 border ${st.has_mythic_gear ? "border-red-500" : advClassDef ? "border-fuchsia-400" : "border-rpg-border"} flex items-center justify-center overflow-hidden">
-          <img src="${avatarUrl}" alt="${p.class_id}" class="w-8 h-8" style="image-rendering: pixelated;" />
+      <div class="flex items-center gap-2">
+        <div class="w-11 h-11 shrink-0 rounded bg-slate-900/90 border ${st.has_mythic_gear ? "border-red-500" : advClassDef ? "border-fuchsia-400" : "border-rpg-border"} flex items-center justify-center overflow-hidden">
+          <img src="${avatarUrl}" alt="${p.class_id}" class="w-10 h-10 object-contain" style="image-rendering: pixelated;" />
         </div>
-        <div class="flex-1 min-w-0 space-y-0.5">
+        <div class="flex-1 min-w-0 space-y-1">
           ${classHeaderHtml}
-          <div class="space-y-0.5 text-[7.5px]">
+          <div class="space-y-0.5 text-[8px]">
             <div class="flex items-center gap-1">
               <span class="w-4 text-rose-300 font-bold">HP</span>
-              <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div data-live="hp-bar" class="h-full bg-rpg-hp" style="width:100%"></div></div>
-              <span data-live="hp-text" class="w-11 text-right text-slate-300">${p.current_hp}/${st.max_hp}</span>
+              <div class="flex-1 h-2 bg-slate-900 rounded overflow-hidden"><div data-live="hp-bar" class="h-full bg-rpg-hp" style="width:100%"></div></div>
+              <span data-live="hp-text" title="HP chính xác: ${formatExactNumber(p.current_hp)} / ${formatExactNumber(st.max_hp)}" class="w-14 text-right text-slate-200 font-semibold">${formatCompactNumber(p.current_hp)}/${formatCompactNumber(st.max_hp)}</span>
             </div>
             <div class="flex items-center gap-1">
               <span class="w-4 text-sky-300 font-bold">XP</span>
-              <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div data-live="exp-bar" class="h-full bg-rpg-exp" style="width:0%"></div></div>
-              <span data-live="exp-text" class="w-11 text-right text-slate-300">${p.exp}/${p.exp_to_next}</span>
+              <div class="flex-1 h-2 bg-slate-900 rounded overflow-hidden"><div data-live="exp-bar" class="h-full bg-rpg-exp" style="width:0%"></div></div>
+              <span data-live="exp-text" title="EXP chính xác: ${formatExactNumber(p.exp)} / ${formatExactNumber(p.exp_to_next)}" class="w-14 text-right text-slate-200 font-semibold">${formatCompactNumber(p.exp)}/${formatCompactNumber(p.exp_to_next)}</span>
             </div>
             <div class="flex items-center gap-1">
               <span class="w-4 text-amber-300 font-bold">NỘ</span>
-              <div class="flex-1 h-1.5 bg-slate-900 rounded overflow-hidden"><div data-live="rage-bar" class="h-full bg-amber-400" style="width:0%"></div></div>
-              <span data-live="rage-text" class="w-11 text-right text-amber-300">${Math.round(p.rage)}%</span>
+              <div class="flex-1 h-2 bg-slate-900 rounded overflow-hidden"><div data-live="rage-bar" class="h-full bg-amber-400" style="width:0%"></div></div>
+              <span data-live="rage-text" title="Nộ / MP: ${p.rage.toFixed(1)}%" class="w-14 text-right text-amber-300 font-semibold">${Math.round(p.rage)}%</span>
             </div>
           </div>
         </div>
@@ -1659,22 +1824,52 @@ export class PopupUI {
 
       ${compatBanner}
 
-      <div class="grid grid-cols-2 gap-1 text-[8px]">
-        <div class="px-1 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">ATK</span><span data-live="atk" class="font-bold ${st.weapon_compatible ? "text-amber-300" : "text-rose-400"}">${st.atk}</span></div>
-        <div class="px-1 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">DEF</span><span data-live="def" class="font-bold text-sky-300">${st.def}</span></div>
-        <div class="px-1 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">CRIT</span><span data-live="crit" class="font-bold text-rose-300">${(st.crit_rate * 100).toFixed(0)}%</span></div>
-        <div class="px-1 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">SPD</span><span data-live="spd" class="font-bold text-emerald-300">${st.speed.toFixed(2)}x</span></div>
+      <!-- Full Combat & Secondary Stats Grid (compact numbers + exact tooltips) -->
+      <div class="grid grid-cols-2 gap-1 text-[8.5px]">
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">ATK</span><span data-live="atk" title="Sát thương: ${formatExactNumber(st.atk)}" class="font-bold ${st.weapon_compatible ? "text-amber-300" : "text-rose-400"}">${formatCompactNumber(st.atk)}</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">DEF</span><span data-live="def" title="Phòng thủ: ${formatExactNumber(st.def)}" class="font-bold text-sky-300">${formatCompactNumber(st.def)}</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">CRIT</span><span data-live="crit" title="Tỷ lệ Chí Mạng: ${(st.crit_rate * 100).toFixed(2)}%" class="font-bold text-rose-300">${(st.crit_rate * 100).toFixed(1)}%</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">C.DMG</span><span data-live="crit-dmg" title="Sát thương Chí Mạng: ${(st.crit_damage * 100).toFixed(1)}%" class="font-bold text-orange-300">${Math.round(st.crit_damage * 100)}%</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">ASPD</span><span data-live="spd" title="Tốc độ đánh: ${st.speed.toFixed(3)}x" class="font-bold text-emerald-300">${st.speed.toFixed(2)}x</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">HÚT HP</span><span data-live="lifesteal" title="Hút máu: ${(st.lifesteal * 100).toFixed(2)}%" class="font-bold text-pink-300">${(st.lifesteal * 100).toFixed(1)}%</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">X.GIÁP</span><span data-live="armor-pen" title="Xuyên giáp: ${(st.armor_pen * 100).toFixed(2)}%" class="font-bold text-violet-300">${(st.armor_pen * 100).toFixed(1)}%</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">CDR</span><span data-live="cdr" title="Giảm hồi chiêu: ${(st.cdr * 100).toFixed(2)}%" class="font-bold text-cyan-300">${(st.cdr * 100).toFixed(1)}%</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">VÀNG+</span><span data-live="gold-find" title="Tăng Vàng rơi: +${(st.gold_find * 100).toFixed(1)}%" class="font-bold text-yellow-300">+${Math.round(st.gold_find * 100)}%</span></div>
+        <div class="px-1.5 py-0.5 rounded bg-rpg-card border border-rpg-border/70 flex justify-between"><span class="text-slate-400">MF+</span><span data-live="magic-find" title="Magic Find: +${(st.magic_find * 100).toFixed(1)}%" class="font-bold text-teal-300">+${Math.round(st.magic_find * 100)}%</span></div>
+      </div>
+
+      <!-- Active Pet & Wings Summary -->
+      <div class="grid grid-cols-2 gap-1 text-[7.5px]">
+        <div class="px-1.5 py-1 rounded bg-slate-900/80 border border-rpg-border/60 flex items-center gap-1 min-w-0" title="${activePetDef ? `${escapeHtml(activePetDef.name)} Lv.${activePetProg?.level ?? 1}` : "Chưa trang bị Pet"}">
+          ${this.renderPixelIcon(activePetUrl, "🐾", 16)}
+          <span class="truncate text-slate-200 font-semibold">${activePetDef ? `${escapeHtml(activePetDef.name)} Lv.${activePetProg?.level ?? 1}` : "Chưa đeo Pet"}</span>
+        </div>
+        <div class="px-1.5 py-1 rounded bg-slate-900/80 border border-rpg-border/60 flex items-center gap-1 min-w-0" title="Cánh đang trang bị: ${escapeHtml(wingTheme)}">
+          ${this.renderPixelIcon(wingUrl, "🪽", 16)}
+          <span class="truncate text-fuchsia-200 font-semibold">${escapeHtml(wingTheme)}</span>
+        </div>
+      </div>
+
+      <!-- Active Buffs / Debuffs & Skill Cooldowns -->
+      <div class="p-1 rounded bg-slate-900/75 border border-rpg-border/60 space-y-0.5">
+        <div class="flex items-center justify-between text-[7.5px] text-slate-400">
+          <span class="font-bold text-slate-300">⏱ Buff & Cooldown</span>
+          <span data-live="loot-summary" title="Tổng quái đã hạ: ${formatExactNumber(p.total_kills)}" class="text-amber-300 font-semibold">💀 ${formatCompactNumber(p.total_kills)} hạ • 🎁 ${snap.loots?.length ?? 0} rơi</span>
+        </div>
+        <div data-live="cooldowns-strip" class="flex flex-wrap gap-1 text-[7.5px]">
+          <span class="text-slate-500">Không có Buff / Cooldown đang chạy</span>
+        </div>
       </div>
 
       <div class="flex items-center justify-between gap-1 text-[7.5px] text-slate-300">
         <div class="flex items-center gap-1 min-w-0">
           ${renderElementBadge(st.attack_element, true)}
-          <span title="Tự động uống khi HP < 35% (hồi 10s)">🧪${cons.small_potions}/${cons.large_potions}</span>
+          <span title="Bình máu tự động uống khi HP < 35% (hồi 10s)">🧪${cons.small_potions}/${cons.large_potions}</span>
         </div>
         <div class="flex gap-0.5 truncate">${setBadges}</div>
       </div>
 
-      <div class="grid grid-cols-4 gap-0.5">${equipSlotsHtml}</div>
+      <div class="grid grid-cols-4 gap-1">${equipSlotsHtml}</div>
     `;
   }
 
@@ -2731,6 +2926,32 @@ export class PopupUI {
             <select data-action="change-boss-key" class="bg-rpg-card border border-indigo-400/60 rounded px-1.5 py-0.5 font-bold text-indigo-200 focus:outline-none">
               ${hotkeyOpts}
             </select>
+          </div>
+
+          <div class="p-1.5 rounded bg-slate-900/80 border border-sky-500/50 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-bold text-sky-200">🪟 Phím Mở/Đóng Bảng Chi Tiết (Global + In-App)</div>
+              <div class="text-[7.5px] text-slate-400">Đang dùng: <b class="text-amber-300">${escapeHtml(this.panelToggleHotkey)}</b> • Nhấn Esc để đóng nhanh</div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <select data-action="change-panel-hotkey" class="bg-rpg-card border border-sky-400/60 rounded px-1 py-0.5 font-bold text-sky-200 focus:outline-none">
+                ${(PANEL_HOTKEY_PRESETS.includes(this.panelToggleHotkey)
+                  ? PANEL_HOTKEY_PRESETS
+                  : [this.panelToggleHotkey, ...PANEL_HOTKEY_PRESETS]
+                )
+                  .map(
+                    (hk) =>
+                      `<option value="${escapeHtml(hk)}" ${hk === this.panelToggleHotkey ? "selected" : ""}>${escapeHtml(hk)}</option>`
+                  )
+                  .join("")}
+              </select>
+              <button data-action="record-panel-hotkey" class="px-1.5 py-0.5 rounded font-bold ${
+                this.recordingPanelHotkey
+                  ? "bg-amber-400 text-slate-950 animate-pulse"
+                  : "bg-sky-700 hover:bg-sky-600 text-white"
+              }">${this.recordingPanelHotkey ? "Nhấn phím..." : "🎯Đặt phím"}</button>
+              <button data-action="reset-window-pos" title="Đặt lại vị trí & kích thước cửa sổ" class="px-1.5 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-100 font-bold">↺Reset</button>
+            </div>
           </div>
 
           <div class="p-1.5 rounded bg-rose-950/40 border border-rose-500/50 flex items-center justify-between gap-1">

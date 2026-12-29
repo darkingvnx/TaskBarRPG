@@ -3,6 +3,7 @@ import { TaskbarRenderer } from "./canvas/taskbarRenderer";
 import { isTauriRuntime, tauriBridge } from "./tauriBridge";
 import type { DockMetrics, GameCatalog, GameSnapshot, HitRect } from "./types";
 import { PopupUI } from "./ui/popupUI";
+import { isTypingInInput, matchesHotkeyEvent } from "./ui/windowController";
 
 let currentMetrics: DockMetrics = {
   width: window.innerWidth || 1920,
@@ -390,8 +391,9 @@ async function bootstrap(): Promise<void> {
   };
 
   const openPopupAt = (heroX: number) => {
+    const screenH = Math.max(window.screen?.availHeight || 0, window.innerHeight || 0, 760);
     if (isTauriRuntime()) {
-      popup.updateMetrics(currentMetrics.width, 310, currentMetrics.taskbar_height);
+      popup.updateMetrics(currentMetrics.width, screenH, currentMetrics.taskbar_height);
     }
     const plannedRect = popup.openAt(heroX);
     void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect).then((metrics) => {
@@ -416,6 +418,14 @@ async function bootstrap(): Promise<void> {
       }
     });
     pushInteractiveHitboxes(true);
+  };
+
+  const togglePopup = () => {
+    if (popup.opened) {
+      closePopup();
+    } else {
+      openPopupAt(lastHeroX);
+    }
   };
 
   const updateLanInSnapshot = (lanState: import("./types").LanPvpState) => {
@@ -772,6 +782,9 @@ async function bootstrap(): Promise<void> {
       void tauriBridge.updatePopupRect(rect);
       pushInteractiveHitboxes(true);
     },
+    onSetPanelToggleHotkey: (hotkey: string) => {
+      void tauriBridge.setPanelToggleHotkey(hotkey);
+    },
   });
   popup.setCatalog(catalog);
 
@@ -811,9 +824,29 @@ async function bootstrap(): Promise<void> {
   popup.updateMetrics(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
 
   window.addEventListener("keydown", (e) => {
+    if (popup.isRecordingHotkey()) {
+      popup.handleHotkeyRecordEvent(e);
+      return;
+    }
+    if (isTypingInInput(e.target)) {
+      return;
+    }
+    if (matchesHotkeyEvent(e, popup.getToggleHotkey())) {
+      e.preventDefault();
+      togglePopup();
+      return;
+    }
     if (e.key === "Escape" && popup.opened) {
+      e.preventDefault();
       closePopup();
-    } else if ((e.key === "r" || e.key === "R") && isTauriRuntime()) {
+    } else if (
+      (e.key === "r" || e.key === "R") &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !e.metaKey &&
+      isTauriRuntime()
+    ) {
       void tauriBridge.castUltimate().then(applyAll).catch(() => {});
     }
   });
@@ -841,6 +874,12 @@ async function bootstrap(): Promise<void> {
     await tauriBridge.onTrayOpenPopup(() => {
       openPopupAt(lastHeroX);
     });
+
+    await tauriBridge.onToggleDetailPanel(() => {
+      togglePopup();
+    });
+
+    void tauriBridge.setPanelToggleHotkey(popup.getToggleHotkey());
 
     await tauriBridge.onGameTick((snap) => {
       applyAll(snap);

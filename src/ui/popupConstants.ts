@@ -12,8 +12,21 @@ import type {
   WeaponType,
 } from "../types";
 
-export const POPUP_WIDTH = 880;
-export const POPUP_HEIGHT = 254;
+export const POPUP_WIDTH = 980;
+export const POPUP_HEIGHT = 500;
+export const POPUP_MIN_WIDTH = 720;
+export const POPUP_MIN_HEIGHT = 340;
+export const POPUP_MAX_WIDTH = 1360;
+export const POPUP_MAX_HEIGHT = 760;
+
+export const PANEL_HOTKEY_PRESETS = [
+  "Alt+Shift+R",
+  "Ctrl+Shift+R",
+  "Alt+Shift+G",
+  "Ctrl+Alt+G",
+  "F8",
+  "F11",
+];
 
 export const GEM_META: Record<
   GemKind,
@@ -330,6 +343,36 @@ export function escapeHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+export function formatExactNumber(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  return Math.round(value).toLocaleString("en-US");
+}
+
+/**
+ * Formats large RPG numbers compactly (`1.2K`, `3.45M`, `5.67B`, `8.9T`)
+ * while callers pair it with `title="${formatExactNumber(n)}"` for exact inspection.
+ */
+export function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs < 1_000) return `${sign}${Math.round(abs)}`;
+  if (abs < 1_000_000) {
+    const v = abs / 1_000;
+    return `${sign}${v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")}K`;
+  }
+  if (abs < 1_000_000_000) {
+    const v = abs / 1_000_000;
+    return `${sign}${v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")}M`;
+  }
+  if (abs < 1_000_000_000_000) {
+    const v = abs / 1_000_000_000;
+    return `${sign}${v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")}B`;
+  }
+  const v = abs / 1_000_000_000_000;
+  return `${sign}${v.toFixed(2).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")}T`;
 }
 
 export function formatTimeMMSS(ms: number): string {
