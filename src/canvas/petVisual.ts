@@ -85,16 +85,29 @@ export class PetVisual {
         .stroke({ color: col, width: 1.4, alpha: pulse });
     }
 
-    const petTex = spriteManager.getPetTexture(state.sheet, state.row ?? 0, stage);
+    // Prefer v8 4x3 animated pet sheet (stages 2..8) or 4x4 egg icon (stage 1), with legacy fallback
+    const petAnim = stage > 1 ? spriteManager.getPetAnim(state.petId, stage) : null;
+    let petTex =
+      stage === 1
+        ? spriteManager.getPetEggTexture(state.petId)
+        : petAnim
+          ? petAnim.run[Math.floor(this.time * (petAnim.spec.fps ?? 8)) % Math.max(1, petAnim.run.length)]
+          : null;
+    if (!petTex) {
+      petTex = spriteManager.getPetTexture(state.sheet, state.row ?? 0, stage);
+    }
     if (petTex) {
       this.petSprite.texture = petTex;
       this.petSprite.visible = true;
       this.bodyGfx.visible = false;
-      const targetH = Math.round(25 + stage * 1.4); // 26px (Stage 1) -> 36px (Stage 8)
+      const specScale = petAnim?.spec.scale ?? 1.0;
+      const targetH = Math.round((25 + stage * 1.4) * specScale); // 26px (Stage 1) -> 36px (Stage 8)
       const s = targetH / Math.max(1, petTex.height);
-      const squash = 1 + Math.sin(this.time * 6.5) * 0.03;
+      const squash = petAnim ? 1.0 : 1 + Math.sin(this.time * 6.5) * 0.03;
+      this.petSprite.anchor.set(petAnim?.spec.anchorX ?? 0.5, petAnim?.spec.anchorY ?? 1.0);
       this.petSprite.scale.set(dir * s * (2 - squash), s * squash);
-      this.petSprite.y = 1;
+      this.petSprite.x = petAnim?.spec.offsetX ?? 0;
+      this.petSprite.y = 1 + (petAnim?.spec.offsetY ?? 0);
       return;
     }
 

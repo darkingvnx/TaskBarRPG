@@ -1,4 +1,5 @@
 import { CanvasSource, Texture } from "pixi.js";
+import { assetManifest, type Animated4x3Set, type BiomeTextureSet } from "./assetManifest";
 import type {
   ClassId,
   EquipSlot,
@@ -761,6 +762,7 @@ class SpriteManagerImpl {
 
   private async loadAllSheets(): Promise<void> {
     await Promise.all([
+      assetManifest.init(),
       this.loadHeroSheet("/sprites/heroes_base.png", HERO_BASE_IDS),
       this.loadHeroSheet("/sprites/heroes_adv_1.png", HERO_ADV1_IDS),
       this.loadHeroSheet("/sprites/heroes_adv_2.png", HERO_ADV2_IDS),
@@ -854,9 +856,25 @@ class SpriteManagerImpl {
     return url;
   }
 
-  // ---- 1. 15 Hero Classes ----
+  // ---- 1. 15 Hero Classes (v8 4x3 AnimatedSprite + legacy fallback) ----
+
+  getFallbackTexture(): Texture {
+    return assetManifest.getFallbackTexture();
+  }
+
+  getHeroAnim(classId: string, advancedClass?: string | null): Animated4x3Set | null {
+    const m = assetManifest.data?.classes;
+    if (!m) return null;
+    if (advancedClass && m[advancedClass]) {
+      const anim = assetManifest.get4x3Sync(m[advancedClass]);
+      if (anim) return anim;
+    }
+    return m[classId] ? assetManifest.get4x3Sync(m[classId]) : null;
+  }
 
   getHeroTexture(classId: string, advancedClass?: string | null): Texture | null {
+    const anim = this.getHeroAnim(classId, advancedClass);
+    if (anim && anim.idle.length > 0) return anim.idle[0];
     if (advancedClass && this.heroCells.has(advancedClass)) {
       return this.heroCells.get(advancedClass)!.texture;
     }
@@ -864,11 +882,25 @@ class SpriteManagerImpl {
   }
 
   getHeroAvatarDataUrl(classId: string, advancedClass?: string | null): string | null {
-    const key = advancedClass && this.heroCells.has(advancedClass) ? advancedClass : classId;
+    const key = advancedClass && (assetManifest.data?.classes[advancedClass] || this.heroCells.has(advancedClass))
+      ? advancedClass
+      : classId;
+    const spec = assetManifest.data?.classes[key];
+    const v8Url = assetManifest.get4x3PreviewDataUrl(spec, 44);
+    if (v8Url) return v8Url;
     return this.toCachedDataUrl(`hero_${key}`, this.heroCells.get(key), 44);
   }
 
-  // ---- 2. 64 Monsters & Bosses ----
+  // ---- 2. Monsters & Bosses (v8 4x3 AnimatedSprite + legacy fallback) ----
+
+  getMonsterAnim(defId: string, spriteKey?: string, isBoss = false): Animated4x3Set | null {
+    const m = assetManifest.data?.monsters;
+    if (!m) return null;
+    const spec = m[defId] ?? (spriteKey ? m[spriteKey] : undefined);
+    if (spec) return assetManifest.get4x3Sync(spec);
+    if (isBoss && m.boss_demon_lord) return assetManifest.get4x3Sync(m.boss_demon_lord);
+    return null;
+  }
 
   getMonsterCellIndex(defId: string, spriteKey?: string, isBoss = false): number {
     const byId = MONSTER_ID_TO_CELL[defId];
@@ -884,14 +916,23 @@ class SpriteManagerImpl {
   }
 
   getMonsterTexture(defId: string, spriteKey?: string, isBoss = false): Texture | null {
+    const anim = this.getMonsterAnim(defId, spriteKey, isBoss);
+    if (anim && anim.idle.length > 0) return anim.idle[0];
     if (this.monsterCells.length < 64) return null;
     const idx = this.getMonsterCellIndex(defId, spriteKey, isBoss);
     return this.monsterCells[idx]?.texture ?? null;
   }
 
-  // ---- 3. 64 Skill VFX ----
+  // ---- 3. Skill VFX (v8 4x3 AnimatedSprite + legacy fallback) ----
+
+  getVfxAnim(vfxKey: string): Animated4x3Set | null {
+    const spec = assetManifest.data?.vfx[vfxKey];
+    return spec ? assetManifest.get4x3Sync(spec) : null;
+  }
 
   getVfxTexture(vfxKey: string): Texture | null {
+    const anim = this.getVfxAnim(vfxKey);
+    if (anim && anim.allFrames.length > 0) return anim.allFrames[0];
     if (this.vfxCells.length < 64) return null;
     const cell = VFX_KEY_TO_CELL[vfxKey];
     if (!cell) return null;
@@ -934,7 +975,20 @@ class SpriteManagerImpl {
     return this.getIconTexture(getItemIconIndex(def));
   }
 
-  // ---- 5. 128 Evolving Pet Forms (16 Species x 8 Stages) ----
+  // ---- 5. Evolving Pet Forms (v8 4x3 AnimatedSprite + Egg 4x4 + legacy fallback) ----
+
+  getPetAnim(petId: string, stage: number): Animated4x3Set | null {
+    const entry = assetManifest.data?.pets[petId];
+    if (!entry || stage <= 1) return null;
+    const spec = stage >= 5 ? entry.adult : entry.baby;
+    return assetManifest.get4x3Sync(spec);
+  }
+
+  getPetEggTexture(petId: string): Texture | null {
+    const entry = assetManifest.data?.pets[petId];
+    if (!entry) return null;
+    return assetManifest.getGridCellTexture("icons_pet_eggs", entry.eggIndex);
+  }
 
   getPetTexture(sheet: string | undefined, row: number, stage: number): Texture | null {
     const pool = sheet === "pets_dark" ? this.petDarkCells : this.petMythicCells;
@@ -944,7 +998,18 @@ class SpriteManagerImpl {
     return pool[r * 8 + c]?.texture ?? null;
   }
 
-  getPetDataUrl(sheet: string | undefined, row: number, stage: number): string | null {
+  getPetDataUrl(sheet: string | undefined, row: number, stage: number, petId?: string): string | null {
+    if (petId && assetManifest.data?.pets[petId]) {
+      const entry = assetManifest.data.pets[petId];
+      if (stage <= 1) {
+        const eggUrl = assetManifest.getGridCellDataUrl("icons_pet_eggs", entry.eggIndex, 40);
+        if (eggUrl) return eggUrl;
+      } else {
+        const spec = stage >= 5 ? entry.adult : entry.baby;
+        const v8Url = assetManifest.get4x3PreviewDataUrl(spec, 40);
+        if (v8Url) return v8Url;
+      }
+    }
     const isDark = sheet === "pets_dark";
     const pool = isDark ? this.petDarkCells : this.petMythicCells;
     if (pool.length < 64) return null;
@@ -953,18 +1018,36 @@ class SpriteManagerImpl {
     return this.toCachedDataUrl(`pet_${isDark ? "d" : "m"}_${r}_${c}`, pool[r * 8 + c], 40);
   }
 
-  // ---- 6. 64 Animated Wings ----
+  // ---- 6. Animated Wings (v8 4x3 + legacy 64-wing fallback) & Biome Backgrounds ----
+
+  getWingAnim(wingId: number): Animated4x3Set | null {
+    const row = Math.max(0, Math.min(7, Math.floor(wingId / 8)));
+    const spec = assetManifest.data?.wings[`row_${row}`];
+    return spec ? assetManifest.get4x3Sync(spec) : null;
+  }
 
   getWingTexture(wingId: number): Texture | null {
+    const anim = this.getWingAnim(wingId);
+    if (anim && anim.idle.length > 0) return anim.idle[0];
     if (this.wingCells.length < 64) return null;
     const i = Math.max(0, Math.min(63, Math.floor(wingId)));
     return this.wingCells[i]?.texture ?? null;
   }
 
   getWingDataUrl(wingId: number): string | null {
+    const row = Math.max(0, Math.min(7, Math.floor(wingId / 8)));
+    const spec = assetManifest.data?.wings[`row_${row}`];
+    if (spec && wingId % 8 === 0) {
+      const v8Url = assetManifest.get4x3PreviewDataUrl(spec, 40);
+      if (v8Url) return v8Url;
+    }
     if (this.wingCells.length < 64) return null;
     const i = Math.max(0, Math.min(63, Math.floor(wingId)));
     return this.toCachedDataUrl(`wing_${i}`, this.wingCells[i], 40);
+  }
+
+  getBiomeTextures(theme: string): BiomeTextureSet {
+    return assetManifest.getBiomeTextures(theme);
   }
 }
 

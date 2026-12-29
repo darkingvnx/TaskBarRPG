@@ -1,0 +1,2193 @@
+{
+  "version": "8.0.0",
+  "scaleMode": "nearest",
+  "classes": {
+    "knight": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_knight_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "archer": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_archer_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mage": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_mage_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "assassin": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_assassin_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "summoner": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_summoner_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "paladin": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_paladin_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "berserker": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_berserker_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "sniper": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_sniper_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "shadow_hunter": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_shadow_hunter_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "archmage": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_archmage_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "necromancer": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_necromancer_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "phantom_blade": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_phantom_blade_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "venom_lord": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_venom_lord_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "ancient_overlord": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_ancient_overlord_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "spirit_master": {
+      "path": "/sprites/v8/anim_4x3/classes/cls_spirit_master_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    }
+  },
+  "monsters": {
+    "slime_green": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_mushroom_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "forest_wisp": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_grey_wolf_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "slime_splitter": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_slime_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "goblin_archer": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_goblin_scout_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "slime_king": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_treant_forest_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "goblin_raider": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_purple_crystal_golem_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "crystal_bat": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_bat_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "goblin_shaman": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_goblin_shaman_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "crystal_mite": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_crystal_beetle_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "crystal_dragon": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_crystal_beast_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "skeleton_warrior": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_sea_crab_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "river_wraith": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_water_elemental_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "skeleton_mage": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_trident_fishman_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "bone_hulk": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_sea_snake_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "leviathan": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_kraken_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "sakura_slime": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_red_fox_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "petal_sprite": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_sakura_spirit_flame_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "oni_archer": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_tengu_warrior_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "blossom_mimic": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_sakura_treant_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "sakura_kitsune": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_kitsune_nine_tails_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "sand_raider": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_mummy_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "dune_scarab": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_desert_scorpion_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "sun_acolyte": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_anubis_warrior_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "sand_ooze": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_desert_scarab_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "pharaoh_sphinx": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_sphinx_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "frost_knight": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_frost_knight_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "ice_wisp": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_ice_wisp_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "glacial_mage": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_yeti_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "snow_golemlet": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_ice_golem_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "frost_wyrm": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_frost_dragon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "magma_hound": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_manticore_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "ember_imp": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_gargoyle_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "lava_golem": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_stone_golem_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "cinder_wisp": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_fire_demon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "magma_overlord": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_red_dragon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.3,
+      "fps": 8
+    },
+    "void_stalker": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_void_horned_beast_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "rift_eye": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_crystal_spider_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "abyssal_knight": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_dark_knight_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "shadow_leech": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_wraith_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "void_emperor": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_void_beast_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.3,
+      "fps": 8
+    },
+    "treasure_goblin": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_treasure_goblin_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "chest_mimic": {
+      "path": "/sprites/v8/anim_4x3/chests/chest_dark_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "boss_angel_paladin": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_angel_paladin_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "boss_demon_lord": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_demon_lord_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.3,
+      "fps": 8
+    },
+    "boss_lich_king": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_lich_king_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "boss_phoenix": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_phoenix_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.25,
+      "fps": 8
+    },
+    "boss_red_dragon_alt": {
+      "path": "/sprites/v8/anim_4x3/bosses/boss_red_dragon_alt_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.3,
+      "fps": 8
+    },
+    "mob_brown_bear": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_brown_bear_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_cave_miner": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_cave_miner_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_crystal_slime": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_crystal_slime_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_desert_bandit": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_desert_bandit_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_goblin_dagger": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_goblin_dagger_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_goblin_heavy_armor": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_goblin_heavy_armor_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_horned_sand_cobra": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_horned_sand_cobra_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_kappa": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_kappa_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_pink_dragon": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_pink_dragon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_purple_baby_dragon": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_purple_baby_dragon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_sand_golem": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_sand_golem_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_sea_dragon": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_sea_dragon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_skeletal_samurai": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_skeletal_samurai_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_skeleton": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_skeleton_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_snow_owl": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_snow_owl_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_snow_wolf": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_snow_wolf_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_spear_frog": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_spear_frog_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_three_headed_hydra": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_three_headed_hydra_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "mob_wild_rabbit": {
+      "path": "/sprites/v8/anim_4x3/monsters/mob_wild_rabbit_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    }
+  },
+  "pets": {
+    "fire_dragon": {
+      "eggIndex": 0,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_dragon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_dragon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.08,
+        "fps": 8
+      }
+    },
+    "flame_phoenix": {
+      "eggIndex": 1,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_phoenix_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_phoenix_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "lucky_cat": {
+      "eggIndex": 2,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_fox_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_fox_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "jade_qilin": {
+      "eggIndex": 3,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_kirin_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_kirin_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "celestial_pegasus": {
+      "eggIndex": 4,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_pegasus_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_pegasus_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "snow_owl": {
+      "eggIndex": 5,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_wolf_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_wolf_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.08,
+        "fps": 8
+      }
+    },
+    "golden_griffin": {
+      "eggIndex": 6,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_griffin_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_griffin_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "sea_leviathan": {
+      "eggIndex": 7,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_sea_dragon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_mythic_sea_dragon_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "void_sprite": {
+      "eggIndex": 8,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_dragon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_dragon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.08,
+        "fps": 8
+      }
+    },
+    "dark_phoenix": {
+      "eggIndex": 9,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_phoenix_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_phoenix_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.08,
+        "fps": 8
+      }
+    },
+    "hell_cerberus": {
+      "eggIndex": 10,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_cerberus_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_cerberus_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "nightmare_steed": {
+      "eggIndex": 11,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_nightmare_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_nightmare_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "abyssal_kraken": {
+      "eggIndex": 12,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_kraken_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_kraken_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "bone_wyvern": {
+      "eggIndex": 13,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_bone_dragon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_bone_dragon_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "blood_kitsune": {
+      "eggIndex": 14,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_fox_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_wolf_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    },
+    "arch_demon": {
+      "eggIndex": 15,
+      "baby": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_demon_baby_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 0.9,
+        "fps": 8
+      },
+      "adult": {
+        "path": "/sprites/v8/anim_4x3/pets_wings/pet_dark_demon_adult_4x3.png",
+        "cols": 4,
+        "rows": 3,
+        "anchorX": 0.5,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0.0,
+        "scale": 1.05,
+        "fps": 8
+      }
+    }
+  },
+  "wings": {
+    "row_0": {
+      "path": "/sprites/v8/anim_4x3/pets_wings/wings_angel_holy_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "row_1": {
+      "path": "/sprites/v8/anim_4x3/pets_wings/wings_fire_phoenix_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "row_2": {
+      "path": "/sprites/v8/anim_4x3/pets_wings/wings_ice_frost_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "row_5": {
+      "path": "/sprites/v8/anim_4x3/pets_wings/wings_demon_dark_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 8
+    }
+  },
+  "vfx": {
+    "slash_wave": {
+      "path": "/sprites/v8/vfx_4x3/vfx_slash_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "shield_bash": {
+      "path": "/sprites/v8/vfx_4x3/vfx_ground_slam_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "whirlwind": {
+      "path": "/sprites/v8/vfx_4x3/vfx_whirlwind_slash_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "holy_aura": {
+      "path": "/sprites/v8/vfx_4x3/vfx_holy_heal_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "arrow_pierce": {
+      "path": "/sprites/v8/vfx_4x3/vfx_arrow_shot_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "multishot": {
+      "path": "/sprites/v8/vfx_4x3/vfx_arrow_barrage_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "ice_arrow": {
+      "path": "/sprites/v8/vfx_4x3/vfx_ice_shard_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "wind_burst": {
+      "path": "/sprites/v8/vfx_4x3/vfx_water_wave_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "fireball": {
+      "path": "/sprites/v8/vfx_4x3/vfx_fireball_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "frost_nova": {
+      "path": "/sprites/v8/vfx_4x3/vfx_ice_spikes_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "lightning": {
+      "path": "/sprites/v8/vfx_4x3/vfx_lightning_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "chain_lightning": {
+      "path": "/sprites/v8/vfx_4x3/vfx_chain_lightning_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "arcane_bolt": {
+      "path": "/sprites/v8/vfx_4x3/vfx_arcane_beam_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "shadow_strike": {
+      "path": "/sprites/v8/vfx_4x3/vfx_shadow_claw_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "poison_fan": {
+      "path": "/sprites/v8/vfx_4x3/vfx_venom_strike_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "poison_puddle": {
+      "path": "/sprites/v8/vfx_4x3/vfx_poison_cloud_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "mirage_slash": {
+      "path": "/sprites/v8/vfx_4x3/vfx_blood_slash_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "soul_bolt": {
+      "path": "/sprites/v8/vfx_4x3/vfx_dark_arrow_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "summon_pulse": {
+      "path": "/sprites/v8/vfx_4x3/vfx_soul_summon_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "void_collapse": {
+      "path": "/sprites/v8/vfx_4x3/vfx_void_vortex_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "ult_holy_sword": {
+      "path": "/sprites/v8/vfx_4x3/vfx_holy_judgment_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.25,
+      "fps": 16
+    },
+    "ult_arrow_rain": {
+      "path": "/sprites/v8/vfx_4x3/vfx_arrow_barrage_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.25,
+      "fps": 16
+    },
+    "ult_meteor": {
+      "path": "/sprites/v8/vfx_4x3/vfx_meteor_strike_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.25,
+      "fps": 16
+    },
+    "ult_phantom_dance": {
+      "path": "/sprites/v8/vfx_4x3/vfx_dark_crescent_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.25,
+      "fps": 16
+    },
+    "ult_summon_golem": {
+      "path": "/sprites/v8/vfx_4x3/vfx_rebirth_aura_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.25,
+      "fps": 16
+    },
+    "holy_shield": {
+      "path": "/sprites/v8/vfx_4x3/vfx_holy_shield_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "barrier": {
+      "path": "/sprites/v8/vfx_4x3/vfx_magic_barrier_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "spear_thrust": {
+      "path": "/sprites/v8/vfx_4x3/vfx_holy_thrust_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "crit_star": {
+      "path": "/sprites/v8/vfx_4x3/vfx_crit_impact_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "fire_pillar": {
+      "path": "/sprites/v8/vfx_4x3/vfx_phoenix_flame_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "level_up": {
+      "path": "/sprites/v8/vfx_4x3/vfx_level_up_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "loot_drop_fx": {
+      "path": "/sprites/v8/vfx_4x3/vfx_loot_drop_fx_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "projectiles_enemy": {
+      "path": "/sprites/v8/vfx_4x3/vfx_projectiles_enemy_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    },
+    "status_overlays": {
+      "path": "/sprites/v8/vfx_4x3/vfx_status_overlays_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0,
+      "fps": 16
+    }
+  },
+  "chests": {
+    "wood": {
+      "path": "/sprites/v8/anim_4x3/chests/chest_wood_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "gold": {
+      "path": "/sprites/v8/anim_4x3/chests/chest_gold_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "dark": {
+      "path": "/sprites/v8/anim_4x3/chests/chest_dark_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "divine": {
+      "path": "/sprites/v8/anim_4x3/chests/chest_divine_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    }
+  },
+  "sheets": {
+    "icons_weapons_melee_ranged": {
+      "path": "/sprites/v8/icons_4x4/icon_weapons_melee_ranged_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "icons_weapons_magic": {
+      "path": "/sprites/v8/icons_4x4/icon_weapons_magic_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "icons_armor_sets": {
+      "path": "/sprites/v8/icons_4x4/icon_armor_sets_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "icons_rings_relics": {
+      "path": "/sprites/v8/icons_4x4/icon_rings_relics_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "icons_items_loot": {
+      "path": "/sprites/v8/icons_4x4/icon_items_loot_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "icons_pet_eggs": {
+      "path": "/sprites/v8/icons_4x4/icon_pet_eggs_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "portraits_classes": {
+      "path": "/sprites/v8/portraits_4x4/portrait_classes_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "portraits_bosses": {
+      "path": "/sprites/v8/portraits_4x4/portrait_bosses_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "hud_icons": {
+      "path": "/sprites/v8/ui_hud/hud_icons_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "hud_status_icons": {
+      "path": "/sprites/v8/ui_hud/hud_status_icons_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "hud_system_icons": {
+      "path": "/sprites/v8/ui_hud/hud_system_icons_4x4.png",
+      "cols": 4,
+      "rows": 4,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 1.0
+    },
+    "hud_frames_bars": {
+      "path": "/sprites/v8/ui_hud/hud_frames_bars_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    },
+    "prop_environment": {
+      "path": "/sprites/v8/props_4x3/prop_environment_4x3.png",
+      "cols": 4,
+      "rows": 3,
+      "anchorX": 0.5,
+      "anchorY": 1.0,
+      "offsetX": 0,
+      "offsetY": 0.0,
+      "scale": 1.0,
+      "fps": 8
+    }
+  },
+  "backgrounds": {
+    "forest": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_forest.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_forest_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_forest.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "cave": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_dungeon.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_dungeon_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_dungeon.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "river": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_ocean.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_ocean_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_ocean.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "sakura": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_forest.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_forest_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_forest.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "desert": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_desert.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_desert_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_desert.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "frost": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_snow.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_snow_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_snow.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "volcano": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_volcano.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_volcano_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_volcano.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "void": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_dungeon.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_dungeon_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_dungeon.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    },
+    "dungeon": {
+      "far": {
+        "path": "/sprites/v8/backgrounds/parallax_far/bg_far_dungeon.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "ground": {
+        "path": "/sprites/v8/backgrounds/ground_strips/bg_ground_dungeon_strip.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      },
+      "full": {
+        "path": "/sprites/v8/backgrounds/full/bg_dungeon.png",
+        "cols": 1,
+        "rows": 1,
+        "anchorX": 0.0,
+        "anchorY": 1.0,
+        "offsetX": 0,
+        "offsetY": 0,
+        "scale": 1.0
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
-import { Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Container, Graphics, Sprite, Texture, TilingSprite } from "pixi.js";
 import type { EnvironmentTheme } from "../types";
+import { spriteManager } from "./spriteManager";
 
 interface ScatteredProp {
   sprite: Sprite;
@@ -495,11 +496,16 @@ function makeDungeonTexture(variant: number, far: boolean): Texture {
 export class EnvironmentLayer {
   public readonly container = new Container();
 
+  private bgStripLayer = new Container();
   private farLayer = new Container();
   private midLayer = new Container();
   private sunbeamGfx = new Graphics();
   private groundStrip = new Graphics();
   private particleGfx = new Graphics();
+
+  private farTiling: TilingSprite | null = null;
+  private groundTiling: TilingSprite | null = null;
+  private loadedBgTheme = "";
 
   private props: ScatteredProp[] = [];
   private particles: AmbientParticle[] = [];
@@ -564,6 +570,7 @@ export class EnvironmentLayer {
 
     this.sunbeamGfx.blendMode = "normal";
     this.container.addChild(
+      this.bgStripLayer,
       this.farLayer,
       this.sunbeamGfx,
       this.midLayer,
@@ -572,13 +579,16 @@ export class EnvironmentLayer {
     );
     this.rebuildScatter();
     this.redrawGroundStrip();
+    this.syncBiomeBackdropSprites();
   }
 
   setTheme(theme: EnvironmentTheme): void {
     if (this.activeTheme === theme) return;
     this.activeTheme = theme;
+    this.loadedBgTheme = "";
     this.rebuildScatter();
     this.redrawGroundStrip();
+    this.syncBiomeBackdropSprites();
     this.applyOpacityAndBrightness();
   }
 
@@ -604,6 +614,8 @@ export class EnvironmentLayer {
       p.sprite.tint = tintHex;
     }
     this.groundStrip.tint = tintHex;
+    if (this.farTiling) this.farTiling.tint = tintHex;
+    if (this.groundTiling) this.groundTiling.tint = tintHex;
 
     // Boost perceived brightness gently via alpha & sunbeam intensity when bright > 1.0
     const alphaBoost = bright > 1.0 ? 1 + (bright - 1.0) * 0.42 : 1.0;
@@ -629,6 +641,7 @@ export class EnvironmentLayer {
     this.worldSpan = Math.max(2600, nextW * 1.65);
     this.rebuildScatter();
     this.redrawGroundStrip();
+    this.syncBiomeBackdropSprites(true);
   }
 
   private get riverSafeLeft(): number {
@@ -765,6 +778,56 @@ export class EnvironmentLayer {
     }
   }
 
+  private syncBiomeBackdropSprites(forceResize = false): void {
+    const tex = spriteManager.getBiomeTextures(this.activeTheme);
+    if (!tex.far && !tex.ground) return;
+    if (!forceResize && this.loadedBgTheme === this.activeTheme) return;
+
+    this.bgStripLayer.removeChildren().forEach((c) => c.destroy());
+    this.farTiling = null;
+    this.groundTiling = null;
+
+    const bandH = this.activeTheme === "river" ? 20 : Math.max(40, Math.min(54, this.taskbarHeight + 6));
+    const yBottom = Math.round(this.screenHeight);
+
+    if (tex.far) {
+      const scale = bandH / Math.max(1, tex.far.height);
+      const ts = new TilingSprite({
+        texture: tex.far,
+        width: this.screenWidth,
+        height: bandH,
+      });
+      ts.tileScale.set(scale, scale);
+      ts.x = 0;
+      ts.y = yBottom - bandH;
+      ts.alpha = this.activeTheme === "river" ? 0.34 : 0.42;
+      this.bgStripLayer.addChild(ts);
+      this.farTiling = ts;
+    }
+
+    if (tex.ground) {
+      // Ground strip artwork sits along the bottom ~22% of the 1280x548 texture
+      const stripH = Math.max(48, Math.min(82, bandH + 18));
+      const scale = stripH / Math.max(1, tex.ground.height);
+      const gs = new TilingSprite({
+        texture: tex.ground,
+        width: this.screenWidth,
+        height: stripH,
+      });
+      gs.tileScale.set(scale, scale);
+      gs.x = 0;
+      gs.y = yBottom - stripH;
+      gs.alpha = this.activeTheme === "river" ? 0.55 : 0.85;
+      this.bgStripLayer.addChild(gs);
+      this.groundTiling = gs;
+    }
+
+    if (tex.far && tex.ground) {
+      this.loadedBgTheme = this.activeTheme;
+    }
+    this.applyOpacityAndBrightness();
+  }
+
   private redrawGroundStrip(): void {
     const g = this.groundStrip;
     g.clear();
@@ -832,6 +895,9 @@ export class EnvironmentLayer {
   update(dt: number, heroX: number): void {
     if (!this.container.visible) return;
     this.time += dt;
+    if (this.loadedBgTheme !== this.activeTheme) {
+      this.syncBiomeBackdropSprites();
+    }
 
     const dx = heroX - this.lastHeroX;
     this.lastHeroX = heroX;
@@ -840,6 +906,13 @@ export class EnvironmentLayer {
     const safeLeft = isRiver ? this.riverSafeLeft : -60;
     const drift = isRiver ? 9 * dt : 1.5 * dt;
     this.cameraOffset += dx + drift;
+
+    if (this.farTiling) {
+      this.farTiling.tilePosition.x = -Math.round(this.cameraOffset * 0.12);
+    }
+    if (this.groundTiling) {
+      this.groundTiling.tilePosition.x = -Math.round(this.cameraOffset * 0.45);
+    }
 
     const span = this.worldSpan;
     for (const p of this.props) {

@@ -6,6 +6,7 @@ import { spriteManager } from "./spriteManager";
 
 interface SpriteVfxNode {
   sprite: Sprite;
+  frames: Texture[] | null;
   startX: number;
   startY: number;
   endX: number;
@@ -143,6 +144,7 @@ export class VfxSystem {
         this.spriteVfxLayer.addChild(sprite);
         return {
           sprite,
+          frames: null,
           startX: 100,
           startY: 50,
           endX: 100,
@@ -164,6 +166,7 @@ export class VfxSystem {
         n.sprite.alpha = 1;
         n.sprite.rotation = 0;
         n.sprite.scale.set(1, 1);
+        n.frames = null;
         n.life = 0;
         n.impactVfxKey = null;
         n.impactFired = false;
@@ -414,6 +417,7 @@ export class VfxSystem {
 
   private spawnSpriteVfxNode(opts: {
     texture: Texture;
+    frames?: Texture[] | null;
     startX: number;
     startY: number;
     endX: number;
@@ -441,8 +445,10 @@ export class VfxSystem {
     const ey = Math.max(this.stripTopY + 4, Math.min(this.groundY - 4, opts.endY));
 
     const node = this.spriteVfxPool.acquire();
-    node.sprite.texture = opts.texture;
-    const baseScale = opts.targetSize / Math.max(1, Math.max(opts.texture.width, opts.texture.height));
+    node.frames = opts.frames && opts.frames.length > 1 ? opts.frames : null;
+    node.sprite.texture = node.frames ? node.frames[0] : opts.texture;
+    const refTex = node.sprite.texture;
+    const baseScale = opts.targetSize / Math.max(1, Math.max(refTex.width, refTex.height));
     node.startX = sx;
     node.startY = sy;
     node.endX = ex;
@@ -473,10 +479,12 @@ export class VfxSystem {
   spawnLevelUpPillar(x: number): void {
     if (this.focusMode || !this.isValidCoord(x)) return;
     const safeX = this.clampX(x);
-    const lvTex = spriteManager.getVfxTexture("level_up");
+    const lvAnim = spriteManager.getVfxAnim("level_up");
+    const lvTex = lvAnim?.allFrames[0] ?? spriteManager.getVfxTexture("level_up");
     if (lvTex) {
       this.spawnSpriteVfxNode({
         texture: lvTex,
+        frames: lvAnim?.allFrames ?? null,
         startX: safeX,
         startY: this.groundY - 26,
         endX: safeX,
@@ -505,7 +513,9 @@ export class VfxSystem {
     const [cx, tx] = pts;
     const dir = tx >= cx ? 1 : -1;
     const gy = this.groundY;
-    const tex = spriteManager.getVfxTexture(vfxType);
+    const vfxAnim = spriteManager.getVfxAnim(vfxType);
+    const tex = vfxAnim?.allFrames[0] ?? spriteManager.getVfxTexture(vfxType);
+    const animFrames = vfxAnim?.allFrames ?? null;
 
     if (tex) {
       const normalAlpha = this.focusMode ? 0.58 : 0.78;
@@ -532,12 +542,13 @@ export class VfxSystem {
         };
         this.spawnSpriteVfxNode({
           texture: tex,
+          frames: animFrames,
           startX: cx + dir * 14,
           startY: gy - 22,
           endX: tx,
           endY: gy - 20,
           targetSize: vfxType === "multishot" ? 42 : 34,
-          maxLife: 0.28,
+          maxLife: 0.32,
           baseAlpha: normalAlpha,
           motion: "projectile",
           impactVfxKey: impactMap[vfxType] ?? null,
@@ -558,12 +569,13 @@ export class VfxSystem {
           const ox = count > 1 ? (i - 1) * 24 : 0;
           this.spawnSpriteVfxNode({
             texture: tex,
+            frames: animFrames,
             startX: tx + ox - dir * (vfxType === "ult_meteor" || vfxType === "ult_arrow_rain" ? 20 : 0),
             startY: this.stripTopY + 12,
             endX: tx + ox,
             endY: gy - 22,
             targetSize: isUlt ? 64 : 48,
-            maxLife: isUlt ? 0.56 : 0.36,
+            maxLife: isUlt ? 0.56 : 0.38,
             baseAlpha: isUlt ? ultAlpha : normalAlpha,
             motion: "fall",
             impactVfxKey:
@@ -583,12 +595,13 @@ export class VfxSystem {
       if (vfxType === "ult_summon_golem" || vfxType === "summon_pulse" || vfxType === "holy_aura") {
         this.spawnSpriteVfxNode({
           texture: tex,
+          frames: animFrames,
           startX: vfxType === "holy_aura" ? cx : tx,
           startY: gy - 20,
           endX: vfxType === "holy_aura" ? cx : tx,
           endY: gy - 22,
           targetSize: isUltimate ? 64 : 44,
-          maxLife: isUltimate ? 0.65 : 0.42,
+          maxLife: isUltimate ? 0.65 : 0.44,
           baseAlpha: isUltimate ? ultAlpha : normalAlpha,
           motion: "burst",
           spinSpeed: vfxType === "ult_summon_golem" ? 2.4 : 0,
@@ -603,12 +616,13 @@ export class VfxSystem {
         const ox = burstCount > 1 ? (i - 1) * 18 : 0;
         this.spawnSpriteVfxNode({
           texture: tex,
+          frames: animFrames,
           startX: tx + ox,
           startY: gy - 22,
           endX: tx + ox,
           endY: gy - 22,
           targetSize: isUltimate ? 62 : vfxType === "frost_nova" || vfxType === "whirlwind" ? 48 : 40,
-          maxLife: isUltimate ? 0.55 : 0.34,
+          maxLife: isUltimate ? 0.55 : 0.36,
           baseAlpha: isUltimate ? ultAlpha : normalAlpha,
           motion: "burst",
           flipX: dir,
@@ -713,6 +727,11 @@ export class VfxSystem {
       const cy = n.startY + (n.endY - n.startY) * (n.motion === "projectile" || n.motion === "fall" ? t : ease);
       const sc = n.startScale + (n.endScale - n.startScale) * ease;
       const fade = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+
+      if (n.frames && n.frames.length > 1) {
+        const fIdx = Math.min(n.frames.length - 1, Math.floor(t * n.frames.length));
+        n.sprite.texture = n.frames[fIdx];
+      }
 
       n.sprite.x = Math.round(cx);
       n.sprite.y = Math.round(cy);

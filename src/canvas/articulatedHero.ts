@@ -326,21 +326,27 @@ export class ArticulatedHeroRig {
             hasRelic: Boolean(state.hasRelic),
             equippedWingId: state.equippedWingId,
           });
-    const wingTex = activeWingId !== null ? spriteManager.getWingTexture(activeWingId) : null;
+    const wingAnim = activeWingId !== null ? spriteManager.getWingAnim(activeWingId) : null;
+    const wingTex = wingAnim
+      ? wingAnim.allFrames[Math.floor(this.time * (wingAnim.spec.fps ?? 8)) % wingAnim.allFrames.length]
+      : activeWingId !== null
+        ? spriteManager.getWingTexture(activeWingId)
+        : null;
     if (wingTex) {
       this.wingSprite.texture = wingTex;
       this.wingSprite.visible = true;
       const isMythicWing = activeWingId !== null && (activeWingId >= 56 || activeWingId % 8 === 7);
-      const targetWingH = isMythicWing ? 46 : 40;
+      const wingScaleMul = wingAnim?.spec.scale ?? 1.0;
+      const targetWingH = (isMythicWing ? 46 : 40) * wingScaleMul;
       const baseScale = targetWingH / Math.max(1, wingTex.height);
       const flapSpeed = isRunning ? 10.5 : 5.4;
       const flapCycle = Math.sin(this.time * flapSpeed);
       this.wingSprite.scale.set(
-        baseScale * (0.91 + 0.12 * flapCycle),
-        baseScale * (0.97 - 0.04 * flapCycle)
+        baseScale * (wingAnim ? 1.0 : 0.91 + 0.12 * flapCycle),
+        baseScale * (wingAnim ? 1.0 : 0.97 - 0.04 * flapCycle)
       );
-      this.wingSprite.x = -3;
-      this.wingSprite.y = -24 + flapCycle * 1.4;
+      this.wingSprite.x = -3 + (wingAnim?.spec.offsetX ?? 0);
+      this.wingSprite.y = -24 + (wingAnim?.spec.offsetY ?? 0) + (wingAnim ? 0 : flapCycle * 1.4);
       this.wingSprite.alpha = isMythicWing ? 0.96 : 0.92;
       if (!this.wingsWereEmpty) {
         this.wingsGfx.clear();
@@ -351,19 +357,38 @@ export class ArticulatedHeroRig {
       this.drawAnimatedWings(state, pal, isRunning);
     }
 
-    // 2. Primary Pixel Art Hero Sprite (15 Classes) with graceful fallback to procedural rig
-    const heroTex = spriteManager.getHeroTexture(state.classId, state.advancedClassId);
+    // 2. Primary Pixel Art Hero Sprite (15 Classes — 4x3 AnimatedSprite frames with shared baseline)
+    const heroAnim = spriteManager.getHeroAnim(state.classId, state.advancedClassId);
+    let heroTex = spriteManager.getHeroTexture(state.classId, state.advancedClassId);
+    if (heroAnim) {
+      const frames = isAttacking ? heroAnim.attack : isRunning ? heroAnim.run : heroAnim.idle;
+      const fps = isAttacking
+        ? (heroAnim.spec.fps ?? 8) * 1.5
+        : isRunning
+          ? (heroAnim.spec.fps ?? 8) * 1.15
+          : Math.max(4, (heroAnim.spec.fps ?? 8) * 0.75);
+      const idx = Math.floor(this.time * fps) % Math.max(1, frames.length);
+      heroTex = frames[idx] ?? heroTex;
+      this.heroSprite.anchor.set(heroAnim.spec.anchorX, heroAnim.spec.anchorY);
+    } else {
+      this.heroSprite.anchor.set(0.5, 1.0);
+    }
+
     if (heroTex) {
       this.heroSprite.texture = heroTex;
       this.heroSprite.visible = true;
-      const targetH = state.advancedClassId ? 47 : 45;
+      const specScale = heroAnim?.spec.scale ?? 1.0;
+      const targetH = (state.advancedClassId ? 47 : 45) * specScale;
       const baseScale = targetH / Math.max(1, heroTex.height);
-      const squashY = isAttacking
-        ? 1 + Math.sin(this.attackSwingPhase * Math.PI) * 0.06
-        : 1 + Math.sin(this.time * 4.0) * 0.02;
+      const squashY = heroAnim
+        ? 1.0
+        : isAttacking
+          ? 1 + Math.sin(this.attackSwingPhase * Math.PI) * 0.06
+          : 1 + Math.sin(this.time * 4.0) * 0.02;
       const squashX = 2 - squashY;
       this.heroSprite.scale.set(baseScale * squashX, baseScale * squashY);
-      this.heroSprite.y = 1;
+      this.heroSprite.x = heroAnim?.spec.offsetX ?? 0;
+      this.heroSprite.y = 1 + (heroAnim?.spec.offsetY ?? 0);
       this.heroSprite.tint = isHurt ? 0xffffff : 0xffffff;
 
       this.heroFlashGfx.clear();

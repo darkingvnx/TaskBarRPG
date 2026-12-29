@@ -1,0 +1,27 @@
+{
+  "v8_total_files": 180,
+  "v8_total_mb": 44.66,
+  "largest_v8_file": {
+    "path": "/sprites/v8/backgrounds/full/bg_snow.png",
+    "kb": 980.1
+  },
+  "manifest_unique_paths": 180,
+  "missing_assets": [],
+  "unreferenced_v8_assets": [],
+  "oversized_over_50mb": [],
+  "duplicates_in_v8": [],
+  "grid_warnings": [],
+  "unused_old_assets": [
+    "/sprites/heroes_adv_1.png",
+    "/sprites/heroes_adv_2.png",
+    "/sprites/heroes_base.png",
+    "/sprites/icons_sheet.png",
+    "/sprites/items.json",
+    "/sprites/items.png",
+    "/sprites/monsters_sheet.png",
+    "/sprites/pets_dark.png",
+    "/sprites/pets_mythic.png",
+    "/sprites/vfx_sheet.png",
+    "/sprites/wings_sheet.png"
+  ]
+}

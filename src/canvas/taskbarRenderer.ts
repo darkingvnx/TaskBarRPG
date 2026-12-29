@@ -32,6 +32,7 @@ import { PetVisual } from "./petVisual";
 import { safeArc, safeLine, safePolyline } from "./safeGraphics";
 import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
 import { petLevelToStage, spriteManager, UI_ICON_INDEX } from "./spriteManager";
+import type { Animated4x3Set } from "./assetManifest";
 import { VfxSystem } from "./vfxSystem";
 
 interface CoopPeerVisual {
@@ -75,6 +76,11 @@ interface MonsterVisual {
   baseTint: number;
   scale: number;
   usesPixelSheet: boolean;
+  animSet: Animated4x3Set | null;
+  animRow: "idle" | "run" | "attack";
+  defId: string;
+  spriteKey: string;
+  isBoss: boolean;
   targetHeightPx: number;
   yOffset: number;
   recoilX: number;
@@ -1405,24 +1411,33 @@ export class TaskbarRenderer {
     const elementAura = new Graphics();
     elementAura.blendMode = "normal";
 
-    const pixelTex = spriteManager.getMonsterTexture(m.def_id, m.sprite_key, m.is_boss);
-    const usesPixelSheet = Boolean(pixelTex);
-    const targetHeightPx = m.is_boss
-      ? m.is_tier5_boss || m.boss_enraged
-        ? 72
-        : 64
-      : m.is_elite
-        ? 49
-        : m.is_mini_split
-          ? 28
-          : 37;
+    const animSet = spriteManager.getMonsterAnim(m.def_id, m.sprite_key, m.is_boss);
+    const pixelTex = animSet ? animSet.idle[0] : spriteManager.getMonsterTexture(m.def_id, m.sprite_key, m.is_boss);
+    const usesPixelSheet = Boolean(animSet || pixelTex);
+    const specScale = animSet?.spec.scale ?? 1.0;
+    const targetHeightPx = Math.round(
+      (m.is_boss
+        ? m.is_tier5_boss || m.boss_enraged
+          ? 72
+          : 64
+        : m.is_elite
+          ? 49
+          : m.is_mini_split
+            ? 28
+            : 37) * specScale
+    );
 
-    const frames = pixelTex
-      ? [pixelTex]
-      : (this.sprites.monsters[m.sprite_key] ?? this.sprites.monsters.slime);
+    const frames = animSet
+      ? animSet.idle
+      : pixelTex
+        ? [pixelTex]
+        : (this.sprites.monsters[m.sprite_key] ?? this.sprites.monsters.slime ?? [spriteManager.getFallbackTexture()]);
     const sprite = new AnimatedSprite(frames);
-    sprite.anchor.set(0.5, 1);
-    if (!usesPixelSheet) {
+    sprite.anchor.set(animSet?.spec.anchorX ?? 0.5, animSet?.spec.anchorY ?? 1);
+    if (animSet) {
+      sprite.animationSpeed = (animSet.spec.fps ?? 8) / 60;
+      sprite.play();
+    } else if (!usesPixelSheet) {
       sprite.animationSpeed = m.sprite_key === "slime" || m.sprite_key === "slime_king" ? 0.16 : 0.22;
       sprite.play();
     }
@@ -1492,6 +1507,11 @@ export class TaskbarRenderer {
       baseTint,
       scale: m.scale,
       usesPixelSheet,
+      animSet,
+      animRow: "idle",
+      defId: m.def_id,
+      spriteKey: m.sprite_key,
+      isBoss: m.is_boss,
       targetHeightPx,
       yOffset: m.y_offset,
       recoilX: 0,
@@ -2090,12 +2110,42 @@ export class TaskbarRenderer {
 
       const m = monstersByUid.get(uid);
       if (m) {
+        // Hot-upgrade monster sprite once its v8 4x3 animation sheet finishes background loading
+        if (!mv.animSet) {
+          const loadedAnim = spriteManager.getMonsterAnim(mv.defId, mv.spriteKey, mv.isBoss);
+          if (loadedAnim) {
+            mv.animSet = loadedAnim;
+            mv.usesPixelSheet = true;
+            mv.sprite.anchor.set(loadedAnim.spec.anchorX, loadedAnim.spec.anchorY);
+            mv.sprite.textures = loadedAnim.idle;
+            mv.sprite.animationSpeed = (loadedAnim.spec.fps ?? 8) / 60;
+            mv.sprite.play();
+          }
+        }
+        if (mv.animSet) {
+          const desiredRow: "idle" | "run" | "attack" =
+            m.state === "attack" || m.state === "casting"
+              ? "attack"
+              : m.state === "chase" || m.state === "flee"
+                ? "run"
+                : "idle";
+          if (mv.animRow !== desiredRow) {
+            mv.animRow = desiredRow;
+            mv.sprite.textures = mv.animSet[desiredRow];
+            mv.sprite.animationSpeed =
+              desiredRow === "attack"
+                ? ((mv.animSet.spec.fps ?? 8) * 1.4) / 60
+                : (mv.animSet.spec.fps ?? 8) / 60;
+            mv.sprite.gotoAndPlay(0);
+          }
+        }
+
         const base = mv.usesPixelSheet
           ? mv.targetHeightPx / Math.max(1, mv.sprite.texture.height)
           : this.monsterDisplayScale(m);
-        const idleBreath = Math.sin(this.elapsedSec * 4.5 + uid) * 0.028;
+        const idleBreath = mv.animSet ? 0 : Math.sin(this.elapsedSec * 4.5 + uid) * 0.028;
         const moving = m.state === "chase" || m.state === "flee";
-        const walkHop = mv.usesPixelSheet && moving ? Math.abs(Math.sin(this.elapsedSec * 9.5 + uid)) * -2.2 : 0;
+        const walkHop = !mv.animSet && mv.usesPixelSheet && moving ? Math.abs(Math.sin(this.elapsedSec * 9.5 + uid)) * -2.2 : 0;
         const sx = base * (1 + mv.squash * 0.16);
         const sy = base * (1 - mv.squash * 0.13 + idleBreath);
         mv.sprite.scale.set((m.facing === "right" ? 1 : -1) * sx, sy);
