@@ -34,6 +34,7 @@ import { loadSpriteBank, type SpriteBank } from "./spriteLoader";
 import { petLevelToStage, spriteManager, UI_ICON_INDEX } from "./spriteManager";
 import type { Animated4x3Set } from "./assetManifest";
 import { VfxSystem } from "./vfxSystem";
+import { formatCompactNumber } from "../ui/popupConstants";
 
 interface CoopPeerVisual {
   container: Container;
@@ -112,6 +113,7 @@ export interface RendererCallbacks {
   onMonsterClick: (monsterUid: number) => void;
   onLootClick: (lootUid: number) => void;
   onPortalClick?: () => void;
+  onTogglePanel?: () => void;
 }
 
 const RARITY_HEX: Record<ItemRarity, number> = {
@@ -206,6 +208,15 @@ export class TaskbarRenderer {
   private modeHudContainer = new Container();
   private modeHudBg = new Graphics();
   private modeHudText!: Text;
+
+  // Compact Quick-Status Pill on the 110px docked Taskbar strip (hidden while detail panel is open)
+  private quickHudContainer = new Container();
+  private quickHudBg = new Graphics();
+  private quickHudHpFill = new Graphics();
+  private quickHudExpFill = new Graphics();
+  private quickHudText!: Text;
+  private quickHudRect: HitRect | null = null;
+  private popupOpenFlag = false;
 
   private lastSceneKey = "";
 
@@ -316,7 +327,8 @@ export class TaskbarRenderer {
       this.vfxSystem.container,
       this.textLayer,
       this.bossBarContainer,
-      this.modeHudContainer
+      this.modeHudContainer,
+      this.quickHudContainer
     );
     this.app.stage.addChild(this.worldLayer);
 
@@ -533,6 +545,89 @@ export class TaskbarRenderer {
     this.modeHudText.anchor.set(0.5, 0.5);
     this.modeHudContainer.addChild(this.modeHudBg, this.modeHudText);
     this.modeHudContainer.visible = false;
+
+    this.quickHudText = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: "Consolas, monospace",
+        fontSize: 9.5,
+        fontWeight: "bold",
+        fill: 0xf1f5f9,
+        stroke: { color: 0x07090f, width: 2.5 },
+      }),
+    });
+    this.quickHudText.anchor.set(0, 0.5);
+    this.quickHudContainer.eventMode = "static";
+    this.quickHudContainer.cursor = "pointer";
+    this.quickHudContainer.on("pointerdown", () => {
+      if (this.callbacks.onTogglePanel) {
+        this.callbacks.onTogglePanel();
+      } else {
+        this.callbacks.onHeroClick(this.heroContainer.x);
+      }
+    });
+    this.quickHudContainer.addChild(
+      this.quickHudBg,
+      this.quickHudHpFill,
+      this.quickHudExpFill,
+      this.quickHudText
+    );
+    this.quickHudContainer.visible = false;
+  }
+
+  setPopupOpen(open: boolean): void {
+    this.popupOpenFlag = open;
+    if (open) {
+      this.quickHudContainer.visible = false;
+      this.quickHudRect = null;
+    } else if (this.lastSnapshot) {
+      this.syncQuickStatusHud(this.lastSnapshot);
+    }
+  }
+
+  private syncQuickStatusHud(snapshot: GameSnapshot): void {
+    if (this.popupOpenFlag) {
+      this.quickHudContainer.visible = false;
+      this.quickHudRect = null;
+      return;
+    }
+    const p = snapshot.player;
+    const st = snapshot.derived_stats;
+    const hpPct = Math.max(0, Math.min(1, p.current_hp / Math.max(1, st.max_hp)));
+    const expPct = Math.max(0, Math.min(1, p.exp / Math.max(1, p.exp_to_next)));
+    const label = `LV.${p.level} • ♥${formatCompactNumber(p.current_hp)}/${formatCompactNumber(st.max_hp)} • ⚡${Math.round(p.rage)}% • 🪙${formatCompactNumber(p.gold)} • [📊 Bảng]`;
+
+    const pillW = Math.max(240, Math.min(390, Math.round(label.length * 6.0 + 18)));
+    const pillH = 22;
+    const px = 10;
+    const py = Math.max(4, Math.round(this.groundY - Math.max(40, this.taskbarHeight) - 24));
+
+    this.quickHudContainer.visible = true;
+    this.quickHudContainer.x = px;
+    this.quickHudContainer.y = py;
+
+    this.quickHudBg
+      .clear()
+      .roundRect(0, 0, pillW, pillH, 5)
+      .fill({ color: 0x0b0f1a, alpha: 0.84 })
+      .stroke({ color: p.rage >= 99.5 ? 0xfacc15 : 0x38bdf8, width: 1.2, alpha: 0.85 });
+
+    // Slim HP + EXP progress strips along bottom border of quick-status pill
+    const barW = pillW - 10;
+    this.quickHudHpFill
+      .clear()
+      .rect(5, pillH - 5, Math.max(2, Math.round(barW * hpPct)), 2)
+      .fill({ color: hpPct > 0.35 ? 0x22c55e : 0xef4444, alpha: 0.92 });
+    this.quickHudExpFill
+      .clear()
+      .rect(5, pillH - 2.5, Math.max(1, Math.round(barW * expPct)), 1.5)
+      .fill({ color: 0x38bdf8, alpha: 0.9 });
+
+    this.quickHudText.text = label;
+    this.quickHudText.x = 7;
+    this.quickHudText.y = 8.5;
+
+    this.quickHudRect = { x: px, y: py, width: pillW, height: pillH };
   }
 
   private setupBossBar(): void {
@@ -606,6 +701,11 @@ export class TaskbarRenderer {
   getEntityHitboxes(): HitRect[] {
     const rects: HitRect[] = [];
     const gy = this.groundY;
+
+    // 0. Quick-Status HUD pill on the 110px docked strip
+    if (this.quickHudRect && this.quickHudContainer.visible) {
+      rects.push(this.quickHudRect);
+    }
 
     // 1. Hero hitbox inside Taskbar
     const heroX = this.lastSnapshot?.player.x ?? this.heroContainer.x;
@@ -844,6 +944,7 @@ export class TaskbarRenderer {
       this.syncPortal(snapshot);
     }
     this.syncModeHud(snapshot, inPvp, inCoop);
+    this.syncQuickStatusHud(snapshot);
 
     // 3. Process Combat & VFX Events
     for (const ev of snapshot.events) {

@@ -2803,6 +2803,7 @@ export class PopupUI {
               const tier = kills >= th[2] ? 3 : kills >= th[1] ? 2 : kills >= th[0] ? 1 : 0;
               const dmgPct = tier * 5;
               const nextGoal = tier < 3 ? th[tier] : th[2];
+              const thumbUrl = spriteManager.getBossPortraitDataUrl(m.id);
               return `
                 <div class="p-1 rounded bg-rpg-card border ${
                   tier >= 3
@@ -2810,14 +2811,17 @@ export class PopupUI {
                     : tier > 0
                       ? "border-emerald-500/60"
                       : "border-rpg-border/80 opacity-80"
-                }">
-                  <div class="flex items-center justify-between gap-1 text-[8px]">
-                    <span class="font-bold truncate ${m.is_boss ? "text-rose-300" : "text-slate-100"}">${m.is_boss ? "👑" : ""}${escapeHtml(m.name)}</span>
-                    <span class="shrink-0 font-bold ${dmgPct > 0 ? "text-emerald-300" : "text-slate-500"}">${dmgPct > 0 ? `+${dmgPct}%DMG` : "0%"}</span>
-                  </div>
-                  <div class="flex items-center justify-between text-[7.5px] text-slate-400 mt-0.5">
-                    <span>Hạ: <b class="text-slate-200">${kills}</b>/${nextGoal}</span>
-                    <span>${th.map((t, i) => `<span class="${kills >= t ? "text-amber-300 font-bold" : "text-slate-600"}">★${i + 1}</span>`).join("")}</span>
+                } flex items-center gap-1.5">
+                  ${this.renderPixelIcon(thumbUrl, m.is_boss ? "👑" : "👾", 24, "rounded bg-slate-900/80 border border-slate-700/70")}
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-1 text-[8px]">
+                      <span class="font-bold truncate ${m.is_boss ? "text-rose-300" : "text-slate-100"}">${m.is_boss ? "👑" : ""}${escapeHtml(m.name)}</span>
+                      <span class="shrink-0 font-bold ${dmgPct > 0 ? "text-emerald-300" : "text-slate-500"}">${dmgPct > 0 ? `+${dmgPct}%DMG` : "0%"}</span>
+                    </div>
+                    <div class="flex items-center justify-between text-[7.5px] text-slate-400 mt-0.5">
+                      <span>Hạ: <b class="text-slate-200">${formatCompactNumber(kills)}</b>/${formatCompactNumber(nextGoal)}</span>
+                      <span>${th.map((t, i) => `<span class="${kills >= t ? "text-amber-300 font-bold" : "text-slate-600"}">★${i + 1}</span>`).join("")}</span>
+                    </div>
                   </div>
                 </div>
               `;

@@ -1,4 +1,5 @@
 import "./styles.css";
+import { assetManifest } from "./canvas/assetManifest";
 import { TaskbarRenderer } from "./canvas/taskbarRenderer";
 import { isTauriRuntime, tauriBridge } from "./tauriBridge";
 import type { DockMetrics, GameCatalog, GameSnapshot, HitRect } from "./types";
@@ -396,6 +397,7 @@ async function bootstrap(): Promise<void> {
       popup.updateMetrics(currentMetrics.width, screenH, currentMetrics.taskbar_height);
     }
     const plannedRect = popup.openAt(heroX);
+    renderer?.setPopupOpen(true);
     void tauriBridge.setPopupState(true, popup.extraWindowHeight, plannedRect).then((metrics) => {
       if (metrics) {
         currentMetrics = metrics;
@@ -409,6 +411,7 @@ async function bootstrap(): Promise<void> {
 
   const closePopup = () => {
     popup.close();
+    renderer?.setPopupOpen(false);
     void tauriBridge.setPopupState(false, 0, null).then((metrics) => {
       if (metrics) {
         currentMetrics = metrics;
@@ -816,12 +819,23 @@ async function bootstrap(): Promise<void> {
         // Ignore if portal not yet unlocked
       }
     },
+    onTogglePanel: togglePopup,
   });
   renderer.setCatalog(catalog);
 
   await renderer.init(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
   popup.refreshSprites();
   popup.updateMetrics(currentMetrics.width, currentMetrics.height, currentMetrics.taskbar_height);
+
+  // Refresh UI icons/portraits lazily as v8 manifest sheets finish streaming in
+  let spriteRefreshTimer: number | null = null;
+  assetManifest.onAssetLoaded(() => {
+    if (spriteRefreshTimer !== null) return;
+    spriteRefreshTimer = window.setTimeout(() => {
+      spriteRefreshTimer = null;
+      popup.refreshSprites();
+    }, 180);
+  });
 
   window.addEventListener("keydown", (e) => {
     if (popup.isRecordingHotkey()) {
@@ -891,9 +905,15 @@ async function bootstrap(): Promise<void> {
 
     const initial = await tauriBridge.getGameState();
     applyAll(initial);
+    if (popup.getShouldAutoOpen()) {
+      openPopupAt(lastHeroX);
+    }
     pushInteractiveHitboxes(true);
   } else if (previewMock) {
     applyAll(previewMock.getSnapshot());
+    if (popup.getShouldAutoOpen()) {
+      openPopupAt(lastHeroX);
+    }
     window.setInterval(() => {
       applyAll(previewMock.tick(33));
     }, 33);

@@ -333,6 +333,117 @@ export function getWeaponIconIndex(wt: WeaponType, rarity: ItemRarity = "rare"):
   }
 }
 
+const CLASS_PORTRAIT_INDEX: Record<string, number> = {
+  knight: 0,
+  berserker: 1,
+  paladin: 2,
+  archer: 3,
+  sniper: 4,
+  assassin: 5,
+  phantom_blade: 6,
+  venom_lord: 7,
+  mage: 8,
+  archmage: 9,
+  necromancer: 10,
+  summoner: 11,
+  spirit_master: 12,
+  ancient_overlord: 13,
+  shadow_hunter: 15,
+};
+
+const BOSS_PORTRAIT_INDEX: Record<string, number> = {
+  magma_overlord: 0,
+  boss_red_dragon: 0,
+  boss_lich_king: 1,
+  boss_demon_lord: 2,
+  leviathan: 3,
+  boss_kraken: 3,
+  slime_king: 4,
+  lava_golem: 4,
+  boss_stone_golem: 4,
+  boss_angel_paladin: 5,
+  sun_acolyte: 6,
+  boss_anubis_warrior: 6,
+  frost_wyrm: 7,
+  boss_frost_dragon: 7,
+  crystal_dragon: 8,
+  boss_crystal_beast: 8,
+  sakura_kitsune: 9,
+  boss_kitsune_nine_tails: 9,
+  pharaoh_sphinx: 10,
+  boss_manticore: 10,
+  boss_phoenix: 11,
+  void_emperor: 12,
+  boss_void_beast: 12,
+  abyssal_knight: 15,
+};
+
+function resolveV8ItemIcon(def: ItemDef): { sheet: string; index: number } | null {
+  const tier4 = Math.min(3, Math.max(0, Math.floor((rarityTierIdx(def.rarity, def.tier) * 4) / 6)));
+  if (def.slot === "weapon" && def.weapon_type) {
+    switch (def.weapon_type) {
+      case "sword":
+      case "greatsword":
+        return { sheet: "icons_weapons_melee_ranged", index: tier4 };
+      case "dagger":
+      case "twin_blades":
+      case "katana":
+        return { sheet: "icons_weapons_melee_ranged", index: 4 + tier4 };
+      case "longbow":
+      case "twin_bow":
+        return { sheet: "icons_weapons_melee_ranged", index: 8 + tier4 };
+      case "crossbow":
+        return { sheet: "icons_weapons_melee_ranged", index: 12 + tier4 };
+      case "staff":
+      case "wand":
+        return { sheet: "icons_weapons_magic", index: tier4 };
+      case "spirit_bell":
+      case "grimoire":
+        return { sheet: "icons_weapons_magic", index: 4 + tier4 };
+      case "scepter":
+      case "ancient_tome":
+        return { sheet: "icons_weapons_magic", index: 8 + tier4 };
+      case "spear":
+        return { sheet: "icons_weapons_magic", index: 12 + tier4 };
+    }
+  }
+  if (def.slot === "armor") {
+    if (def.class_req === "mage" || def.class_req === "summoner") {
+      return { sheet: "icons_armor_sets", index: 8 + tier4 };
+    }
+    if (def.class_req === "archer" || def.class_req === "assassin") {
+      return { sheet: "icons_armor_sets", index: 4 + tier4 };
+    }
+    return { sheet: "icons_armor_sets", index: tier4 };
+  }
+  if (def.slot === "ring") {
+    const r = rarityTierIdx(def.rarity, def.tier);
+    return { sheet: "icons_rings_relics", index: Math.min(7, r) };
+  }
+  if (def.slot === "amulet") {
+    return { sheet: "icons_rings_relics", index: 8 + tier4 };
+  }
+  if (def.slot === "relic") {
+    return { sheet: "icons_rings_relics", index: 12 + tier4 };
+  }
+  return null;
+}
+
+const V8_UI_ICON_MAP: Record<number, { sheet: string; index: number }> = {
+  [UI_ICON_INDEX.diamond]: { sheet: "icons_items_loot", index: 6 },
+  [UI_ICON_INDEX.forge_essence]: { sheet: "icons_rings_relics", index: 12 },
+  [UI_ICON_INDEX.relic_shard]: { sheet: "icons_rings_relics", index: 13 },
+  [UI_ICON_INDEX.pvp_honor]: { sheet: "icons_rings_relics", index: 15 },
+  [UI_ICON_INDEX.small_potion]: { sheet: "icons_items_loot", index: 0 },
+  [UI_ICON_INDEX.large_potion]: { sheet: "icons_items_loot", index: 1 },
+  [UI_ICON_INDEX.shadow_potion]: { sheet: "icons_items_loot", index: 2 },
+  [UI_ICON_INDEX.atk_buff]: { sheet: "icons_items_loot", index: 3 },
+  [UI_ICON_INDEX.luck_buff]: { sheet: "icons_items_loot", index: 3 },
+  [UI_ICON_INDEX.silver_key]: { sheet: "icons_items_loot", index: 8 },
+  [UI_ICON_INDEX.dungeon_key]: { sheet: "icons_items_loot", index: 8 },
+  [UI_ICON_INDEX.pet_egg]: { sheet: "icons_items_loot", index: 11 },
+};
+
 export function getItemIconIndex(def: ItemDef): number {
   const r = rarityTierIdx(def.rarity, def.tier);
   if (def.slot === "weapon" && def.weapon_type) {
@@ -882,13 +993,28 @@ class SpriteManagerImpl {
   }
 
   getHeroAvatarDataUrl(classId: string, advancedClass?: string | null): string | null {
-    const key = advancedClass && (assetManifest.data?.classes[advancedClass] || this.heroCells.has(advancedClass))
+    const key = advancedClass && (CLASS_PORTRAIT_INDEX[advancedClass] !== undefined || assetManifest.data?.classes[advancedClass] || this.heroCells.has(advancedClass))
       ? advancedClass
       : classId;
+    const portraitIdx = CLASS_PORTRAIT_INDEX[key];
+    if (portraitIdx !== undefined) {
+      const portraitUrl = assetManifest.getGridCellDataUrl("portraits_classes", portraitIdx, 48);
+      if (portraitUrl) return portraitUrl;
+    }
     const spec = assetManifest.data?.classes[key];
     const v8Url = assetManifest.get4x3PreviewDataUrl(spec, 44);
     if (v8Url) return v8Url;
     return this.toCachedDataUrl(`hero_${key}`, this.heroCells.get(key), 44);
+  }
+
+  getBossPortraitDataUrl(defId: string): string | null {
+    const idx = BOSS_PORTRAIT_INDEX[defId];
+    if (idx !== undefined) {
+      const url = assetManifest.getGridCellDataUrl("portraits_bosses", idx, 36);
+      if (url) return url;
+    }
+    const spec = assetManifest.data?.monsters[defId];
+    return spec ? assetManifest.get4x3PreviewDataUrl(spec, 36) : null;
   }
 
   // ---- 2. Monsters & Bosses (v8 4x3 AnimatedSprite + legacy fallback) ----
@@ -951,15 +1077,25 @@ class SpriteManagerImpl {
     return this.getVfxTextureAt(c, r);
   }
 
-  // ---- 4. 100 Gear, Gem & Consumable Icons ----
+  // ---- 4. Gear, Gem & Consumable Icons (v8 4x4 sheets + legacy 10x10 fallback) ----
 
   getIconTexture(index: number): Texture | null {
+    const v8 = V8_UI_ICON_MAP[Math.floor(index)];
+    if (v8) {
+      const tex = assetManifest.getGridCellTexture(v8.sheet, v8.index);
+      if (tex) return tex;
+    }
     if (this.iconCells.length < 100) return null;
     const i = Math.max(0, Math.min(99, Math.floor(index)));
     return this.iconCells[i]?.texture ?? null;
   }
 
   getIconDataUrl(index: number): string | null {
+    const v8 = V8_UI_ICON_MAP[Math.floor(index)];
+    if (v8) {
+      const url = assetManifest.getGridCellDataUrl(v8.sheet, v8.index, 36);
+      if (url) return url;
+    }
     if (this.iconCells.length < 100) return null;
     const i = Math.max(0, Math.min(99, Math.floor(index)));
     return this.toCachedDataUrl(`icon_${i}`, this.iconCells[i], 36);
@@ -967,11 +1103,21 @@ class SpriteManagerImpl {
 
   getItemIconDataUrl(def: ItemDef | null | undefined): string | null {
     if (!def) return null;
+    const v8 = resolveV8ItemIcon(def);
+    if (v8) {
+      const url = assetManifest.getGridCellDataUrl(v8.sheet, v8.index, 36);
+      if (url) return url;
+    }
     return this.getIconDataUrl(getItemIconIndex(def));
   }
 
   getItemIconTexture(def: ItemDef | null | undefined): Texture | null {
     if (!def) return null;
+    const v8 = resolveV8ItemIcon(def);
+    if (v8) {
+      const tex = assetManifest.getGridCellTexture(v8.sheet, v8.index);
+      if (tex) return tex;
+    }
     return this.getIconTexture(getItemIconIndex(def));
   }
 

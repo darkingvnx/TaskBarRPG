@@ -313,7 +313,17 @@ class AssetManifestManager {
       for (const spec of Object.values(this.manifest.wings)) {
         eagerTasks.push(this.load4x3(spec));
       }
-      for (const key of ["portraits_classes", "portraits_bosses", "icons_pet_eggs", "hud_icons"]) {
+      for (const key of [
+        "portraits_classes",
+        "portraits_bosses",
+        "icons_pet_eggs",
+        "icons_weapons_melee_ranged",
+        "icons_weapons_magic",
+        "icons_armor_sets",
+        "icons_rings_relics",
+        "icons_items_loot",
+        "hud_icons",
+      ]) {
         const spec = this.manifest.sheets[key];
         if (spec) eagerTasks.push(this.loadGrid(key, spec));
       }
